@@ -1,0 +1,175 @@
+name: Release
+
+# Push a tag like v0.2.0 on a main commit to publish a release:
+# - a signed Android APK (versionName from the tag, versionCode from this workflow's run number, so it only grows)
+# - the server images CI already built for that commit, tagged with the version on GHCR
+# - the compose files, so a server can be pinned with OWNWAVE_IMAGE_TAG=<version>
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+    steps:
+      - name: Read version from tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          name="${TAG#v}"
+          if ! [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag must look like v1.2.3, got $TAG"
+            exit 1
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+  apk:
+    needs: version
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: Restore keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 is not set"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Build, test and sign
+        env:
+          OWNWAVE_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          OWNWAVE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          OWNWAVE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          OWNWAVE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: >
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease
+          -Pownwave.versionName=${{ needs.version.outputs.name }}
+          -Pownwave.versionCode=${{ github.run_number }}
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Name the APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/ownwave-${{ needs.version.outputs.name }}.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-apk
+          path: apps/android/dist/*.apk
+          retention-days: 1
+
+  images:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      # CI only publishes images for main, so the tagged commit must be on main.
+      - name: Check the tag is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag ${{ github.ref_name }} points at $GITHUB_SHA, which is not on main"
+            exit 1
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Login to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Retag the images CI built for this commit instead of rebuilding, so the
+      # release runs exactly what main ran.
+      - name: Tag server images with the version
+        env:
+          VERSION: ${{ needs.version.outputs.name }}
+        run: |
+          repo="${GITHUB_REPOSITORY,,}"
+          for svc in go python; do
+            src="ghcr.io/${repo}/${svc}:${GITHUB_SHA}"
+            if ! docker buildx imagetools inspect "$src" > /dev/null; then
+              echo "::error::$src not found. Wait for the CI/CD run on main to publish it, then re-run this workflow."
+              exit 1
+            fi
+            docker buildx imagetools create -t "ghcr.io/${repo}/${svc}:${VERSION}" "$src"
+          done
+
+  release:
+    needs: [version, apk, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-apk
+          path: dist
+
+      - name: Collect assets
+        run: |
+          cp docker-compose.yml docker-compose.prod.yml dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.name }}
+        run: |
+          repo="${GITHUB_REPOSITORY,,}"
+          cat > notes.md <<EOF
+          ## Android
+          \`ownwave-${VERSION}.apk\`: signed APK for Android 9 and newer. Install steps: [apps/android/README.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/apps/android/README.md#install).
+
+          ## Server
+          Images: \`ghcr.io/${repo}/go:${VERSION}\` and \`ghcr.io/${repo}/python:${VERSION}\`.
+          To run this version, set \`OWNWAVE_IMAGE_TAG=${VERSION}\` in \`.env\` and follow [docs/DEPLOY.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/DEPLOY.md).
+
+          Checksums for every file are in \`SHA256SUMS\`.
+          EOF
+          gh release create "$TAG" dist/* \
+            --title "OwnWave ${VERSION}" \
+            --notes-file notes.md \
+            --generate-notes
