@@ -6,7 +6,7 @@ Status: sign in, stations, background playback with like and ban, Android Auto, 
 
 ## Install
 
-1. On the phone, open the repository's [Releases](https://github.com/FelixClements/OwnWave/releases) page and download the newest `ownwave-<version>.apk` from a release tagged `android-v…`.
+1. On the phone, open the repository's [Releases](https://github.com/FelixClements/OwnWave/releases) page and download the newest `ownwave-<version>.apk` from the newest release (tags `v…`).
 2. Open the APK. Android asks to allow installs from your browser or file manager the first time: allow it, then go back and install.
 3. Start OwnWave and sign in with your server address (`https://…`), username and password.
 4. To update, install a newer APK over the old one. You stay signed in. Every release is signed with the same key, so Android refuses an APK signed with any other key, including a debug build: uninstall first to switch (this signs you out).
@@ -37,7 +37,7 @@ CI runs the same build and uploads the debug APK as the `ownwave-debug-apk` arti
 
 ## Release
 
-Push a tag `android-v<major>.<minor>.<patch>` (for example `android-v0.2.0`) on `main`. The `Android release` workflow (`.github/workflows/android-release.yml`) runs the unit tests, builds `assembleRelease` with R8, signs it, and attaches `ownwave-<version>.apk` and `SHA256SUMS` to a GitHub Release for that tag. `versionName` comes from the tag; `versionCode` is the workflow's run number.
+Push a tag `v<major>.<minor>.<patch>` (for example `v0.2.0`) on a `main` commit. The `Release` workflow (`.github/workflows/release.yml`) runs the unit tests, builds `assembleRelease` with R8, signs it, tags the server images CI built for that commit with the version, and attaches `ownwave-<version>.apk`, the compose files and `SHA256SUMS` to a GitHub Release for that tag. Wait for the `CI/CD` run on `main` to finish first, or the image step fails (re-run it once CI is done). `versionName` comes from the tag; `versionCode` is the workflow's run number.
 
 Signing reads these repository secrets. The keystore never goes into the repo:
 

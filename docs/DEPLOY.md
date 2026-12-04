@@ -178,7 +178,7 @@ Stop the app consumers, then restore from a backup:
 
 ## 7. Updates
 
-CI publishes the `go` and `python` images to GHCR (`ghcr.io/felixclements/ownwave/{go,python}`) on every push to `main`, tagged `latest` and the commit SHA. The published python image includes the genre models. To update, pull the new images and recreate the containers:
+CI publishes the `go` and `python` images to GHCR (`ghcr.io/felixclements/ownwave/{go,python}`) on every push to `main`, tagged `latest` and the commit SHA. A release tag `vX.Y.Z` also tags those images `X.Y.Z`. The published python image includes the genre models. To update, pull the new images and recreate the containers:
 
 ```bash
 git pull   # only needed when the compose files changed
@@ -186,6 +186,6 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --remove-orphans
 ```
 
-Database migrations are baked into the `go` image and run when it starts. To roll back, set `OWNWAVE_IMAGE_TAG` to an earlier commit SHA and run the same two commands. Migrations are not rolled back. `docker-compose.yml` only pulls. To build from source instead, add the build overlay: `docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.build.yml up -d --build --remove-orphans`.
+Database migrations are baked into the `go` image and run when it starts. To pin a release, set `OWNWAVE_IMAGE_TAG` to its version (for example `0.1.0`, see [Releases](https://github.com/FelixClements/OwnWave/releases)); to roll back, set it to an earlier version or commit SHA, and run the same two commands. Migrations are not rolled back. `docker-compose.yml` only pulls. To build from source instead, add the build overlay: `docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.build.yml up -d --build --remove-orphans`.
 
 `--remove-orphans` removes containers of services that no longer exist. Upgrading from a release that used Redis and Celery removes the `web`, `redis` and `watcher` containers. Scans that were queued in Redis are not carried over; start a new scan from the admin page if one was in progress. The unused `redis_data` volume can then be deleted with `docker volume rm <project>_redis_data`.
