@@ -438,6 +438,24 @@ describe('App', () => {
     await waitFor(() => expect(calls.some((c) => c.path === '/api/admin/outside-genres/refetch')).toBe(true));
   });
 
+  it('plays the queue the station page shows instead of a fresh shuffle', async () => {
+    // Enough songs that the player doesn't top up the queue straight away.
+    const songs = Array.from({ length: 40 }, (_, i) => ({ id: `t${i}`, title: i ? `Song ${i}` : 'Domino', artist: 'Oxia', liked: false }));
+    let fetches = 0;
+    const calls = signedIn({
+      'GET /api/stations/{id}': () => station,
+      'GET /api/stations/{id}/hidden-tracks': () => ({ tracks: [] }),
+      // The server reshuffles on every request.
+      'GET /api/stations/{id}/queue': () => ({ queue: fetches++ % 2 ? [...songs].reverse() : songs }),
+    });
+    renderAt('/station/s1');
+    const user = userEvent.setup();
+    await screen.findByText('Domino');
+    await user.click(screen.getByRole('button', { name: 'Play Bunker Techno' }));
+    await screen.findByText('Now playing and up next');
+    expect(calls.filter((c) => c.path === '/api/stations/s1/queue')).toHaveLength(1);
+  });
+
   it('hides a song on a station and brings it back', async () => {
     let hidden: { track_id: string; title: string; artist?: string }[] = [];
     const song = { id: 't1', title: 'Domino', artist: 'Oxia', liked: false };

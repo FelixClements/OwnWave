@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.api.models.StationRequest
 import io.github.felixclements.ownwave.auth.Session
+import io.github.felixclements.ownwave.data.StationPreviews
 import io.github.felixclements.ownwave.data.apiBody
 import io.github.felixclements.ownwave.data.apiCall
 import io.github.felixclements.ownwave.ui.LocalNavigator
@@ -214,6 +217,12 @@ fun StationScreen(id: String, session: Session) {
     val active = player.isActive(id)
     val preview = rememberQuery("queue:$id", enabled = uuid != null && !active) { apiBody { apis.stations.getQueue(uuid!!) }.map { it.queue } }
     val hidden = rememberQuery("hidden:$id", enabled = uuid != null) { apiBody { apis.stations.listHiddenTracks(uuid!!) }.map { it.tracks } }
+    // Play starts the list shown here, not a fresh shuffle.
+    LaunchedEffect(id, preview.data, active) {
+        val shown = preview.data
+        if (!active && shown != null) StationPreviews.put(session.server, id, shown)
+    }
+    DisposableEffect(id) { onDispose { StationPreviews.remove(session.server, id) } }
     val playlists = rememberPlaylists().data.orEmpty()
     val genreLabel = rememberStationGenreLabel()
     val color = rememberArtColor(app.stationCover(id), station.data?.name ?: id)

@@ -45,6 +45,7 @@ import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.auth.SessionState
 import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.data.ResumePoint
+import io.github.felixclements.ownwave.data.StationPreviews
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -205,7 +206,8 @@ class PlaybackService : MediaLibraryService() {
 
     private suspend fun loadStation(id: String): List<MediaItem> {
         val s = session ?: throw IOException("Not signed in")
-        val tracks = container.playbackRepository.queue(s, id).getOrThrow()
+        // Play what the station page shows; the server reshuffles on every fetch.
+        val tracks = StationPreviews.take(s.server, id) ?: container.playbackRepository.queue(s, id).getOrThrow()
         stationId = id
         stationQueue.reset()
         playReporter.reset()
