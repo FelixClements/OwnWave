@@ -121,6 +121,28 @@ func TestStationCover(t *testing.T) {
 		require.Equal(t, testffmpeg.JPEG, rec.Body.String())
 	})
 
+	t.Run("one-playlist station uses the playlist cover", func(t *testing.T) {
+		f.exec(`UPDATE playlists SET cover_url = 'https://i.scdn.co/image/a', cover_image = 'png!', cover_type = 'image/png' WHERE id = $1::uuid`, rock)
+		t.Cleanup(func() {
+			f.exec(`UPDATE playlists SET cover_url = NULL, cover_image = NULL, cover_type = NULL WHERE id = $1::uuid`, rock)
+		})
+		rec := cover(st.ID)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "image/png", rec.Header().Get("Content-Type"))
+		require.Equal(t, "png!", rec.Body.String())
+	})
+
+	t.Run("two-playlist station uses track art", func(t *testing.T) {
+		jazz := f.playlist("jazz", 1, "techno")
+		f.exec(`UPDATE playlists SET cover_image = 'png!', cover_type = 'image/png' WHERE id = ANY($1::uuid[])`, []string{rock, jazz})
+		t.Cleanup(func() { f.exec(`UPDATE playlists SET cover_image = NULL, cover_type = NULL`) })
+		rec := f.call(f.h.CreateStation, admin, http.MethodPost, "/stations", "", `{"name":"Mix","playlist_ids":["`+rock+`","`+jazz+`"]}`)
+		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+		rec = cover(decode[stations.Station](t, rec).ID)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "image/jpeg", rec.Header().Get("Content-Type"))
+	})
+
 	t.Run("unknown station", func(t *testing.T) {
 		require.Equal(t, http.StatusNotFound, cover("6f1b8c6e-6a43-4e4b-9b1e-2b3f8d1a0c55").Code)
 	})

@@ -11,6 +11,7 @@ import (
 
 	"ownwave/api/internal/auth"
 	"ownwave/api/internal/listening"
+	"ownwave/api/internal/playlists"
 	"ownwave/api/internal/stations"
 	"ownwave/api/internal/streaming"
 )
@@ -313,7 +314,8 @@ func (h *Handler) SearchStations(w http.ResponseWriter, r *http.Request) {
 // coverCandidates bounds how many tracks are tried for a station cover.
 const coverCandidates = 8
 
-// GetStationCover returns the cover art of one of the station's tracks
+// GetStationCover returns the station's cover: the playlist's cover for a
+// station made from one playlist, else the cover art of one of its tracks
 // (the same one every time while the station's pool is unchanged).
 func (h *Handler) GetStationCover(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.currentUser(w, r)
@@ -328,6 +330,20 @@ func (h *Handler) GetStationCover(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeStationError(w, r, "get station", err)
 		return
+	}
+	if st.Kind == stations.KindCustom && !st.AllPlaylists && len(st.PlaylistIDs) == 1 {
+		img, mediaType, err := h.playlists.Cover(r.Context(), st.PlaylistIDs[0])
+		switch {
+		case err == nil && img != nil:
+			w.Header().Set("Content-Type", mediaType)
+			w.Header().Set("Cache-Control", "private, max-age=3600")
+			_, _ = w.Write(img)
+			return
+		case err != nil && !errors.Is(err, playlists.ErrNotFound):
+			writeCoverError(w, r, "station playlist cover", err)
+			return
+		}
+		// no playlist cover: fall back to track art
 	}
 	ids, err := h.stations.CoverCandidates(r.Context(), user.ID, st, coverCandidates)
 	if err != nil {

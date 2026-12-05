@@ -602,8 +602,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Cover art for a station (from one of its tracks)
-         * @description 204 when none of the station's tracks has cover art; 404 only for an unknown station.
+         * Cover art for a station (its playlist's cover, or one of its tracks')
+         * @description A station made from exactly one playlist uses that playlist's cover when it has one; otherwise the cover art of one of its tracks. 204 when there is none; 404 only for an unknown station.
          */
         get: operations["getStationCover"];
         put?: never;
