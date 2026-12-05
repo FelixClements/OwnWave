@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import clsx from 'clsx';
 import {
   Activity,
@@ -301,116 +301,149 @@ function SettingsNav({ pages }: { pages: Page[] }) {
   const shown = q ? pages.filter((p) => `${p.label} ${p.group} ${p.keywords}`.toLowerCase().includes(q)) : pages;
   const groups = [...new Set(shown.map((p) => p.group))];
   return (
-    <aside className="shrink-0 md:sticky md:top-20 md:w-56">
-      <div className="rounded-xl border border-line bg-base/60 p-2">
-        <label className="mb-1 hidden items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-faint focus-within:bg-card md:flex">
-          <Search className="h-4 w-4 shrink-0" aria-hidden />
-          <input
-            ref={searchRef}
-            aria-label="Search settings"
-            placeholder="Search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
-            className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint"
-          />
-          <kbd className="rounded border border-line bg-raised px-1.5 text-[11px] text-muted">/</kbd>
-        </label>
-        <nav aria-label="Settings" className="flex gap-1 overflow-x-auto md:flex-col md:gap-0 md:overflow-visible">
-          {groups.map((group) => (
-            <div key={group || 'top'} className="contents md:block">
-              {group && (
-                <div className="hidden items-center gap-1.5 px-2.5 pb-1 pt-3 text-[11px] text-faint md:flex">
-                  {group}
-                  {shown.some((p) => p.group === group && p.admin) && (
-                    <span className="rounded bg-accent-soft px-1 text-[9.5px] font-semibold uppercase tracking-wide text-accent">Admin</span>
+    <aside className="flex shrink-0 flex-col border-b border-line bg-base/50 p-2 md:w-60 md:overflow-y-auto md:border-b-0 md:border-r md:p-3">
+      <label className="mb-2 hidden items-center gap-2 rounded-lg border border-line bg-raised/60 px-2.5 py-1.5 text-sm text-faint focus-within:border-ink md:flex">
+        <Search className="h-4 w-4 shrink-0" aria-hidden />
+        <input
+          ref={searchRef}
+          aria-label="Search settings"
+          placeholder="Search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && query) {
+              e.stopPropagation();
+              setQuery('');
+            }
+          }}
+          className="min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint"
+        />
+        <kbd className="rounded border border-line bg-raised px-1.5 text-[11px] text-muted">/</kbd>
+      </label>
+      <nav aria-label="Settings" className="flex gap-1 overflow-x-auto md:flex-col md:gap-0 md:overflow-visible">
+        {groups.map((group) => (
+          <div key={group || 'top'} className="contents md:block">
+            {group && (
+              <div className="hidden items-center gap-1.5 px-2.5 pb-1 pt-4 text-[12px] text-faint md:flex">
+                {group}
+                {shown.some((p) => p.group === group && p.admin) && (
+                  <span className="rounded bg-accent-soft px-1 text-[9.5px] font-semibold uppercase tracking-wide text-accent">Admin</span>
+                )}
+              </div>
+            )}
+            {shown
+              .filter((p) => p.group === group)
+              .map(({ path, label, icon: Icon, badge }) => (
+                <NavLink
+                  key={path}
+                  to={`/settings/${path}`}
+                  className={({ isActive }) =>
+                    clsx(
+                      'flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm transition',
+                      isActive ? 'bg-accent-soft text-ink [&>svg]:text-accent' : 'text-muted hover:bg-card hover:text-ink',
+                    )
+                  }
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                  {label}
+                  {badge && badges[badge] && (
+                    <span className={clsx('ml-auto h-1.5 w-1.5 rounded-full', badge === 'review' ? 'bg-amber-400' : 'bg-accent')} aria-label={badge === 'review' ? 'Songs to check' : 'Scan running'} />
                   )}
-                </div>
-              )}
-              {shown
-                .filter((p) => p.group === group)
-                .map(({ path, label, icon: Icon, badge }) => (
-                  <NavLink
-                    key={path}
-                    to={`/settings/${path}`}
-                    className={({ isActive }) =>
-                      clsx(
-                        'flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm transition',
-                        isActive ? 'bg-accent-soft text-ink [&>svg]:text-accent' : 'text-muted hover:bg-card hover:text-ink',
-                      )
-                    }
-                  >
-                    <Icon className="h-4 w-4 shrink-0" aria-hidden />
-                    {label}
-                    {badge && badges[badge] && (
-                      <span className={clsx('ml-auto h-1.5 w-1.5 rounded-full', badge === 'review' ? 'bg-amber-400' : 'bg-accent')} aria-label={badge === 'review' ? 'Songs to check' : 'Scan running'} />
-                    )}
-                  </NavLink>
-                ))}
-            </div>
-          ))}
-          {shown.length === 0 && <p className="px-2.5 py-2 text-sm text-faint">Nothing matches.</p>}
-        </nav>
-        {user && (
-          <div className="mt-2 hidden items-center gap-2 border-t border-line px-2 pt-2.5 md:flex">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-xs font-bold uppercase text-black">{user.username[0]}</span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm">{user.username}</span>
-              <span className="block text-[11px] text-faint">{user.is_admin ? 'Admin' : 'Listener'}</span>
-            </span>
-            <button type="button" aria-label="Log out" title="Log out" onClick={() => void logout()} className="rounded p-1 text-faint hover:bg-card hover:text-ink">
-              <LogOut className="h-4 w-4" />
-            </button>
+                </NavLink>
+              ))}
           </div>
-        )}
-      </div>
+        ))}
+        {shown.length === 0 && <p className="px-2.5 py-2 text-sm text-faint">Nothing matches.</p>}
+      </nav>
+      {user && (
+        <div className="mt-auto hidden items-center gap-2 border-t border-line px-1 pt-3 md:flex">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-xs font-bold uppercase text-black">{user.username[0]}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm">{user.username}</span>
+            <span className="block text-[11px] text-faint">{user.is_admin ? 'Admin' : 'Listener'}</span>
+          </span>
+          <button type="button" aria-label="Log out" title="Log out" onClick={() => void logout()} className="rounded p-1 text-faint hover:bg-card hover:text-ink">
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      )}
     </aside>
   );
 }
 
-export function SettingsPage() {
+/**
+ * Settings and admin in one popup over the app, like the T3 Code settings:
+ * a list of pages on the left, the open page's rows on the right.
+ */
+export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const { user } = useAuth();
   const location = useLocation();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const pages = SETTINGS_PAGES.filter((p) => !p.admin || user?.is_admin);
   const current = SETTINGS_PAGES.find((p) => location.pathname.startsWith(`/settings/${p.path}`));
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    panelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && closeRef.current();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [location.pathname]);
   return (
-    <div className="flex flex-col gap-6 pt-2 md:flex-row md:items-start">
-      <SettingsNav pages={pages} />
-      <div className="min-w-0 max-w-3xl flex-1">
-        <header className="mb-6 flex items-center gap-2 border-b border-line pb-3 text-sm text-muted">
-          <span>Settings</span>
-          {current && (
-            <>
-              <span aria-hidden>/</span>
-              <h1 className="font-medium text-ink">{current.label}</h1>
-            </>
-          )}
-          <span className="ml-auto flex items-center gap-1">
-            {current?.restorable && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  const { volume: _keep, ...defaults } = defaultSettings;
-                  updateSettings(defaults);
-                }}
-              >
-                <RotateCcw className="h-3.5 w-3.5" /> Restore defaults
-              </Button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm md:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        tabIndex={-1}
+        className="flex h-full w-full flex-col overflow-hidden bg-panel shadow-lift outline-none md:h-[min(56rem,100%)] md:max-w-6xl md:flex-row md:rounded-xl md:border md:border-line"
+      >
+        <SettingsNav pages={pages} />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4 text-sm text-muted md:px-5">
+            <span>Settings</span>
+            {current && (
+              <>
+                <span aria-hidden>/</span>
+                <h1 className="font-medium text-ink">{current.label}</h1>
+              </>
             )}
-            <Link to="/" aria-label="Close settings" className="rounded p-1.5 text-faint hover:bg-card hover:text-ink">
-              <X className="h-4 w-4" />
-            </Link>
-          </span>
-        </header>
-        <Routes>
-          <Route index element={<Navigate to="/settings/playback" replace />} />
-          {SETTINGS_PAGES.map((p) => (
-            <Route key={p.path} path={p.path} element={p.admin && !user?.is_admin ? <Navigate to="/" replace /> : p.element} />
-          ))}
-          <Route path="genre-review" element={<Navigate to="/settings/genres?tab=review" replace />} />
-          <Route path="*" element={<Navigate to="/settings/playback" replace />} />
-        </Routes>
+            <span className="ml-auto flex items-center gap-1">
+              {current?.restorable && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    const { volume: _keep, ...defaults } = defaultSettings;
+                    updateSettings(defaults);
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Restore defaults
+                </Button>
+              )}
+              <button type="button" aria-label="Close settings" onClick={onClose} className="rounded p-1.5 text-faint hover:bg-card hover:text-ink">
+                <X className="h-4 w-4" />
+              </button>
+            </span>
+          </header>
+          <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto max-w-3xl px-4 py-6 md:px-8 md:py-8">
+              <Routes>
+                <Route index element={<Navigate to="/settings/playback" replace />} />
+                {SETTINGS_PAGES.map((p) => (
+                  <Route key={p.path} path={p.path} element={p.admin && !user?.is_admin ? <Navigate to="/" replace /> : p.element} />
+                ))}
+                <Route path="genre-review" element={<Navigate to="/settings/genres?tab=review" replace />} />
+                <Route path="*" element={<Navigate to="/settings/playback" replace />} />
+              </Routes>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -703,6 +703,21 @@ describe('App', () => {
     expect(within(nav).queryByRole('link', { name: 'People' })).not.toBeInTheDocument();
   });
 
+  it('opens settings as a popup over the page and closes back to it', async () => {
+    signedIn({ 'GET /api/me': () => ({ ...admin, is_admin: false }) });
+    renderAt('/');
+    const user = userEvent.setup();
+    await screen.findByText(/Good (morning|afternoon|evening)/);
+    await user.click(screen.getByRole('button', { name: `Account: ${admin.username}` }));
+    await user.click(screen.getByRole('menuitem', { name: 'Settings' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    expect(within(dialog).getByRole('switch', { name: 'Even out loudness' })).toBeInTheDocument();
+    expect(screen.getByText(/Good (morning|afternoon|evening)/)).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument());
+    expect(screen.getByText(/Good (morning|afternoon|evening)/)).toBeInTheDocument();
+  });
+
   it('keeps non-admins out of admin', async () => {
     signedIn({ 'GET /api/me': () => ({ ...admin, is_admin: false }) });
     renderAt('/admin');
