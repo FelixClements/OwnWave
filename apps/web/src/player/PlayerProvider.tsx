@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, call } from '@/api/client';
 import type { QueueTrack, Station } from '@/api/types';
-import { fetchQueue, useFeedback, useHideTrack } from '@/lib/queries';
+import { useQueryClient } from '@tanstack/react-query';
+import { fetchQueue, keys, useFeedback, useHideTrack } from '@/lib/queries';
 import { getSettings, streamQuality, useSettings } from '@/lib/settings';
 import { PlayerEngine } from './engine';
 
@@ -18,7 +19,8 @@ export type NowPlaying = {
 };
 
 type PlayerValue = NowPlaying & {
-  playStation: (station: Pick<Station, 'id' | 'name'>) => Promise<void>;
+  /** `shown`: the queue the page shows, played as is instead of a fresh shuffle. */
+  playStation: (station: Pick<Station, 'id' | 'name'>, shown?: QueueTrack[]) => Promise<void>;
   toggle: () => void;
   next: () => void;
   previous: () => void;
@@ -74,6 +76,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const settings = useSettings();
   const feedback = useFeedback();
   const hideTrack = useHideTrack();
+  const qc = useQueryClient();
   const [state, setState] = useState<NowPlaying>({ station: null, track: null, upcoming: [], playing: false, loading: false, error: null });
   const [likes, setLikes] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState(false);
@@ -135,7 +138,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => engine?.dispose(), [engine]);
 
   const playStation = useCallback(
-    async (station: Pick<Station, 'id' | 'name'>) => {
+    async (station: Pick<Station, 'id' | 'name'>, shown?: QueueTrack[]) => {
       if (!engine) return;
       if (stationRef.current?.id === station.id && engine.current) {
         engine.play();
@@ -144,7 +147,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       stationRef.current = station;
       setState((s) => ({ ...s, station, loading: true, error: null }));
       try {
-        const queue = await fetchQueue(station.id);
+        // Play the list the station page shows: the server reshuffles on every fetch.
+        const queue = shown?.length ? shown : await fetchQueue(station.id);
+        // Used up: the page shows a fresh shuffle next time.
+        qc.removeQueries({ queryKey: keys.queue(station.id) });
         if (stationRef.current?.id !== station.id) return;
         if (!queue.length) {
           setState((s) => ({ ...s, loading: false, error: 'This station has no tracks yet.' }));
@@ -156,7 +162,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : 'Could not load the station' }));
       }
     },
-    [engine],
+    [engine, qc],
   );
 
   const like = useCallback(

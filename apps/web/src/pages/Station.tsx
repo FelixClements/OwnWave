@@ -111,7 +111,7 @@ export function StationPage() {
           <PlayButton
             playing={active && player.playing}
             label={active && player.playing ? 'Pause' : `Play ${s.name}`}
-            onClick={() => (active ? player.toggle() : void player.playStation(s))}
+            onClick={() => (active ? player.toggle() : void player.playStation(s, preview.data))}
           />
           {!active && (
             <IconButton label="Shuffle the preview" onClick={() => void preview.refetch()}>
