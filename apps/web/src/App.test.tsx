@@ -57,6 +57,7 @@ const station: Station = {
   all_playlists: false,
   playlist_ids: ['p1'],
   genres: ['techno'],
+  main_genres: [],
   enhance: false,
   track_count: 40,
   updated_at: '2026-11-03T12:00:00Z',
@@ -277,14 +278,15 @@ describe('App', () => {
   it('shows style stations under their genre', async () => {
     const house: Station = { ...genreStation, id: 'g2', name: 'House', genres: ['house'] };
     const deep: Station = { ...genreStation, id: 'g3', name: 'Deep House', genres: ['deep_house'], parent_genre: 'house' };
+    const party: Station = { ...station, id: 's2', name: 'Remix Party', genres: [], main_genres: ['house'] };
     signedIn({
-      'GET /api/stations': () => ({ stations: [station, genreStation, house, deep] }),
+      'GET /api/stations': () => ({ stations: [station, genreStation, house, deep, party] }),
       'GET /api/browse': (_body, url) =>
         url.searchParams.get('node') === 'genre:house'
           ? {
               id: 'genre:house',
               title: 'House',
-              items: [house, deep].map((s) => ({ id: `station:${s.id}`, title: s.name, browsable: false, playable: true, station_id: s.id })),
+              items: [house, party, deep].map((s) => ({ id: `station:${s.id}`, title: s.name, browsable: false, playable: true, station_id: s.id })),
             }
           : { id: 'recent', title: 'Recently played', items: [] },
     });
@@ -293,7 +295,11 @@ describe('App', () => {
     const section = styles.closest('section')!;
     expect(within(section).getByText('Deep House')).toBeInTheDocument();
     expect(within(section).queryByText('House')).not.toBeInTheDocument();
+    // A playlist station with House as a main genre sits with the genre's own station.
+    expect(within(section).queryByText('Remix Party')).not.toBeInTheDocument();
     const page = screen.getByRole('main');
+    expect(within(page).getByText('Remix Party')).toBeInTheDocument();
+    expect(within(page).getByText('From a playlist')).toBeInTheDocument();
     expect(within(page).getAllByText('House').length).toBeGreaterThan(0);
     expect(within(page).queryByText('Techno')).not.toBeInTheDocument();
 

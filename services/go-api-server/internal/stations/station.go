@@ -77,11 +77,23 @@ type Station struct {
 	AllPlaylists bool   `json:"all_playlists"`
 	// PlaylistIDs are the playlists the station plays; for AllPlaylists
 	// stations, every playlist right now.
-	PlaylistIDs []string  `json:"playlist_ids"`
-	Genres      []string  `json:"genres"`
-	Enhance     bool      `json:"enhance"`
-	TrackCount  int       `json:"track_count"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	PlaylistIDs []string `json:"playlist_ids"`
+	Genres      []string `json:"genres"`
+	// MainGenres are, for a station of chosen playlists without genres, the
+	// genres most of its songs have; it is listed under them. Empty otherwise.
+	MainGenres []string  `json:"main_genres"`
+	Enhance    bool      `json:"enhance"`
+	TrackCount int       `json:"track_count"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// ListedGenres are the genres (or styles) the station is listed under when
+// browsing: its genres, or else its main genres.
+func (s Station) ListedGenres() []string {
+	if len(s.Genres) > 0 {
+		return s.Genres
+	}
+	return s.MainGenres
 }
 
 // Definition returns what the station plays.

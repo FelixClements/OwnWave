@@ -261,6 +261,10 @@ func TestBrowseTreeAndVoiceSearch(t *testing.T) {
 	techno := create(`{"name":"Bunker Techno","playlist_ids":["` + technoList + `"],"genres":["techno"]}`)
 	house := create(`{"name":"Party","playlist_ids":["` + houseList + `"],"genres":["house"]}`)
 	mixed := create(`{"name":"Everything","playlist_ids":["` + technoList + `","` + houseList + `"]}`)
+	// Without genres of its own, Everything is listed under the genres of
+	// at least 20% of its songs: techno (3 of 5), then house (2 of 5).
+	require.Equal(t, []string{"techno", "house"}, mixed.MainGenres)
+	require.Empty(t, techno.MainGenres)
 
 	browse := func(node string) (int, stations.BrowseNode) {
 		rec := f.call(f.h.Browse, admin, http.MethodGet, "/browse?node="+node, "", "")
@@ -292,7 +296,10 @@ func TestBrowseTreeAndVoiceSearch(t *testing.T) {
 	require.Equal(t, []string{"genre:techno", "genre:house"}, ids(genres))
 	_, technoNode := browse("genre:techno")
 	require.Equal(t, "Techno", technoNode.Title)
-	require.Equal(t, []string{"station:" + techno.ID}, ids(technoNode))
+	require.Equal(t, []string{"station:" + techno.ID, "station:" + mixed.ID}, ids(technoNode))
+	require.Equal(t, "2 stations", genres.Items[0].Subtitle)
+	_, houseNode := browse("genre:house")
+	require.Equal(t, []string{"station:" + house.ID, "station:" + mixed.ID}, ids(houseNode))
 
 	_, lists := browse("playlists")
 	require.Equal(t, []string{"playlist:" + houseList, "playlist:" + technoList}, ids(lists))
@@ -327,6 +334,8 @@ func TestBrowseTreeAndVoiceSearch(t *testing.T) {
 	// Name match beats genre match; "Everything" plays the Techno Bunker playlist.
 	require.Equal(t, []string{"station:Bunker Techno", "playlist:Everything"}, search("techno radio"))
 	require.Equal(t, []string{"genre:Party", "playlist:Everything"}, search("play house music"))
+	// "disco" only names the genre ("House & Disco"): a main genre ranks below a chosen one.
+	require.Equal(t, []string{"genre:Party", "genre:Everything"}, search("disco"))
 	// "house party" is no genre name ("House & Disco"): only the playlist name matches.
 	require.Equal(t, []string{"playlist:Everything", "playlist:Party"}, search("house party"))
 	require.Equal(t, []string{"artist:Party", "artist:Everything"}, search("amelie lens"), "the station with the larger share first")
