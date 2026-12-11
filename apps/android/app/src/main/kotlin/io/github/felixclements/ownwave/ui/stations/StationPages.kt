@@ -171,7 +171,9 @@ fun GenreScreen(id: String) {
                 // The browse node keeps the order: the genre's stations first, then its styles'.
                 val byId = stations.associateBy { it.id }
                 val list = n.items.mapNotNull { item -> item.stationId?.let { byId[it] } }
-                val (own, styles) = list.partition { id in it.genres }
+                // A playlist station is on the page of a genre most of its songs have.
+                fun fromPlaylist(s: Station) = id !in s.genres && id in s.mainGenres
+                val (own, styles) = list.partition { id in it.genres || fromPlaylist(it) }
                 item(key = "head") {
                     val c = Colors.nameColor(n.title).toColor()
                     Column(
@@ -187,7 +189,7 @@ fun GenreScreen(id: String) {
                 if (list.isEmpty()) {
                     item(key = "empty") { Empty("No ${n.title} stations") }
                 } else {
-                    if (own.isNotEmpty()) cardGrid(own, key = { it.id }) { StationCard(it) }
+                    if (own.isNotEmpty()) cardGrid(own, key = { it.id }) { StationCard(it, if (fromPlaylist(it)) "From a playlist" else null) }
                     if (styles.isNotEmpty()) {
                         item(key = "styles") {
                             Text(

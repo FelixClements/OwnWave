@@ -32,6 +32,10 @@ _Avoid_: auto station, library station
 A genre station for a style: it plays every song whose style is that style, under the same threshold. It is listed on its genre's page, after the genre's own station. Songs with a genre but no style are only on the genre station.
 _Avoid_: substation, sub-genre station
 
+**Main genres** (of a station):
+For a station of chosen playlists with no genres of its own: the genres that at least 20% of its songs have as their genre, at most three. The station is listed under them on genre tiles and pages, after the genre's own station, and found by them in search.
+_Avoid_: inferred genres, auto genres
+
 **Fence**:
 The set of genres a song may still end up in, narrowed by weak hints such as a broad tag. Nothing outside a song's fence can become its genre.
 _Avoid_: constraint, filter, allowed genres

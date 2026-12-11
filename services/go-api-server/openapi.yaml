@@ -1357,7 +1357,7 @@ components:
       properties: { id: { type: string }, name: { type: string } }
     Station:
       type: object
-      required: [id, name, shared, kind, all_playlists, playlist_ids, genres, enhance, track_count, updated_at]
+      required: [id, name, shared, kind, all_playlists, playlist_ids, genres, main_genres, enhance, track_count, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -1370,6 +1370,7 @@ components:
         all_playlists: { type: boolean, description: "Plays every playlist, including ones added later" }
         playlist_ids: { type: array, items: { type: string }, description: "For all_playlists stations, every playlist now" }
         genres: { type: array, items: { type: string }, description: "Station genre or style ids; empty = every genre" }
+        main_genres: { type: array, items: { type: string }, description: "For a station of chosen playlists without genres: the genres at least 20% of its songs have as their main genre (at most 3, most songs first); it is listed under them. Empty otherwise" }
         enhance: { type: boolean, description: "Also plays library songs that sound like its playlists; off = only the playlists' tracks" }
         track_count: { type: integer, description: Tracks it plays for this user (bans excluded) }
         updated_at: { type: string, format: date-time }

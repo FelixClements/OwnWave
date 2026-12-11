@@ -123,11 +123,21 @@ func (s *Service) genreNode(ctx context.Context, userID, g string) (BrowseNode, 
 		item BrowseItem
 		rank int
 	}
+	// The genre's own stations first, then playlist stations with it as a
+	// main genre, then the styles' stations.
 	var found []ranked
 	for _, st := range list {
 		best := -1
-		for _, sg := range st.Genres {
-			if r, ok := rank[sg]; ok && (best < 0 || r < best) {
+		for _, sg := range st.ListedGenres() {
+			r, ok := rank[sg]
+			if !ok {
+				continue
+			}
+			r *= 2
+			if len(st.Genres) == 0 {
+				r++
+			}
+			if best < 0 || r < best {
 				best = r
 			}
 		}
@@ -243,7 +253,7 @@ func (s *Service) genreFolders(ctx context.Context, userID string) ([]BrowseItem
 	stationsPer := map[string]int{}
 	for _, st := range list {
 		seen := map[string]bool{}
-		for _, g := range st.Genres {
+		for _, g := range st.ListedGenres() {
 			if top, ok := genreOf[g]; ok && !seen[top] {
 				seen[top] = true
 				stationsPer[top]++
@@ -374,6 +384,12 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 			if matchingGenres[g] {
 				// Prefer stations that are only that genre.
 				add(st, "genre", 60-float64(len(st.Genres)))
+			}
+		}
+		for _, g := range st.MainGenres {
+			if matchingGenres[g] {
+				// Below a playlist match: the genre is only what most songs have.
+				add(st, "genre", 40)
 			}
 		}
 		for _, p := range playlistIDs {

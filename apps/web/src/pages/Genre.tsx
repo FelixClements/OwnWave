@@ -18,8 +18,10 @@ export function GenrePage() {
   const byId = new Map(stations.map((s) => [s.id, s]));
   // The browse node keeps the order: the genre's stations first, then its styles'.
   const list = node.data.items.map((i) => byId.get(i.station_id ?? '')).filter((s): s is Station => !!s);
-  const own = list.filter((s) => s.genres.includes(id));
-  const styles = list.filter((s) => !s.genres.includes(id));
+  // A playlist station is on the page of a genre most of its songs have.
+  const fromPlaylist = (s: Station) => !s.genres.includes(id) && s.main_genres.includes(id);
+  const own = list.filter((s) => s.genres.includes(id) || fromPlaylist(s));
+  const styles = list.filter((s) => !own.includes(s));
   const c = nameColor(node.data.title);
   return (
     <>
@@ -32,7 +34,7 @@ export function GenrePage() {
           {own.length > 0 && (
             <CardGrid>
               {own.map((s) => (
-                <StationCard key={s.id} station={s} />
+                <StationCard key={s.id} station={s} subtitle={fromPlaylist(s) ? 'From a playlist' : undefined} />
               ))}
             </CardGrid>
           )}

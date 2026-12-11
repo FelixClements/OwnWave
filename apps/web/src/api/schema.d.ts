@@ -1495,6 +1495,8 @@ export interface components {
             playlist_ids: string[];
             /** @description Station genre or style ids; empty = every genre */
             genres: string[];
+            /** @description For a station of chosen playlists without genres: the genres at least 20% of its songs have as their main genre (at most 3, most songs first); it is listed under them. Empty otherwise */
+            main_genres: string[];
             /** @description Also plays library songs that sound like its playlists; off = only the playlists' tracks */
             enhance: boolean;
             /** @description Tracks it plays for this user (bans excluded) */

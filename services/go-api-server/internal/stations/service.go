@@ -66,6 +66,7 @@ func scanStation(row pgx.Row) (Station, error) {
 	var genre bool
 	err := row.Scan(&st.ID, &st.Name, &st.Shared, &genre, &st.AllPlaylists, &st.Genres, &st.Enhance, &st.UpdatedAt, &st.PlaylistIDs, &st.ParentGenre)
 	st.Kind = KindCustom
+	st.MainGenres = []string{}
 	if genre {
 		st.Kind = KindGenre
 	}
@@ -92,8 +93,42 @@ func (s *Service) List(ctx context.Context, userID string) ([]Station, error) {
 		if list[i].TrackCount, err = s.PoolSize(ctx, userID, list[i].ID, list[i].Definition()); err != nil {
 			return nil, err
 		}
+		if list[i].MainGenres, err = s.mainGenres(ctx, list[i]); err != nil {
+			return nil, err
+		}
 	}
 	return list, nil
+}
+
+// A station of chosen playlists without genres has as main genres the
+// genres that at least mainGenreShare of its songs have as their main genre,
+// at most maxMainGenres, most songs first.
+const (
+	mainGenreShare = 0.2
+	maxMainGenres  = 3
+)
+
+// mainGenres returns the station's main genres: genres, never styles, and
+// the same for every user (bans and hides do not count).
+func (s *Service) mainGenres(ctx context.Context, st Station) ([]string, error) {
+	if st.Kind != KindCustom || st.AllPlaylists || len(st.Genres) > 0 {
+		return []string{}, nil
+	}
+	args := sqlArgs{}
+	pool := st.Definition().where(&args)
+	rows, err := s.pool.Query(ctx, `
+		WITH pool AS (SELECT t.id FROM tracks t WHERE `+pool+`)
+		SELECT g.genre FROM pool p
+		JOIN track_station_genres g ON g.track_id = p.id AND g.is_primary
+		JOIN `+catalogSQL+` sc ON sc.id = g.genre AND sc.kind = '`+CatalogGenre+`'
+		GROUP BY g.genre
+		HAVING COUNT(DISTINCT p.id) >= `+args.add(mainGenreShare)+`::float8 * (SELECT COUNT(*) FROM pool)
+		ORDER BY COUNT(DISTINCT p.id) DESC, g.genre
+		LIMIT `+fmt.Sprint(maxMainGenres), args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // Get returns the station if the user may play it. A hidden genre station
@@ -103,7 +138,10 @@ func (s *Service) Get(ctx context.Context, userID, id string) (Station, error) {
 	if err != nil {
 		return st, err
 	}
-	st.TrackCount, err = s.PoolSize(ctx, userID, st.ID, st.Definition())
+	if st.TrackCount, err = s.PoolSize(ctx, userID, st.ID, st.Definition()); err != nil {
+		return st, err
+	}
+	st.MainGenres, err = s.mainGenres(ctx, st)
 	return st, err
 }
 
