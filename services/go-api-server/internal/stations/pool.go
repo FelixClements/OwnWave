@@ -21,8 +21,12 @@ func (a *sqlArgs) add(v any) string {
 // station genres or as their style.
 func (d Definition) where(args *sqlArgs) string {
 	if d.Library {
-		return `t.id IN (
-		SELECT s.track_id FROM songs s WHERE s.best_copy AND s.track_id IN (` + songsWithGenres(args.add(d.Genres), true) + `))`
+		// A best copy is a track with no track_copies row. Spelled through
+		// songs.best_copy, Postgres estimated one best copy and nested-looped
+		// over the genre's tracks: one second per genre station, so listing
+		// ~75 of them took over a minute.
+		return `t.id IN (` + songsWithGenres(args.add(d.Genres), true) + `)
+		AND NOT EXISTS (SELECT 1 FROM track_copies c WHERE c.track_id = t.id)`
 	}
 	matches, picks := "", ""
 	if !d.AllPlaylists {
