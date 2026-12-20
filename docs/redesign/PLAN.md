@@ -50,7 +50,7 @@ The Next.js static export is replaced by Vite because the UI is a pure client-si
 - **Genre correction**: an admin's genre for a song or an artist. It replaces the blended genre at the next scoring.
 - **Genre station**: the shared station OwnWave keeps for one station genre: every song of the library with that main genre. Created and shown once the genre has 25 such songs, hidden (never deleted) below 20. Admins can rename it, hide it for good, or turn genre stations off. See [ADR 0001](../adr/0001-auto-genre-stations.md) and [ADR 0002](../adr/0002-library-genre-stations.md).
 - **Suggestion**: a station OwnWave proposes for a single playlist: the whole playlist, or one station genre with enough tracks in it.
-- **Station refresh**: one pass of the pipeline that groups copies, matches playlist tracks to local files, rebuilds library picks and brings the genre stations in line with the library. Logged as a **refresh run**.
+- **Station refresh**: one pass of the pipeline that groups copies, updates the credited artists, matches playlist tracks to local files, rebuilds library picks and brings the genre stations in line with the library. Logged as a **refresh run**.
 
 ## Phase 1: genre engine
 

@@ -3,6 +3,8 @@ package stations
 import (
 	"context"
 	"time"
+
+	"ownwave/api/internal/artists"
 )
 
 // QueuePageSize caps one queue response; the client refetches when it reaches
@@ -30,6 +32,8 @@ type QueueTrack struct {
 	OutroEndSeconds       float64  `json:"outro_end_seconds"`
 	Position              int      `json:"position"`
 	Liked                 bool     `json:"liked"`
+	// Artists are the credited artists in Artist.
+	Artists []artists.Ref `json:"artists,omitempty"`
 }
 
 // Queue returns up to QueuePageSize songs of the station for the user: the
@@ -46,7 +50,8 @@ func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueT
 	if err != nil {
 		return nil, err
 	}
-	return orderQueue(items, s.recentHours, time.Now()), nil
+	queue := orderQueue(items, s.recentHours, time.Now())
+	return queue, artists.Attach(ctx, s.pool, queue, func(t *QueueTrack) (string, *[]artists.Ref) { return t.ID, &t.Artists })
 }
 
 // queuePool reads the songs the station plays for the user, each with when

@@ -281,11 +281,13 @@ func newRouter(h *Handler, webDir string) http.Handler {
 				r.Use(httprate.LimitByIP(300, time.Minute))
 				r.Get("/tracks/{id}/cover", h.GetTrackCover)
 				r.Get("/stations/{id}/cover", h.GetStationCover)
+				r.Get("/artists/{id}/cover", h.GetArtistCover)
 			})
 
 			r.Get("/tracks", h.ListTracks)
 			r.Get("/albums", h.ListAlbums)
 			r.Get("/artists", h.ListArtists)
+			r.Get("/artists/{id}", h.GetArtist)
 			r.Get("/search", h.Search)
 			r.Get("/search/stations", h.SearchStations)
 			r.Get("/browse", h.Browse)

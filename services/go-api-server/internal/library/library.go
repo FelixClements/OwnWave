@@ -1,7 +1,7 @@
 // Package library reads the music library: tracks, albums and artists.
 //
-// Python's analytics service owns these tables (ADR 0005); this package
-// only reads them.
+// Python's analytics service owns the library's tables, and internal/artists
+// the credited artists (ADR 0005); this package only reads them.
 package library
 
 import (
@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"ownwave/api/internal/artists"
 )
 
 // Service reads the library tables.
@@ -31,11 +33,8 @@ type Track struct {
 	SampleRate      *int     `json:"sample_rate,omitempty"`
 	Channels        *int     `json:"channels,omitempty"`
 	Loudness        *float64 `json:"loudness,omitempty"`
-}
-
-type Artist struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	// Artists are the credited artists in Artist.
+	Artists []artists.Ref `json:"artists,omitempty"`
 }
 
 type Album struct {
@@ -92,7 +91,15 @@ func (s *Service) ListTracks(ctx context.Context, limit, offset int, q string) (
 		}
 		tracks = append(tracks, t)
 	}
-	return tracks, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return tracks, AttachArtists(ctx, s.pool, tracks)
+}
+
+// AttachArtists fills in the credited artists of tracks.
+func AttachArtists(ctx context.Context, q artists.Querier, tracks []Track) error {
+	return artists.Attach(ctx, q, tracks, func(t *Track) (string, *[]artists.Ref) { return t.ID, &t.Artists })
 }
 
 func (s *Service) ListAlbums(ctx context.Context) ([]Album, error) {
@@ -116,27 +123,6 @@ func (s *Service) ListAlbums(ctx context.Context) ([]Album, error) {
 	return albums, rows.Err()
 }
 
-func (s *Service) ListArtists(ctx context.Context) ([]Artist, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, name
-		FROM artists
-		ORDER BY name
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	artists := make([]Artist, 0)
-	for rows.Next() {
-		var a Artist
-		if err := rows.Scan(&a.ID, &a.Name); err != nil {
-			return nil, err
-		}
-		artists = append(artists, a)
-	}
-	return artists, rows.Err()
-}
-
 func (s *Service) Search(ctx context.Context, query string) (SearchResults, error) {
 	results := SearchResults{
 		Tracks:  make([]Track, 0),
@@ -148,24 +134,8 @@ func (s *Service) Search(ctx context.Context, query string) (SearchResults, erro
 		return results, nil
 	}
 
-	artistRows, err := s.pool.Query(ctx, `
-		SELECT id::text, name
-		FROM artists
-		WHERE to_tsvector('simple', name) @@ plainto_tsquery('simple', $1)
-		LIMIT 20
-	`, tsquery)
-	if err != nil {
-		return results, err
-	}
-	defer artistRows.Close()
-	for artistRows.Next() {
-		var a Artist
-		if err := artistRows.Scan(&a.ID, &a.Name); err != nil {
-			return results, err
-		}
-		results.Artists = append(results.Artists, a)
-	}
-	if err := artistRows.Err(); err != nil {
+	var err error
+	if results.Artists, err = s.searchArtists(ctx, tsquery); err != nil {
 		return results, err
 	}
 
@@ -212,8 +182,7 @@ func (s *Service) Search(ctx context.Context, query string) (SearchResults, erro
 	if err := trackRows.Err(); err != nil {
 		return results, err
 	}
-
-	return results, nil
+	return results, AttachArtists(ctx, s.pool, results.Tracks)
 }
 
 func (s *Service) CountTracks(ctx context.Context) (int, error) {

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"ownwave/api/internal/artists"
 )
 
 // --- review queue -------------------------------------------------------------
@@ -16,6 +18,8 @@ type GenreReviewSong struct {
 	TrackID string  `json:"track_id"`
 	Title   string  `json:"title"`
 	Artist  *string `json:"artist,omitempty"`
+	// Artists are the credited artists in Artist.
+	Artists []artists.Ref `json:"artists,omitempty"`
 	// Genre is the decided genre; nil for an unsure song.
 	Genre *string `json:"genre"`
 	Style *string `json:"style,omitempty"`
@@ -128,8 +132,17 @@ func (s *Service) GenreReview(ctx context.Context, offset, limit int) (GenreRevi
 		err = s.pool.QueryRow(ctx, `
 			SELECT COUNT(DISTINCT COALESCE(release_id, track_id))::int, COUNT(*)::int FROM (`+reviewQueue+`) q
 		`).Scan(&page.Total, &page.Songs)
+		return page, err
 	}
-	return page, err
+	var songs []*GenreReviewSong
+	for _, g := range page.Groups {
+		for i := range g.Songs {
+			songs = append(songs, &g.Songs[i])
+		}
+	}
+	return page, artists.Attach(ctx, s.pool, songs, func(song **GenreReviewSong) (string, *[]artists.Ref) {
+		return (*song).TrackID, &(*song).Artists
+	})
 }
 
 // --- one song's decision ("why") --------------------------------------------------
@@ -138,9 +151,11 @@ func (s *Service) GenreReview(ctx context.Context, offset, limit int) (GenreRevi
 // breakdown it stored: each source's answer and fence, the fence, the
 // release lean, the classifier's vote and where the style came from.
 type GenreDecision struct {
-	TrackID      string          `json:"track_id"`
-	Title        string          `json:"title"`
-	Artist       *string         `json:"artist,omitempty"`
+	TrackID string  `json:"track_id"`
+	Title   string  `json:"title"`
+	Artist  *string `json:"artist,omitempty"`
+	// Artists are the credited artists in Artist.
+	Artists      []artists.Ref   `json:"artists,omitempty"`
 	GenreTag     *string         `json:"genre_tag,omitempty"`
 	ReleaseID    *string         `json:"release_id,omitempty"`
 	ReleaseTitle *string         `json:"release_title,omitempty"`
@@ -174,6 +189,11 @@ func (s *Service) GenreDecision(ctx context.Context, trackID string) (GenreDecis
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, ErrNotFound
 	}
+	if err != nil {
+		return d, err
+	}
+	one := []*GenreDecision{&d}
+	err = artists.Attach(ctx, s.pool, one, func(d **GenreDecision) (string, *[]artists.Ref) { return (*d).TrackID, &(*d).Artists })
 	return d, err
 }
 

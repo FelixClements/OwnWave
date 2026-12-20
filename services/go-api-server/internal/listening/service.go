@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"ownwave/api/internal/artists"
 	"ownwave/api/internal/library"
 )
 
@@ -54,6 +55,8 @@ type HistoryEntry struct {
 	Album     *string   `json:"album"`
 	StationID *string   `json:"station_id"`
 	PlayedAt  time.Time `json:"played_at"`
+	// Artists are the credited artists in Artist.
+	Artists []artists.Ref `json:"artists,omitempty"`
 }
 
 func (s *Service) ListHistory(ctx context.Context, userID string, limit int) ([]HistoryEntry, error) {
@@ -82,7 +85,10 @@ func (s *Service) ListHistory(ctx context.Context, userID string, limit int) ([]
 		}
 		entries = append(entries, e)
 	}
-	return entries, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return entries, artists.Attach(ctx, s.pool, entries, func(e *HistoryEntry) (string, *[]artists.Ref) { return e.TrackID, &e.Artists })
 }
 
 // PlayedCount is the number of distinct tracks the user has played on a station.
@@ -141,7 +147,10 @@ func (s *Service) ListFeedback(ctx context.Context, userID, feedback string, lim
 		}
 		tracks = append(tracks, t)
 	}
-	return tracks, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return tracks, library.AttachArtists(ctx, s.pool, tracks)
 }
 
 // HiddenTrack is a song a user hid on a station.
@@ -149,6 +158,8 @@ type HiddenTrack struct {
 	TrackID string  `json:"track_id"`
 	Title   string  `json:"title"`
 	Artist  *string `json:"artist,omitempty"`
+	// Artists are the credited artists in Artist.
+	Artists []artists.Ref `json:"artists,omitempty"`
 }
 
 // HideTrack keeps a song off one station for one user. Other stations and
@@ -195,9 +206,13 @@ func (s *Service) HiddenTracks(ctx context.Context, userID, stationID string) ([
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (HiddenTrack, error) {
+	tracks, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (HiddenTrack, error) {
 		var t HiddenTrack
 		err := row.Scan(&t.TrackID, &t.Title, &t.Artist)
 		return t, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return tracks, artists.Attach(ctx, s.pool, tracks, func(t *HiddenTrack) (string, *[]artists.Ref) { return t.TrackID, &t.Artists })
 }

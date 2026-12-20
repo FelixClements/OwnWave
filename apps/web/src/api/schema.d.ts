@@ -440,8 +440,51 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every artist */
+        /**
+         * Every artist, by name
+         * @description Credited artists: a song by "A; B" or "A feat. B" counts for both A
+         *     and B. They follow the library after each scan.
+         */
         get: operations["listArtists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artists/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An artist with their songs by release */
+        get: operations["getArtist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artists/{id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cover art of one of the artist's songs
+         * @description Rate limited to 300 per minute per IP, together with the other
+         *     covers. 204 when none of the songs tried has cover art; 404 only for
+         *     an unknown artist.
+         */
+        get: operations["getArtistCover"];
         put?: never;
         post?: never;
         delete?: never;
@@ -457,7 +500,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Search tracks, albums and artists */
+        /**
+         * Search tracks, albums and artists
+         * @description Artists are credited artists whose name contains every word of the
+         *     query, whatever its case and accents: best match first, then most
+         *     songs. At most 20 of each kind.
+         */
         get: operations["search"];
         put?: never;
         post?: never;
@@ -1429,6 +1477,8 @@ export interface components {
             id: string;
             title: string;
             artist?: string;
+            /** @description Each artist the artist text credits, in its order; left out when none is known yet */
+            artists?: components["schemas"]["CreditedArtist"][];
             album?: string;
             track_number?: number;
             /** Format: double */
@@ -1464,6 +1514,8 @@ export interface components {
             track_id: string;
             title: string;
             artist?: string | null;
+            /** @description Each artist the artist text credits, in its order; left out when none is known yet */
+            artists?: components["schemas"]["CreditedArtist"][];
             album?: string | null;
             station_id?: string | null;
             /** Format: date-time */
@@ -1473,9 +1525,35 @@ export interface components {
             id: string;
             title: string;
         };
+        /** @description Someone credited on at least one song. Names that differ only in case, accents or spacing are one artist */
         Artist: {
             id: string;
             name: string;
+            /** @description Songs that credit the artist, copies counted once */
+            song_count?: number;
+        };
+        /** @description An artist a song credits; GET /api/artists/{id} is their page */
+        CreditedArtist: {
+            id: string;
+            name: string;
+        };
+        ArtistPage: {
+            id: string;
+            name: string;
+            /** @description Songs that credit the artist, copies counted once */
+            song_count: number;
+            /** @description Ids of the genres at least 20% of the artist's songs have as their main genre (at most 3, most songs first) */
+            main_genres: string[];
+            /** @description The artist's songs by release, the release with the most of them first; songs without a release come last */
+            releases: components["schemas"]["ArtistRelease"][];
+        };
+        ArtistRelease: {
+            /** @description Left out for the songs without a release */
+            id?: string;
+            /** @description Left out for the songs without a release */
+            title?: string;
+            /** @description By track number; each song by its best copy */
+            songs: components["schemas"]["Track"][];
         };
         Station: {
             id: string;
@@ -1643,6 +1721,8 @@ export interface components {
             track_id: string;
             title: string;
             artist?: string;
+            /** @description Each artist the artist text credits, in its order; left out when none is known yet */
+            artists?: components["schemas"]["CreditedArtist"][];
             /** Format: double */
             duration_seconds?: number;
             /** @description How many of the playlist's tracks have this song among their nearest */
@@ -1654,11 +1734,15 @@ export interface components {
             track_id: string;
             title: string;
             artist?: string;
+            /** @description Each artist the artist text credits, in its order; left out when none is known yet */
+            artists?: components["schemas"]["CreditedArtist"][];
         };
         GenreReviewSong: {
             track_id: string;
             title: string;
             artist?: string;
+            /** @description Each artist the artist text credits, in its order; left out when none is known yet */
+            artists?: components["schemas"]["CreditedArtist"][];
             /** @description The decided genre; null for an unsure song */
             genre: string | null;
             style?: string;
@@ -1697,6 +1781,8 @@ export interface components {
             track_id: string;
             title: string;
             artist?: string;
+            /** @description Each artist the artist text credits, in its order; left out when none is known yet */
+            artists?: components["schemas"]["CreditedArtist"][];
             genre_tag?: string;
             release_id?: string;
             release_title?: string;
@@ -1799,6 +1885,8 @@ export interface components {
             track_id?: string;
             track_title?: string;
             track_artist?: string;
+            /** @description Each artist the track_artist text credits, in its order; left out when none is known yet */
+            track_artists?: components["schemas"]["CreditedArtist"][];
             /** @description Set when it corrects a release */
             release_id?: string;
             release_title?: string;
@@ -1824,6 +1912,8 @@ export interface components {
             track_id?: string;
             local_title?: string;
             local_artist?: string;
+            /** @description Each artist the local_artist text credits, in its order; left out when none is known yet */
+            local_artists?: components["schemas"]["CreditedArtist"][];
             /** @enum {string} */
             match_method?: "exact" | "fuzzy" | "manual";
             /** @description An admin set the match: picked track_id, or marked it as having no local file when track_id is absent */
@@ -2603,6 +2693,47 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    getArtist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Artist */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtistPage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getArtistCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            204: components["responses"]["NoCover"];
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     search: {

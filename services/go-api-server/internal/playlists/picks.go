@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"ownwave/api/internal/artists"
 )
 
 const (
@@ -31,6 +33,8 @@ type Pick struct {
 	DurationSeconds *float64 `json:"duration_seconds,omitempty"`
 	Hits            int      `json:"hits"`
 	Similarity      float32  `json:"similarity"`
+	// Artists are the credited artists in Artist.
+	Artists []artists.Ref `json:"artists,omitempty"`
 }
 
 // candidate is a song that one or more playlist tracks have among their
@@ -269,11 +273,15 @@ func (s *Service) Picks(ctx context.Context, playlistID string) ([]Pick, error) 
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Pick, error) {
+	picks, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Pick, error) {
 		var p Pick
 		err := row.Scan(&p.TrackID, &p.Title, &p.Artist, &p.DurationSeconds, &p.Hits, &p.Similarity)
 		return p, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return picks, artists.Attach(ctx, s.pool, picks, func(p *Pick) (string, *[]artists.Ref) { return p.TrackID, &p.Artists })
 }
 
 // RemovePick takes a song out of a playlist's picks for good; the playlist's

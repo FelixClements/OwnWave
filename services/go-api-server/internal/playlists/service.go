@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"ownwave/api/internal/artists"
 	"ownwave/api/internal/spotify"
 )
 
@@ -69,7 +70,9 @@ type Item struct {
 	TrackID        *string   `json:"track_id,omitempty"`
 	LocalTitle     *string   `json:"local_title,omitempty"`
 	LocalArtist    *string   `json:"local_artist,omitempty"`
-	MatchMethod    *string   `json:"match_method,omitempty"`
+	// LocalArtists are the credited artists in LocalArtist.
+	LocalArtists []artists.Ref `json:"local_artists,omitempty"`
+	MatchMethod  *string       `json:"match_method,omitempty"`
 	// Manual is true when an admin set the match: picked the local file
 	// (with TrackID) or marked it as having none (without).
 	Manual bool `json:"manual"`
@@ -169,7 +172,15 @@ func (s *Service) Items(ctx context.Context, id string, filter ItemFilter) ([]It
 		}
 		out = append(out, it)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, artists.Attach(ctx, s.pool, out, func(it *Item) (string, *[]artists.Ref) {
+		if it.TrackID == nil {
+			return "", &it.LocalArtists
+		}
+		return *it.TrackID, &it.LocalArtists
+	})
 }
 
 // Add fetches a Spotify playlist and stores it (or re-syncs it when it is

@@ -71,6 +71,8 @@ Python).
 | `playlist_library_picks` | `internal/playlists/picks.go` |
 | `playlist_pick_removals` | `internal/playlists/picks.go` |
 | `track_copies` | `internal/playlists/copies.go` (#112, migration 028) |
+| `credited_artists` | `internal/artists/sync.go` (#164, migration 039) |
+| `track_credits` | `internal/artists/sync.go` (#164, migration 039) |
 
 ### `app_state`, split by key
 

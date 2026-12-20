@@ -14,6 +14,28 @@ _Avoid_: album (when the release is meant), record
 A release whose songs come from several artists, such as a "Various Artists" album.
 _Avoid_: sampler, mix (unless it is a DJ mix)
 
+**Artist**:
+Someone credited on at least one song, identified by name regardless of case and accents. Two artists who share a name count as one, and a band name such as "Earth, Wind & Fire" is one artist.
+_Avoid_: performer, credit (when one artist is meant)
+
+**Main genres** (of an artist):
+The genres that at least 20% of the artist's songs have as their genre, at most three.
+_Avoid_: artist genres (that is a weak source)
+
+**Joint credit**:
+A song's artist line that names several artists, such as "Virtua; Akraa" or "A feat. B". The song belongs to each of them.
+_Avoid_: collaboration, multi-artist
+
+### Stations
+
+**Artist station**:
+A personal station a user starts from one artist, at most one per artist. It plays every song the artist is credited on and, unless switched off, similar songs.
+_Avoid_: artist radio, artist mix, seed station
+
+**Similar song** (of an artist station):
+A library song that sounds like the artist's songs but does not credit the artist.
+_Avoid_: library pick (that is a playlist's), recommendation, related song
+
 ### Genres
 
 **Genre**:
