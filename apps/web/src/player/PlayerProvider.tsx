@@ -82,7 +82,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   const stationRef = useRef<NowPlaying['station']>(null);
   const counted = useRef<string | null>(null);
-  const fetching = useRef(false);
+  /** The station more tracks are being fetched for. */
+  const fetching = useRef<string | null>(null);
 
   const engineRef = useRef<PlayerEngine<QueueTrack> | null>(null);
   if (!engineRef.current && typeof Audio !== 'undefined') {
@@ -118,15 +119,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   async function loadMore() {
     const station = stationRef.current;
-    if (!station || fetching.current) return;
-    fetching.current = true;
+    if (!station || fetching.current === station.id) return;
+    fetching.current = station.id;
     try {
-      engineRef.current?.append(await fetchQueue(station.id));
+      const more = await fetchQueue(station.id);
+      if (stationRef.current?.id !== station.id) return; // another station plays by now
+      engineRef.current?.append(more);
       sync();
     } catch {
       // Retried at the next track change.
     } finally {
-      fetching.current = false;
+      if (fetching.current === station.id) fetching.current = null;
     }
   }
 

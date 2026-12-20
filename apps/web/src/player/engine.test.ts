@@ -167,4 +167,137 @@ describe('PlayerEngine', () => {
     expect(events.onError).toHaveBeenCalledWith(expect.objectContaining({ id: '1' }), expect.any(Error));
     expect(engine.current?.id).toBe('2');
   });
+
+  describe('when the station plays all its tracks again', () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `t${i}`);
+    const shuffled = <X,>(list: X[], seed: number) => {
+      let x = seed;
+      return list.map((v) => [(x = (x * 1103515245 + 12345) % 2147483648), v] as const).sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+    };
+
+    /** Plays `plays` tracks of a station; the server answers every request with `page`. */
+    function listen(size: number, plays: number, page: (request: number) => string[] = () => ids(size)) {
+      const heard: string[] = [];
+      let requests = 0;
+      let wanted = false;
+      const a = new FakeAudio();
+      const engine = new PlayerEngine<T>((t) => t.id, { onTrack: (t) => heard.push(t.id), onNeedMore: () => (wanted = true) }, [a, new FakeAudio()]);
+      const answer = () => {
+        if (!wanted) return;
+        wanted = false;
+        requests++;
+        engine.append(tracks(...page(requests)));
+      };
+      engine.load(tracks(...page(0)));
+      answer();
+      while (heard.length < plays && engine.current) {
+        engine.next();
+        answer();
+      }
+      return { heard, requests, engine };
+    }
+
+    /** The fewest other tracks between two plays of one. */
+    const closest = (heard: string[]) => {
+      const last = new Map<string, number>();
+      let min = Infinity;
+      heard.forEach((id, i) => {
+        if (last.has(id)) min = Math.min(min, i - last.get(id)! - 1);
+        last.set(id, i);
+      });
+      return min;
+    };
+
+    it.each([1, 2, 3, 4, 10, 40, 50, 51, 52, 53, 54, 60])('keeps a station of %i tracks going, each after all the others or 50 of them', (size) => {
+      // The server shuffles every page.
+      const { heard, requests } = listen(size, 400, (n) => shuffled(ids(size), n + 1));
+      expect(heard).toHaveLength(400);
+      expect(new Set(heard).size).toBe(size);
+      expect(closest(heard)).toBeGreaterThanOrEqual(Math.min(50, size - 1));
+      expect(requests).toBeLessThanOrEqual(400);
+    });
+
+    it('keeps the order of the page: new tracks first, then the ones queued longest ago', () => {
+      const { engine } = setup();
+      engine.load(tracks('a', 'b', 'c'));
+      engine.append(tracks('x', 'a', 'y', 'b', 'c'));
+      expect(engine.upcoming.map((t) => t.id)).toEqual(['b', 'c', 'x', 'y']);
+      engine.next();
+      engine.next();
+      engine.append(tracks('y', 'x', 'c', 'b', 'a'));
+      expect(engine.upcoming.map((t) => t.id)).toEqual(['x', 'y', 'a', 'b', 'c', 'x', 'y']);
+    });
+
+    it('plays the songs that are left after the station shrinks', () => {
+      const { heard } = listen(8, 40, (n) => (n ? ids(8).slice(0, 3) : ids(8)));
+      expect(heard.slice(0, 8)).toEqual(ids(8));
+      expect(new Set(heard.slice(8))).toEqual(new Set(ids(3)));
+      expect(closest(heard.slice(8))).toBe(2);
+    });
+
+    it('adds only songs not among the last 50 on a large station', () => {
+      const { engine } = setup();
+      engine.load(tracks(...ids(200)));
+      for (let i = 0; i < 197; i++) engine.next();
+      const page = [...ids(200)].reverse();
+      engine.append(tracks(...page));
+      expect(engine.upcoming.map((t) => t.id)).toEqual(['t198', 't199', ...page.slice(53)]);
+    });
+
+    it('asks once for an empty page and then stops', () => {
+      const { heard, requests, engine } = listen(2, 50, (n) => (n ? [] : ids(2)));
+      expect(heard).toEqual(['t0', 't1']);
+      expect(requests).toBe(3); // at each track start, and when it ran out
+      expect(engine.current).toBeNull();
+      engine.next();
+      expect(engine.current).toBeNull();
+    });
+
+    it('asks at most once per track, however small the pages', () => {
+      const { engine, events } = setup();
+      engine.load(tracks('1'));
+      expect(events.onNeedMore).toHaveBeenCalledTimes(1);
+      for (let i = 0; i < 20; i++) engine.append(tracks('1'));
+      expect(events.onNeedMore).toHaveBeenCalledTimes(1);
+    });
+
+    const active = (engine: PlayerEngine<T>) => (engine as unknown as { active: FakeAudio }).active;
+
+    it('stops when none of its tracks can be played', async () => {
+      const { engine, events } = setup();
+      events.onNeedMore.mockImplementation(() => queueMicrotask(() => engine.append(tracks('1', '2', '3'))));
+      engine.load(tracks('1', '2', '3'));
+      for (let i = 0; i < 20; i++) {
+        active(engine).emit('error');
+        await Promise.resolve();
+      }
+      expect(engine.current).toBeNull();
+      expect(events.onNeedMore.mock.calls.length).toBeLessThan(10);
+    });
+
+    it('tries a track that failed again after another one played', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3'));
+      active(engine).emit('error');
+      engine.append(tracks('1', '2', '3'));
+      expect(engine.upcoming.map((t) => t.id)).toEqual(['3', '2', '3']);
+      active(engine).at(5);
+      engine.next();
+      engine.append(tracks('1', '2', '3'));
+      expect(engine.upcoming.map((t) => t.id)).toEqual(['2', '3', '1', '2', '3']);
+    });
+
+    it('drops a banned track everywhere it is still to come', () => {
+      const { engine, b } = setup();
+      engine.load(tracks('1', '2'));
+      engine.append(tracks('1', '2'));
+      engine.remove('2');
+      expect(engine.upcoming.map((t) => t.id)).toEqual(['1']);
+      expect(b.src).toBe('/api/stream/1');
+      engine.append(tracks('3'));
+      engine.remove('1');
+      expect(engine.current?.id).toBe('3');
+      expect(engine.upcoming).toEqual([]);
+    });
+  });
 });
