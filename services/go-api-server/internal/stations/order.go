@@ -2,6 +2,7 @@ package stations
 
 import (
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,26 +17,55 @@ const artistGap = 3
 // position it takes the first remaining track whose artist is not among
 // the last gap artists, except that an artist with just enough slots
 // left to keep its spacing goes first. When no track qualifies (e.g. a
-// one-artist pool) it takes the first remaining track.
+// one-artist pool) it takes the first remaining track. A track's whole
+// artist text is its artist.
 func spreadArtists(items []queued, gap int) []queued {
+	return spread(items, gap, func(t QueueTrack) []string {
+		if a := artistKey(t); a != "" {
+			return []string{a}
+		}
+		return nil
+	})
+}
+
+// spreadCredits is spreadArtists by the artists each track credits, so "A"
+// and "A; B" are kept apart too. A track whose credit names nobody counts by
+// its artist text.
+func spreadCredits(items []queued, gap int) []queued {
+	return spread(items, gap, func(t QueueTrack) []string {
+		if len(t.Artists) == 0 {
+			if a := artistKey(t); a != "" {
+				return []string{a}
+			}
+		}
+		ids := make([]string, len(t.Artists))
+		for i, a := range t.Artists {
+			ids[i] = a.ID
+		}
+		return ids
+	})
+}
+
+// spread is spreadArtists with artistsOf telling a track's artists.
+func spread(items []queued, gap int, artistsOf func(QueueTrack) []string) []queued {
 	out := make([]queued, 0, len(items))
 	rest := append([]queued(nil), items...)
 	remaining := map[string]int{}
 	for _, it := range rest {
-		if a := artistKey(it.track); a != "" {
+		for _, a := range artistsOf(it.track) {
 			remaining[a]++
 		}
 	}
-	recent := make([]string, 0, gap)
+	recent := make([][]string, 0, gap)
 	for len(rest) > 0 {
 		pick, found := 0, false
 		for i, it := range rest {
-			a := artistKey(it.track)
-			if containsArtist(recent, a) {
+			names := artistsOf(it.track)
+			if playedRecently(recent, names) {
 				continue
 			}
 			// c tracks spaced gap apart need (c-1)*(gap+1)+1 slots.
-			if a != "" && (remaining[a]-1)*(gap+1)+1 >= len(rest) {
+			if slices.ContainsFunc(names, func(a string) bool { return (remaining[a]-1)*(gap+1)+1 >= len(rest) }) {
 				pick, found = i, true
 				break
 			}
@@ -46,9 +76,11 @@ func spreadArtists(items []queued, gap int) []queued {
 		it := rest[pick]
 		rest = append(rest[:pick], rest[pick+1:]...)
 		out = append(out, it)
-		if a := artistKey(it.track); a != "" {
-			remaining[a]--
-			recent = append(recent, a)
+		if names := artistsOf(it.track); len(names) > 0 {
+			for _, a := range names {
+				remaining[a]--
+			}
+			recent = append(recent, names)
 			if len(recent) > gap {
 				recent = recent[1:]
 			}
@@ -64,13 +96,14 @@ func artistKey(t QueueTrack) string {
 	return strings.ToLower(strings.TrimSpace(*t.Artist))
 }
 
-func containsArtist(recent []string, a string) bool {
-	if a == "" {
-		return false
-	}
+// playedRecently reports whether one of the recent tracks has one of the
+// artists.
+func playedRecently(recent [][]string, names []string) bool {
 	for _, r := range recent {
-		if r == a {
-			return true
+		for _, a := range names {
+			if slices.Contains(r, a) {
+				return true
+			}
 		}
 	}
 	return false
@@ -85,7 +118,6 @@ const playedAgeGroup = 7 * 24 * time.Hour
 // first. Never-played songs and each week-wide age group are shuffled, so
 // repeat listens still vary. It then spaces out artists and truncates to a page.
 func orderQueue(items []queued, recentHours int, now time.Time) []QueueTrack {
-	cutoff := now.Add(-time.Duration(recentHours) * time.Hour)
 	// Two entries with one title+artist play as one: it counts as played
 	// when either was, so the other cannot bring it back early.
 	first := make(map[string]int, len(items))
@@ -105,10 +137,41 @@ func orderQueue(items []queued, recentHours int, now time.Time) []QueueTrack {
 		first[key] = len(unique)
 		unique = append(unique, it)
 	}
+	return queuePage(spreadArtists(byTurn(unique, recentHours, now), artistGap))
+}
 
+// orderArtistQueue orders an artist station: it starts with the artist, who
+// then plays every second song until their songs run out. The artist's songs
+// and the similar ones each take turns as in orderQueue, and the similar
+// songs keep their artists apart among themselves. It drops no entry with the
+// title and artist of another: the station plays every song that credits the
+// artist, and as many as it counts.
+func orderArtistQueue(items []queued, recentHours int, now time.Time) []QueueTrack {
+	var own, similar []queued
+	for _, it := range items {
+		if it.track.Similar {
+			similar = append(similar, it)
+		} else {
+			own = append(own, it)
+		}
+	}
+	own = byTurn(own, recentHours, now)
+	similar = spreadCredits(byTurn(similar, recentHours, now), artistGap)
+
+	ordered := make([]queued, 0, len(items))
+	for len(own) > 0 && len(similar) > 0 {
+		ordered = append(ordered, own[0], similar[0])
+		own, similar = own[1:], similar[1:]
+	}
+	return queuePage(append(append(ordered, own...), similar...))
+}
+
+// byTurn orders songs by whose turn it is, as orderQueue describes.
+func byTurn(items []queued, recentHours int, now time.Time) []queued {
+	cutoff := now.Add(-time.Duration(recentHours) * time.Hour)
 	var never, recent []queued
 	played := map[int64][]queued{}
-	for _, it := range unique {
+	for _, it := range items {
 		switch {
 		case it.lastPlayed == nil:
 			never = append(never, it)
@@ -134,8 +197,11 @@ func orderQueue(items []queued, recentHours int, now time.Time) []QueueTrack {
 		fresh = append(fresh, played[age]...)
 	}
 	sort.SliceStable(recent, func(i, j int) bool { return recent[i].lastPlayed.Before(*recent[j].lastPlayed) })
+	return append(fresh, recent...)
+}
 
-	ordered := spreadArtists(append(fresh, recent...), artistGap)
+// queuePage numbers the first QueuePageSize songs.
+func queuePage(ordered []queued) []QueueTrack {
 	if len(ordered) > QueuePageSize {
 		ordered = ordered[:QueuePageSize]
 	}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"ownwave/api/internal/library"
+	"ownwave/api/internal/stations"
 )
 
 // ArtistPage is what an artist's page shows.
@@ -14,6 +15,10 @@ type ArtistPage struct {
 	// most three, most songs first.
 	MainGenres []string          `json:"main_genres"`
 	Releases   []library.Release `json:"releases"`
+	// SimilarCount is how many similar songs a station of the artist plays.
+	SimilarCount int `json:"similar_count"`
+	// Station is the user's station of the artist, if they have one.
+	Station *stations.Station `json:"station,omitempty"`
 }
 
 func (h *Handler) ListArtists(w http.ResponseWriter, r *http.Request) {
@@ -25,8 +30,13 @@ func (h *Handler) ListArtists(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"artists": artists})
 }
 
-// GetArtist returns an artist with their songs by release.
+// GetArtist returns an artist with their songs by release, and the user's
+// station of them.
 func (h *Handler) GetArtist(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.currentUser(w, r)
+	if !ok {
+		return
+	}
 	artist, ok := h.artist(w, r)
 	if !ok {
 		return
@@ -45,6 +55,14 @@ func (h *Handler) GetArtist(w http.ResponseWriter, r *http.Request) {
 	}
 	if page.MainGenres, err = h.stations.SongMainGenres(r.Context(), songs); err != nil {
 		writeInternalError(w, r, "artist genres", err)
+		return
+	}
+	if page.SimilarCount, err = h.stations.SimilarCount(r.Context(), artist.ID); err != nil {
+		writeInternalError(w, r, "artist similar songs", err)
+		return
+	}
+	if page.Station, err = h.stations.ForArtist(r.Context(), user.ID, artist.ID); err != nil {
+		writeInternalError(w, r, "artist station", err)
 		return
 	}
 	// The songs above are the ones to count, should a scan run in between.

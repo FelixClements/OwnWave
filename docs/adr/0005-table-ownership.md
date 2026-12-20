@@ -59,7 +59,7 @@ Python).
 | `user_invites` | `internal/auth/service.go` |
 | `listening_history` | `internal/listening/service.go` |
 | `track_feedback` | `internal/listening/service.go` |
-| `stations` | `internal/stations/service.go`, `internal/stations/genre_stations.go` |
+| `stations` | `internal/stations/service.go`, `internal/stations/artist_stations.go` (`artist_id`, #165, migration 040), `internal/stations/genre_stations.go` |
 | `station_playlists` | `internal/stations/service.go` |
 | `station_suggestion_dismissals` | `internal/stations/service.go` |
 | `station_refresh_runs` | the genre-station refresh |

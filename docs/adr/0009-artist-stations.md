@@ -1,6 +1,6 @@
 # 0009: Artist stations, with artists identified by name
 
-Status: accepted, 2026-12-20. The artists (decisions 2 and 3) are built: issue #164, migration 039. The stations are not yet.
+Status: accepted, 2026-12-20. Built on the server: the artists (decisions 2 and 3, issue #164, migration 039) and the stations (issue #165, migration 040). The web (#166) and Android (#167) screens are not yet.
 
 ## Context
 
@@ -58,6 +58,30 @@ MusicBrainz artist id.
   artist with playlists and genres that nobody has asked for.
 - **Enhance's limit of one similar song per own song.** It gives an artist with
   3 songs a station of 6.
+
+## How the server does it
+
+- **Similar songs** come from the first 20 entries of each song's neighbour
+  list. Some lists have grown longer for a playlist and would otherwise count
+  for more. So an artist with one song gets at most 20 similar songs, not 39,
+  and an artist whose songs are far from all others gets fewer.
+- **The set follows from the library alone.** It is worked out when it is
+  asked for. A song the user banned or hid leaves it without another taking
+  its place.
+- **Order.** The artist's songs and the similar songs each take turns by the
+  rules of all stations: never played first, then longest ago, recent plays
+  last. Similar songs keep their credited artists apart among themselves. The
+  queue does not drop songs with the same title and artist, as it does on
+  other stations, so the station plays exactly the songs it counts.
+- **Clients** see a custom station with an `artist`. A new value of the
+  required `kind` would break the installed Android apps. `similar_songs` is
+  stored as `enhance`, and setting either sets both, so the Enhance button of
+  those apps works.
+- **An artist without songs** stays in `credited_artists` while a station uses
+  them, with the same id and name. Lists and searches leave them out.
+
+On a copy of the live library, counting an artist station takes about 1 ms.
+For the largest artist (91 songs) it takes 3 ms, and a queue 18 ms.
 
 ## Consequences
 

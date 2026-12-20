@@ -526,8 +526,12 @@ export interface paths {
         get: operations["listStations"];
         put?: never;
         /**
-         * Create a custom station (admins create shared stations)
-         * @description 409 when the station would play exactly what a genre station plays
+         * Create a custom station (admins create shared stations) or an artist station
+         * @description With artist_id: the user's station of that artist, which is always
+         *     personal. There is one per user and artist: when the user has it
+         *     already, the answer is that station, unchanged.
+         *
+         *     409 when the station would play exactly what a genre station plays
          *     (every playlist, that one genre), unless the genre is excluded.
          */
         post: operations["createStation"];
@@ -565,7 +569,8 @@ export interface paths {
         get: operations["getStation"];
         /**
          * Change a station (omitted fields keep their value)
-         * @description A genre station only changes its name; the refresh then keeps it.
+         * @description A genre station only changes its name; the refresh then keeps it. An
+         *     artist station only changes its name and similar_songs.
          */
         put: operations["updateStation"];
         post?: never;
@@ -594,6 +599,10 @@ export interface paths {
          *     same artist at most once every 4 tracks when possible. Of several
          *     copies of a song, the best one. Banned songs and songs the user hid
          *     on this station never. Fetch again when the queue runs out.
+         *
+         *     An artist station starts with the artist, who plays every second
+         *     song until their songs run out; the rest are similar songs. The order
+         *     above holds for the artist's songs and for the similar ones.
          */
         get: operations["getQueue"];
         put?: never;
@@ -651,7 +660,7 @@ export interface paths {
         };
         /**
          * Cover art for a station (its playlist's cover, or one of its tracks')
-         * @description A station made from exactly one playlist uses that playlist's cover when it has one; otherwise the cover art of one of its tracks. 204 when there is none; 404 only for an unknown station.
+         * @description A station made from exactly one playlist uses that playlist's cover when it has one; otherwise the cover art of one of its tracks (for an artist station, one of the artist's songs). 204 when there is none; 404 only for an unknown station.
          */
         get: operations["getStationCover"];
         put?: never;
@@ -1494,6 +1503,8 @@ export interface components {
         QueueTrack: components["schemas"]["Track"] & {
             position: number;
             liked: boolean;
+            /** @description On an artist station: a similar song, not one of the artist's; left out otherwise */
+            similar?: boolean;
             /** Format: double */
             bpm?: number;
             key?: string;
@@ -1546,6 +1557,10 @@ export interface components {
             main_genres: string[];
             /** @description The artist's songs by release, the release with the most of them first; songs without a release come last */
             releases: components["schemas"]["ArtistRelease"][];
+            /** @description Similar songs a station of this artist plays besides their own, the user's bans aside */
+            similar_count?: number;
+            /** @description The user's station of this artist; left out when they have none */
+            station?: components["schemas"]["Station"];
         };
         ArtistRelease: {
             /** @description Left out for the songs without a release */
@@ -1561,10 +1576,18 @@ export interface components {
             /** @description Played by everyone, changed by admins only */
             shared: boolean;
             /**
-             * @description genre = made and kept up to date by OwnWave, one per station genre or style; custom = made by hand
+             * @description genre = made and kept up to date by OwnWave, one per station genre or style; custom = made by hand, artist stations (see artist) included
              * @enum {string}
              */
             kind: "custom" | "genre";
+            /** @description Set on an artist station only, which plays every song that credits this artist. It has no playlists or genres */
+            artist?: components["schemas"]["CreditedArtist"];
+            /** @description Artist stations only: also plays library songs that sound like the artist's */
+            similar_songs?: boolean;
+            /** @description Artist stations only: how many of track_count are the artist's songs */
+            artist_track_count?: number;
+            /** @description Artist stations only: how many of track_count are similar songs */
+            similar_track_count?: number;
             /** @description Set on a style station: the genre its style belongs to */
             parent_genre?: string;
             /** @description Plays every playlist, including ones added later */
@@ -1575,7 +1598,7 @@ export interface components {
             genres: string[];
             /** @description For a station of chosen playlists without genres: the genres at least 20% of its songs have as their main genre (at most 3, most songs first); it is listed under them. Empty otherwise */
             main_genres: string[];
-            /** @description Also plays library songs that sound like its playlists; off = only the playlists' tracks */
+            /** @description Also plays library songs that sound like its playlists; off = only the playlists' tracks. On an artist station the same as similar_songs */
             enhance: boolean;
             /** @description Tracks it plays for this user (bans excluded) */
             track_count: number;
@@ -1583,14 +1606,19 @@ export interface components {
             updated_at: string;
         };
         StationRequest: {
+            /** @description Needed to create a station; an artist station takes the artist's name without */
             name?: string;
             /** @description Every playlist, including ones added later; playlist_ids is then ignored */
             all_playlists?: boolean;
-            /** @description At least one unless all_playlists */
+            /** @description At least one unless all_playlists or artist_id */
             playlist_ids?: string[];
             genres?: string[];
-            /** @description Mix in library songs that sound like the playlists */
+            /** @description Mix in library songs that sound like the playlists. On an artist station the same as similar_songs, which wins */
             enhance?: boolean;
+            /** @description Create only: makes an artist station of an artist with at least one song. Not together with playlists or genres */
+            artist_id?: string;
+            /** @description Artist stations only (default true): also play library songs that sound like the artist's, as many as the artist has songs or up to 40 songs in total */
+            similar_songs?: boolean;
         };
         PoolGenres: {
             /** @description Matched tracks in the pool, without library picks */

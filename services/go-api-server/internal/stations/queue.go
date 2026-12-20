@@ -34,12 +34,15 @@ type QueueTrack struct {
 	Liked                 bool     `json:"liked"`
 	// Artists are the credited artists in Artist.
 	Artists []artists.Ref `json:"artists,omitempty"`
+	// Similar marks a similar song of an artist station.
+	Similar bool `json:"similar,omitempty"`
 }
 
 // Queue returns up to QueuePageSize songs of the station for the user: the
 // station's pool (Definition.where) less the songs the user banned or hid
-// on it, with likes flagged, in the order orderQueue describes. History,
-// bans, likes and hides count for a whole song, through any of its copies.
+// on it, with likes flagged, in the order orderQueue describes, or
+// orderArtistQueue for an artist station. History, bans, likes and hides
+// count for a whole song, through any of its copies.
 // ErrNotFound unless the user may play the station.
 func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueTrack, error) {
 	st, err := s.visible(ctx, userID, stationID)
@@ -50,6 +53,13 @@ func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueT
 	if err != nil {
 		return nil, err
 	}
+	if st.Artist != nil {
+		// The order keeps the credited artists apart, so it needs them first.
+		if err := artists.Attach(ctx, s.pool, items, func(it *queued) (string, *[]artists.Ref) { return it.track.ID, &it.track.Artists }); err != nil {
+			return nil, err
+		}
+		return orderArtistQueue(items, s.recentHours, time.Now()), nil
+	}
 	queue := orderQueue(items, s.recentHours, time.Now())
 	return queue, artists.Attach(ctx, s.pool, queue, func(t *QueueTrack) (string, *[]artists.Ref) { return t.ID, &t.Artists })
 }
@@ -58,7 +68,7 @@ func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueT
 // the user last played it on this station (listening_history, which
 // stations only reads).
 func (s *Service) queuePool(ctx context.Context, userID string, st Station) ([]queued, error) {
-	args := sqlArgs{userID, st.ID}
+	def, args := st.Definition(), sqlArgs{userID, st.ID}
 	rows, err := s.pool.Query(ctx, `
 		SELECT t.id::text, t.title, a.name, al.title, t.track_number,
 		       t.duration_seconds, t.sample_rate, t.channels,
@@ -66,6 +76,7 @@ func (s *Service) queuePool(ctx context.Context, userID string, st Station) ([]q
 		       COALESCE(af.outro_start_seconds, 0), COALESCE(af.ideal_crossfade_seconds, 0),
 		       COALESCE(af.intro_start_seconds, 0), COALESCE(af.outro_end_seconds, 0),
 		       `+liked("$1")+`,
+		       `+def.similar(&args)+`,
 		       lp.last_played
 		FROM tracks t
 		LEFT JOIN audio_features af ON af.track_id = t.id
@@ -78,7 +89,7 @@ func (s *Service) queuePool(ctx context.Context, userID string, st Station) ([]q
 			WHERE h.user_id = $1::uuid AND h.station_id = $2::uuid
 			GROUP BY 1
 		) lp ON lp.song = t.id
-		WHERE `+notBanned("$1")+` AND `+notHidden("$1", "$2")+` AND `+st.Definition().where(&args), args...)
+		WHERE `+notBanned("$1")+` AND `+notHidden("$1", "$2")+` AND `+def.where(&args), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +104,7 @@ func (s *Service) queuePool(ctx context.Context, userID string, st Station) ([]q
 			&q.BPM, &q.Key, &q.Energy, &q.Valence, &q.Loudness,
 			&q.OutroStartSeconds, &q.IdealCrossfadeSeconds,
 			&q.IntroStartSeconds, &q.OutroEndSeconds,
-			&q.Liked, &it.lastPlayed); err != nil {
+			&q.Liked, &q.Similar, &it.lastPlayed); err != nil {
 			return nil, err
 		}
 		items = append(items, it)

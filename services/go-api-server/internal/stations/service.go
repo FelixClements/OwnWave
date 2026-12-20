@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"ownwave/api/internal/artists"
 	"ownwave/api/internal/auth"
 )
 
@@ -53,7 +54,8 @@ const stationColumns = `
 	     ELSE COALESCE((SELECT array_agg(sp.playlist_id::text ORDER BY sp.playlist_id)
 	                    FROM station_playlists sp WHERE sp.station_id = s.id), '{}')
 	END,
-	COALESCE((SELECT sc.parent_id FROM ` + catalogSQL + ` sc WHERE sc.id = s.auto_genre), '')`
+	COALESCE((SELECT sc.parent_id FROM ` + catalogSQL + ` sc WHERE sc.id = s.auto_genre), ''),
+	COALESCE(s.artist_id::text, ''), COALESCE((SELECT ca.name FROM credited_artists ca WHERE ca.id = s.artist_id), '')`
 
 // visibleTo is an SQL predicate on `stations s`: the station is the
 // user's (at placeholder userArg) or shared, and not a hidden genre station.
@@ -64,11 +66,17 @@ func visibleTo(userArg string) string {
 func scanStation(row pgx.Row) (Station, error) {
 	var st Station
 	var genre bool
-	err := row.Scan(&st.ID, &st.Name, &st.Shared, &genre, &st.AllPlaylists, &st.Genres, &st.Enhance, &st.UpdatedAt, &st.PlaylistIDs, &st.ParentGenre)
+	var artist artists.Ref
+	err := row.Scan(&st.ID, &st.Name, &st.Shared, &genre, &st.AllPlaylists, &st.Genres, &st.Enhance, &st.UpdatedAt, &st.PlaylistIDs, &st.ParentGenre,
+		&artist.ID, &artist.Name)
 	st.Kind = KindCustom
 	st.MainGenres = []string{}
 	if genre {
 		st.Kind = KindGenre
+	}
+	if artist.ID != "" {
+		similar := st.Enhance
+		st.Artist, st.SimilarSongs = &artist, &similar
 	}
 	return st, err
 }
@@ -90,7 +98,7 @@ func (s *Service) List(ctx context.Context, userID string) ([]Station, error) {
 		return nil, err
 	}
 	for i := range list {
-		if list[i].TrackCount, err = s.PoolSize(ctx, userID, list[i].ID, list[i].Definition()); err != nil {
+		if err = s.countTracks(ctx, userID, &list[i]); err != nil {
 			return nil, err
 		}
 		if list[i].MainGenres, err = s.mainGenres(ctx, list[i]); err != nil {
@@ -111,7 +119,7 @@ const (
 // mainGenres returns the station's main genres: genres, never styles, and
 // the same for every user (bans and hides do not count).
 func (s *Service) mainGenres(ctx context.Context, st Station) ([]string, error) {
-	if st.Kind != KindCustom || st.AllPlaylists || len(st.Genres) > 0 {
+	if st.Kind != KindCustom || st.Artist != nil || st.AllPlaylists || len(st.Genres) > 0 {
 		return []string{}, nil
 	}
 	args := sqlArgs{}
@@ -150,7 +158,7 @@ func (s *Service) Get(ctx context.Context, userID, id string) (Station, error) {
 	if err != nil {
 		return st, err
 	}
-	if st.TrackCount, err = s.PoolSize(ctx, userID, st.ID, st.Definition()); err != nil {
+	if err = s.countTracks(ctx, userID, &st); err != nil {
 		return st, err
 	}
 	st.MainGenres, err = s.mainGenres(ctx, st)
@@ -169,15 +177,20 @@ func (s *Service) visible(ctx context.Context, userID, id string) (Station, erro
 	return st, err
 }
 
-// PoolSize counts the songs the station plays for the user (bans and hides
-// excluded).
-func (s *Service) PoolSize(ctx context.Context, userID, stationID string, d Definition) (int, error) {
-	args := sqlArgs{userID, stationID}
-	var n int
+// countTracks counts the songs the station plays for the user (bans and
+// hides excluded); for an artist station also the artist's and the similar
+// ones.
+func (s *Service) countTracks(ctx context.Context, userID string, st *Station) error {
+	def, args := st.Definition(), sqlArgs{userID, st.ID}
+	var similar int
 	err := s.pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM tracks t
-		WHERE `+notBanned("$1")+` AND `+notHidden("$1", "$2")+` AND `+d.where(&args), args...).Scan(&n)
-	return n, err
+		SELECT COUNT(*), COUNT(*) FILTER (WHERE `+def.similar(&args)+`) FROM tracks t
+		WHERE `+notBanned("$1")+` AND `+notHidden("$1", "$2")+` AND `+def.where(&args), args...).Scan(&st.TrackCount, &similar)
+	if err == nil && st.Artist != nil {
+		own := st.TrackCount - similar
+		st.ArtistTrackCount, st.SimilarTrackCount = &own, &similar
+	}
+	return err
 }
 
 // checkExists returns ErrInvalid unless every playlist and genre exists.
@@ -210,8 +223,15 @@ func setPlaylists(ctx context.Context, tx pgx.Tx, stationID string, ids []string
 }
 
 // Create stores a new custom station. Admins create shared stations, other
-// users personal ones.
+// users personal ones. With an artist it is an artist station: always
+// personal, and the one the user already has if there is one.
 func (s *Service) Create(ctx context.Context, user auth.User, req Request) (Station, error) {
+	if req.ArtistID != nil {
+		return s.createForArtist(ctx, user, req)
+	}
+	if req.SimilarSongs != nil {
+		return Station{}, errSimilarSongs
+	}
 	if req.Name == nil {
 		return Station{}, fmt.Errorf("%w: name is required", ErrInvalid)
 	}
@@ -257,8 +277,12 @@ func (s *Service) Create(ctx context.Context, user auth.User, req Request) (Stat
 	return s.Get(ctx, user.ID, id)
 }
 
+// errSimilarSongs refuses the switch on a station without an artist.
+var errSimilarSongs = fmt.Errorf("%w: similar_songs is for artist stations", ErrInvalid)
+
 // Update changes a custom station's name and/or definition. A genre
-// station only changes its name, which the refresh then keeps.
+// station only changes its name, which the refresh then keeps, and an artist
+// station its name and similar songs.
 func (s *Service) Update(ctx context.Context, user auth.User, id string, req Request) (Station, error) {
 	st, err := s.changeable(ctx, user, id)
 	if err != nil {
@@ -269,6 +293,15 @@ func (s *Service) Update(ctx context.Context, user auth.User, id string, req Req
 		if name, err = validName(*req.Name); err != nil {
 			return Station{}, err
 		}
+	}
+	if req.ArtistID != nil {
+		return Station{}, fmt.Errorf("%w: a station's artist does not change; create another station", ErrInvalid)
+	}
+	if st.Artist != nil {
+		return s.updateArtistStation(ctx, user.ID, st, name, req)
+	}
+	if req.SimilarSongs != nil {
+		return Station{}, errSimilarSongs
 	}
 	if st.Kind == KindGenre {
 		if req.AllPlaylists != nil || req.PlaylistIDs != nil || req.Genres != nil || req.Enhance != nil {

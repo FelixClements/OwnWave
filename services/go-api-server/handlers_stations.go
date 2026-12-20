@@ -78,7 +78,9 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 // CreateStation creates a station from playlists and optional genres.
-// Admins create shared stations, other users personal ones.
+// Admins create shared stations, other users personal ones. With an artist_id
+// it creates the user's station of that artist, or answers with the one they
+// have.
 func (h *Handler) CreateStation(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.currentUser(w, r)
 	if !ok {
