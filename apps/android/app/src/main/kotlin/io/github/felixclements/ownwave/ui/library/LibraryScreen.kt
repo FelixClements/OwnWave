@@ -37,11 +37,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.felixclements.ownwave.api.apis.PlaybackApi.FeedbackListFeedback
+import io.github.felixclements.ownwave.api.models.CreditedArtist
 import io.github.felixclements.ownwave.api.models.FeedbackRequest
 import io.github.felixclements.ownwave.api.models.Track
 import io.github.felixclements.ownwave.data.apiBody
 import io.github.felixclements.ownwave.data.apiCall
 import io.github.felixclements.ownwave.ui.common.Art
+import io.github.felixclements.ownwave.ui.common.ArtistLinks
 import io.github.felixclements.ownwave.ui.common.Empty
 import io.github.felixclements.ownwave.ui.common.ErrorText
 import io.github.felixclements.ownwave.ui.common.Format
@@ -122,14 +124,23 @@ private class TrackPages(
     val loadMore: () -> Unit,
 )
 
+/** The rows one visit of the page has loaded for a filter. */
+private class LoadedRows(val visit: String, val query: String, val rows: List<Track>)
+
 @Composable
 private fun rememberTrackPages(): TrackPages {
     val app = LocalAppData.current
     val scope = rememberCoroutineScope()
     var filter by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
-    val rows = remember(query) { mutableStateListOf<Track>() }
-    var done by remember(query) { mutableStateOf(false) }
+    // The pages stay cached for this visit, so back finds the list as long as it was.
+    val visit = rememberSaveable { UUID.randomUUID().toString() }
+    val cacheKey = "library-rows"
+    val rows = remember(query) {
+        val cached = app.cache[cacheKey] as? LoadedRows
+        mutableStateListOf<Track>().apply { if (cached?.visit == visit && cached.query == query) addAll(cached.rows) }
+    }
+    var done by remember(query) { mutableStateOf(rows.size % PAGE != 0) }
     var busy by remember(query) { mutableStateOf(false) }
     var error by remember(query) { mutableStateOf<String?>(null) }
     LaunchedEffect(filter) {
@@ -146,13 +157,14 @@ private fun rememberTrackPages(): TrackPages {
                     if (q == query) {
                         rows.addAll(it.tracks)
                         done = it.tracks.size < PAGE
+                        app.cache[cacheKey] = LoadedRows(visit, query, rows.toList())
                     }
                 }
                 .onFailure { error = it.message }
             busy = false
         }
     }
-    LaunchedEffect(query) { load() }
+    LaunchedEffect(query) { if (rows.isEmpty()) load() }
     return TrackPages(filter, { filter = it }, query, rows, busy && rows.isEmpty(), busy && rows.isNotEmpty(), error, ::load)
 }
 
@@ -182,7 +194,7 @@ private fun LazyListScope.allTracks(p: TrackPages) {
         }
         else -> {
             itemsIndexed(p.rows, key = { i, t -> "t-${t.id}-$i" }) { _, t ->
-                LibraryRow(t.id, t.title, t.artist, t.album) { Text(Format.duration(t.durationSeconds), fontSize = 13.sp, color = Ow.Muted) }
+                LibraryRow(t.id, t.title, t.artist, t.artists, t.album) { Text(Format.duration(t.durationSeconds), fontSize = 13.sp, color = Ow.Muted) }
             }
             if (p.loadingMore) item(key = "more") { Spinner() }
         }
@@ -190,7 +202,7 @@ private fun LazyListScope.allTracks(p: TrackPages) {
 }
 
 @Composable
-private fun LibraryRow(id: String, title: String, artist: String?, album: String?, right: @Composable () -> Unit) {
+private fun LibraryRow(id: String, title: String, artist: String?, artists: List<CreditedArtist>?, album: String?, right: @Composable () -> Unit) {
     val app = LocalAppData.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = PagePad - 4.dp, vertical = 8.dp),
@@ -199,7 +211,7 @@ private fun LibraryRow(id: String, title: String, artist: String?, album: String
         Art(app.trackCover(id), album?.takeIf { it.isNotBlank() } ?: title, Modifier.size(40.dp))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(title, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(artist ?: "Unknown artist", fontSize = 13.sp, color = Ow.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ArtistLinks(artists, artist)
         }
         right()
     }
@@ -222,7 +234,7 @@ private fun FeedbackTracks(like: Boolean) {
         else -> Column {
             ErrorText(remove.error, Modifier.padding(horizontal = PagePad))
             rows.forEach { t ->
-                LibraryRow(t.id, t.title, t.artist, t.album) {
+                LibraryRow(t.id, t.title, t.artist, t.artists, t.album) {
                     OwButton(
                         if (like) "Unlike" else "Allow again",
                         {
@@ -251,7 +263,7 @@ private fun HistoryTab() {
         rows.isEmpty() -> ErrorText(h.error, Modifier.padding(horizontal = PagePad))
         else -> Column {
             rows.forEach { e ->
-                LibraryRow(e.trackId, e.title, e.artist, e.album) { Text(Format.timeAgo(e.playedAt), fontSize = 13.sp, color = Ow.Muted) }
+                LibraryRow(e.trackId, e.title, e.artist, e.artists, e.album) { Text(Format.timeAgo(e.playedAt), fontSize = 13.sp, color = Ow.Muted) }
             }
         }
     }

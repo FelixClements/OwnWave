@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,6 +45,7 @@ import io.github.felixclements.ownwave.data.apiBody
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.Art
+import io.github.felixclements.ownwave.ui.common.ArtistLinks
 import io.github.felixclements.ownwave.ui.common.Colors
 import io.github.felixclements.ownwave.ui.common.Empty
 import io.github.felixclements.ownwave.ui.common.LocalAppData
@@ -74,6 +76,7 @@ private fun reason(r: SearchHit.Reason) = when (r) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen() {
+    val nav = LocalNavigator.current
     var q by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(q) {
@@ -143,7 +146,7 @@ fun SearchScreen() {
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(Ow.Raised)
-                                            .clickable { q = a.name }
+                                            .clickable(role = Role.Button) { nav.push(Route.Artist(a.id)) }
                                             .padding(horizontal = 16.dp, vertical = 8.dp),
                                     )
                                 }
@@ -249,8 +252,7 @@ private fun TrackLine(t: Track, withAlbum: Boolean) {
         Art(app.trackCover(t.id), t.album?.takeIf { it.isNotBlank() } ?: t.title, Modifier.size(40.dp))
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(t.title, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val sub = if (withAlbum) listOfNotNull(t.artist, t.album).filter { it.isNotBlank() }.joinToString(" · ") else t.artist.orEmpty()
-            Text(sub, fontSize = 13.sp, color = Ow.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ArtistLinks(t.artists, t.artist, album = t.album?.takeIf { withAlbum })
         }
     }
 }

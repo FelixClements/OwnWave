@@ -1,0 +1,232 @@
+package io.github.felixclements.ownwave.ui.artists
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.felixclements.ownwave.api.models.ArtistPage
+import io.github.felixclements.ownwave.api.models.ArtistRelease
+import io.github.felixclements.ownwave.api.models.Station
+import io.github.felixclements.ownwave.api.models.Track
+import io.github.felixclements.ownwave.ui.LocalNavigator
+import io.github.felixclements.ownwave.ui.Route
+import io.github.felixclements.ownwave.ui.common.Art
+import io.github.felixclements.ownwave.ui.common.ArtistLinks
+import io.github.felixclements.ownwave.ui.common.Empty
+import io.github.felixclements.ownwave.ui.common.ErrorText
+import io.github.felixclements.ownwave.ui.common.Format
+import io.github.felixclements.ownwave.ui.common.HeroHeader
+import io.github.felixclements.ownwave.ui.common.LocalAppData
+import io.github.felixclements.ownwave.ui.common.OwButton
+import io.github.felixclements.ownwave.ui.common.PagePad
+import io.github.felixclements.ownwave.ui.common.Spinner
+import io.github.felixclements.ownwave.ui.common.TopSpacer
+import io.github.felixclements.ownwave.ui.common.Variant
+import io.github.felixclements.ownwave.ui.common.aspectSquare
+import io.github.felixclements.ownwave.ui.common.rememberArtColor
+import io.github.felixclements.ownwave.ui.common.rememberArtist
+import io.github.felixclements.ownwave.ui.common.rememberGenreNames
+import io.github.felixclements.ownwave.ui.common.rememberMutation
+import io.github.felixclements.ownwave.ui.player.LocalPlayer
+import io.github.felixclements.ownwave.ui.rememberPageListState
+import io.github.felixclements.ownwave.ui.theme.Ow
+
+/** How many releases, and how many songs of each, show before the buttons for more. */
+private const val RELEASES = 5
+private const val SONGS = 3
+
+/** apps/web/src/pages/Artist.tsx: an artist's songs by release, to look at, and a station of them. */
+@Composable
+fun ArtistScreen(id: String) {
+    val app = LocalAppData.current
+    val artist = rememberArtist(id)
+    var allReleases by rememberSaveable { mutableStateOf(false) }
+    var openReleases by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val a = artist.data
+    val color = rememberArtColor(app.artistCover(id), a?.name ?: id)
+    if (a == null) {
+        Column(Modifier.fillMaxSize()) {
+            TopSpacer()
+            when {
+                artist.loading -> Spinner()
+                artist.errorCode == 400 || artist.errorCode == 404 ->
+                    Empty("Artist not found", body = "No song in the library credits them any more.")
+                else -> Empty("Could not load this artist", body = artist.error, action = { OwButton("Try again", artist.refresh) })
+            }
+        }
+        return
+    }
+    val releases = if (allReleases) a.releases else a.releases.take(RELEASES)
+
+    LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
+        item(key = "hero") {
+            HeroHeader(
+                color = color,
+                art = { Art(app.artistCover(a.id), a.name, Modifier.fillMaxWidth().aspectSquare()) },
+                kind = "Artist",
+                title = a.name,
+                meta = { ArtistMeta(a) },
+            )
+        }
+        item(key = "station") { StationActions(a) }
+        releases.forEach { r ->
+            val key = r.id ?: "none"
+            val songs = if (key in openReleases) r.songs else r.songs.take(SONGS)
+            val more = r.songs.size - songs.size
+            item(key = "r-$key") { ReleaseHeader(r) }
+            itemsIndexed(songs, key = { i, t -> "$key-${t.id}-$i" }) { i, t -> SongRow(t, i + 1) }
+            item(key = "more-$key") {
+                if (more > 0) {
+                    OwButton(
+                        "Show $more more",
+                        { openReleases = openReleases + key },
+                        Modifier.padding(start = 4.dp).semantics { contentDescription = "Show $more more of ${r.name}" },
+                        variant = Variant.Ghost,
+                        small = true,
+                    )
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+        if (releases.size < a.releases.size) {
+            item(key = "releases") {
+                OwButton("Show ${Format.plural(a.releases.size - releases.size, "more release")}", { allReleases = true }, Modifier.padding(horizontal = PagePad))
+            }
+        }
+        if (a.releases.isEmpty()) {
+            item(key = "empty") { Empty("No songs right now", body = "${a.name} has no songs in the library right now.") }
+        }
+        item(key = "end") { Spacer(Modifier.height(32.dp)) }
+    }
+}
+
+private val ArtistRelease.name get() = title ?: "Songs without a release"
+
+/** "42 songs • 12 releases • House, Techno", each genre a link to its page. */
+@Composable
+private fun ArtistMeta(a: ArtistPage) {
+    val nav = LocalNavigator.current
+    val genreName = rememberGenreNames()
+    // The songs without a release come as one more group.
+    val released = a.releases.count { it.id != null }
+    val link = TextLinkStyles(SpanStyle(fontWeight = FontWeight.SemiBold, textDecoration = TextDecoration.Underline))
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(Format.plural(a.songCount, "song")) }
+            if (released > 0) append("  •  ${Format.plural(released, "release")}")
+            a.mainGenres.forEachIndexed { i, g ->
+                append(if (i == 0) "  •  " else ", ")
+                withLink(LinkAnnotation.Clickable(g, link) { nav.push(Route.Genre(g)) }) { append(genreName(g)) }
+            }
+        },
+        fontSize = 14.sp,
+        textAlign = TextAlign.Center,
+    )
+}
+
+/** Starts the artist station, or plays the one the user already has and links to it. */
+@Composable
+private fun StationActions(a: ArtistPage) {
+    val player = LocalPlayer.current
+    val nav = LocalNavigator.current
+    val save = rememberMutation()
+    val station = a.station
+    val playing = station != null && player.isPlaying(station.id)
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = PagePad, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Without songs a station plays nothing.
+        if (a.songCount > 0) {
+            OwButton(
+                if (playing) "Pause" else "Start station",
+                {
+                    if (station != null) {
+                        player.playOrToggle(station.id, station.name)
+                    } else {
+                        save.run<Station>(onSuccess = { player.play(it.id, it.name) }) { stations.createArtistStation(session, a.id).onSuccess(::stationSaved) }
+                    }
+                },
+                Modifier.fillMaxWidth(),
+                variant = Variant.Primary,
+                loading = save.pending,
+                icon = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+            )
+        }
+        if (station != null) {
+            Text(
+                "Go to your artist station",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 4.dp).clickable(role = Role.Button) { nav.push(Route.Station(station.id)) }.padding(12.dp),
+            )
+        }
+        ErrorText(save.error, Modifier.padding(top = 12.dp))
+    }
+}
+
+@Composable
+private fun ReleaseHeader(r: ArtistRelease) {
+    val app = LocalAppData.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = PagePad).padding(bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Art(r.songs.firstOrNull()?.let { app.trackCover(it.id) }, r.name, Modifier.size(48.dp))
+        Column(Modifier.weight(1f)) {
+            Text(r.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(Format.plural(r.songs.size, "song"), fontSize = 13.sp, color = Ow.Muted)
+        }
+    }
+}
+
+@Composable
+private fun SongRow(t: Track, index: Int) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = PagePad, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("$index", fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.width(32.dp))
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(t.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ArtistLinks(t.artists, t.artist)
+        }
+        Text(Format.duration(t.durationSeconds), fontSize = 13.sp, color = Ow.Muted)
+    }
+}

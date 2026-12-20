@@ -1,6 +1,7 @@
 package io.github.felixclements.ownwave.ui.common
 
 import androidx.compose.runtime.Composable
+import io.github.felixclements.ownwave.api.models.ArtistPage
 import io.github.felixclements.ownwave.api.models.GenreDistribution
 import io.github.felixclements.ownwave.api.models.Playlist
 import io.github.felixclements.ownwave.api.models.Station
@@ -16,6 +17,11 @@ fun rememberStations(): Query<List<Station>> =
 fun rememberPlaylists(): Query<List<Playlist>> =
     rememberQuery("playlists") { apiBody { apis.playlists.listPlaylists() }.map { it.playlists } }
 
+/** An artist with their songs by release, and the user's station of them. */
+@Composable
+fun rememberArtist(id: String, enabled: Boolean = true): Query<ArtistPage> =
+    rememberQuery("artist:$id", enabled) { stations.artist(session, id) }
+
 @Composable
 fun rememberGenres(): Query<GenreDistribution> =
     rememberQuery("genres") { apiBody { apis.genres.listGenres() } }
@@ -27,9 +33,15 @@ fun rememberGenreNames(): (String) -> String {
     return { id -> names[id] ?: id.replace('_', ' ') }
 }
 
-/** "Techno, House" or "All genres". */
+/** "Techno, House", "All genres" or "Artist station". */
 @Composable
 fun rememberStationGenreLabel(): (Station) -> String {
     val name = rememberGenreNames()
-    return { s -> if (s.genres.isEmpty()) "All genres" else s.genres.joinToString(", ") { name(it) } }
+    return { s ->
+        when {
+            s.artist != null -> "Artist station"
+            s.genres.isEmpty() -> "All genres"
+            else -> s.genres.joinToString(", ") { name(it) }
+        }
+    }
 }

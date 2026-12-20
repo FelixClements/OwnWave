@@ -1,13 +1,16 @@
 package io.github.felixclements.ownwave.data
 
+import io.github.felixclements.ownwave.api.models.ArtistPage
 import io.github.felixclements.ownwave.api.models.BrowseItem
 import io.github.felixclements.ownwave.api.models.SearchHit
 import io.github.felixclements.ownwave.api.models.Station
+import io.github.felixclements.ownwave.api.models.StationRequest
 import io.github.felixclements.ownwave.auth.Session
 import retrofit2.Response
 import java.io.IOException
+import java.util.UUID
 
-/** Station lists, the browse tree and station search. Failures are returned, never retried. */
+/** Station lists, artists and their stations, the browse tree and station search. Failures are returned, never retried. */
 class StationRepository(private val apis: ApiFactory) {
 
     /** Shared stations first, as the server orders them. */
@@ -27,6 +30,23 @@ class StationRepository(private val apis: ApiFactory) {
         val q = query.trim().take(MAX_QUERY)
         if (q.isEmpty()) return Result.success(emptyList())
         return call { apis.forServer(session.server).stations.searchStations(q) }.map { it.results }
+    }
+
+    /** An artist with their songs by release, and the user's station of them. */
+    suspend fun artist(session: Session, artistId: String): Result<ArtistPage> =
+        apiBody { apis.forServer(session.server).library.getArtist(UUID.fromString(artistId)) }
+
+    /**
+     * Creates the user's station of an artist. They have at most one: the answer is the station they
+     * already had, unchanged, when there is one. Without [name] the server takes the artist's.
+     */
+    suspend fun createArtistStation(
+        session: Session,
+        artistId: String,
+        name: String? = null,
+        similarSongs: Boolean? = null,
+    ): Result<Station> = apiBody {
+        apis.forServer(session.server).stations.createStation(StationRequest(artistId = artistId, name = name, similarSongs = similarSongs))
     }
 
     fun coverUrl(session: Session, stationId: String): String =

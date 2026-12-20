@@ -2,9 +2,11 @@ package io.github.felixclements.ownwave.data
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.felixclements.ownwave.api.models.CreditedArtist
 import kotlinx.coroutines.flow.first
 
 /** Where playback stopped: the station, the track that was playing and how far into it. */
@@ -16,6 +18,10 @@ data class ResumePoint(
     val album: String?,
     val durationMs: Long?,
     val positionMs: Long,
+    /** The credited artists; empty when not known, or saved by an app from before artist links. */
+    val artists: List<CreditedArtist> = emptyList(),
+    /** A similar song of an artist station. */
+    val similar: Boolean = false,
 )
 
 /**
@@ -34,6 +40,8 @@ class ResumeStore(private val dataStore: DataStore<Preferences>) {
             album = prefs[ALBUM],
             durationMs = prefs[DURATION],
             positionMs = prefs[POSITION] ?: 0L,
+            artists = SongArtists.decode(prefs[ARTISTS]),
+            similar = prefs[SIMILAR] ?: false,
         )
     }
 
@@ -46,6 +54,8 @@ class ResumeStore(private val dataStore: DataStore<Preferences>) {
             it.setOrRemove(ALBUM, point.album)
             it.setOrRemove(DURATION, point.durationMs)
             it[POSITION] = point.positionMs
+            it.setOrRemove(ARTISTS, SongArtists.encode(point.artists))
+            it[SIMILAR] = point.similar
         }
     }
 
@@ -65,5 +75,7 @@ class ResumeStore(private val dataStore: DataStore<Preferences>) {
         val ALBUM = stringPreferencesKey("album")
         val DURATION = longPreferencesKey("duration_ms")
         val POSITION = longPreferencesKey("position_ms")
+        val ARTISTS = stringPreferencesKey("artists")
+        val SIMILAR = booleanPreferencesKey("similar")
     }
 }

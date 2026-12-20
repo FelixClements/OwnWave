@@ -15,7 +15,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import io.github.felixclements.ownwave.api.models.CreditedArtist
 import io.github.felixclements.ownwave.playback.Commands
+import io.github.felixclements.ownwave.playback.ItemExtras
 import io.github.felixclements.ownwave.playback.MediaIds
 import io.github.felixclements.ownwave.playback.PlaybackService
 import kotlinx.coroutines.delay
@@ -33,6 +35,10 @@ data class TrackUi(
     val trackId: String? = null,
     val album: String? = null,
     val durationMs: Long? = null,
+    /** The credited artists; empty when not known: then [artist] is shown. */
+    val artists: List<CreditedArtist> = emptyList(),
+    /** A similar song of an artist station. */
+    val similar: Boolean = false,
 )
 
 data class PlayerUiState(
@@ -159,6 +165,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         trackId = MediaIds.parseTrack(mediaId)?.trackId,
         album = mediaMetadata.albumTitle?.toString(),
         durationMs = mediaMetadata.durationMs,
+        artists = ItemExtras.artists(mediaMetadata.extras),
+        similar = ItemExtras.similar(mediaMetadata.extras),
     )
 
     override fun onCleared() {

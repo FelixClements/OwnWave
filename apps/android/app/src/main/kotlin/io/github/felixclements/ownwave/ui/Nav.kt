@@ -1,6 +1,8 @@
 package io.github.felixclements.ownwave.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
@@ -20,6 +22,7 @@ sealed interface Route {
     data class Station(val id: String) : Route
     data class Playlist(val id: String) : Route
     data class Genre(val id: String) : Route
+    data class Artist(val id: String) : Route
 
     /** A string form, so the back stack survives configuration changes and process death. */
     fun encode(): String = when (this) {
@@ -33,6 +36,7 @@ sealed interface Route {
         is Station -> "station/$id"
         is Playlist -> "playlist/$id"
         is Genre -> "genre/$id"
+        is Artist -> "artist/$id"
     }
 
     companion object {
@@ -40,6 +44,7 @@ sealed interface Route {
             s.startsWith("station/") -> Station(s.removePrefix("station/"))
             s.startsWith("playlist/") -> Playlist(s.removePrefix("playlist/"))
             s.startsWith("genre/") -> Genre(s.removePrefix("genre/"))
+            s.startsWith("artist/") -> Artist(s.removePrefix("artist/"))
             s == "search" -> Search
             s == "library" -> Library
             s == "playlists" -> Playlists
@@ -52,11 +57,14 @@ sealed interface Route {
 }
 
 /** One back stack. A bottom-nav tab starts a new one, like the web's links. */
-class Navigator(private val stack: SnapshotStateList<String>) {
+class Navigator(private val stack: SnapshotStateList<String>, private val restarts: MutableIntState) {
     val current: Route get() = Route.decode(stack.last())
 
     /** The tab the stack started from: the bottom nav highlights it. */
     val root: Route get() = Route.decode(stack.first())
+
+    /** One key per open page, the current one last. A page opened twice has two, and a tab opened from scratch has a new one. */
+    val keys: List<String> get() = stack.mapIndexed { i, page -> "${restarts.intValue}:$i:$page" }
 
     val canGoBack: Boolean get() = stack.size > 1
 
@@ -71,6 +79,7 @@ class Navigator(private val stack: SnapshotStateList<String>) {
 
     /** Opens a tab from scratch; tapping the open tab again goes back to its top. */
     fun tab(route: Route) {
+        if (canGoBack) restarts.intValue++
         stack.clear()
         stack.add(route.encode())
     }
@@ -86,7 +95,8 @@ fun rememberNavigator(): Navigator {
     val stack = rememberSaveable(
         saver = listSaver<SnapshotStateList<String>, String>(save = { it.toList() }, restore = { it.toMutableStateList() }),
     ) { mutableStateListOf(Route.Home.encode()) }
-    return remember(stack) { Navigator(stack) }
+    val restarts = rememberSaveable { mutableIntStateOf(0) }
+    return remember(stack) { Navigator(stack, restarts) }
 }
 
 private fun List<String>.toMutableStateList() = mutableStateListOf<String>().also { it.addAll(this) }

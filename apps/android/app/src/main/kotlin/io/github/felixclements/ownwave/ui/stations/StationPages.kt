@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.felixclements.ownwave.api.models.CreditedArtist
 import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.api.models.StationRequest
 import io.github.felixclements.ownwave.auth.Session
@@ -54,6 +58,7 @@ import io.github.felixclements.ownwave.data.apiCall
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.Art
+import io.github.felixclements.ownwave.ui.common.ArtistLinks
 import io.github.felixclements.ownwave.ui.common.Colors
 import io.github.felixclements.ownwave.ui.common.ConfirmDialog
 import io.github.felixclements.ownwave.ui.common.Empty
@@ -67,6 +72,7 @@ import io.github.felixclements.ownwave.ui.common.OwIconButton
 import io.github.felixclements.ownwave.ui.common.PagePad
 import io.github.felixclements.ownwave.ui.common.PageTitle
 import io.github.felixclements.ownwave.ui.common.PlayButton
+import io.github.felixclements.ownwave.ui.common.SimilarIcon
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.TabItem
 import io.github.felixclements.ownwave.ui.common.Tabs
@@ -77,6 +83,7 @@ import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.common.aspectSquare
 import io.github.felixclements.ownwave.ui.common.cardGrid
 import io.github.felixclements.ownwave.ui.common.rememberArtColor
+import io.github.felixclements.ownwave.ui.common.rememberArtist
 import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberPlaylists
 import io.github.felixclements.ownwave.ui.common.rememberQuery
@@ -138,7 +145,7 @@ fun StationsScreen() {
                 Empty(
                     "Nothing here yet",
                     icon = Icons.Default.Radio,
-                    body = "A station plays the songs of one or more playlists that are in your library, optionally only some genres. Each genre and style gets its own station once enough of your library's songs are in it.",
+                    body = "A station plays the songs of one or more playlists that are in your library, optionally only some genres, or the songs of an artist. Each genre and style gets its own station once enough of your library's songs are in it.",
                 )
             }
             else -> cardGrid(list, key = { it.id }) { StationCard(it) }
@@ -208,6 +215,17 @@ fun GenreScreen(id: String) {
     }
 }
 
+/** Why an artist station plays nothing: the artist's songs are gone, or the user took them all off. */
+@Composable
+private fun EmptyArtistStation(artist: CreditedArtist) {
+    val page = rememberArtist(artist.id)
+    when {
+        page.loading -> Spinner()
+        (page.data?.songCount ?: 0) > 0 -> Empty("No tracks left", body = "You hid or banned every song of this station.")
+        else -> Empty("No tracks right now", body = "${artist.name} has no songs in the library right now. The station plays again when they are back.")
+    }
+}
+
 /** apps/web/src/pages/Station.tsx: hero, play and edit, the queue (or what plays next), hidden tracks. */
 @Composable
 fun StationScreen(id: String, session: Session) {
@@ -253,7 +271,11 @@ fun StationScreen(id: String, session: Session) {
         preview.data.orEmpty().map { it.toItem() }
     }
     val shown = minOf(tracks.size, PREVIEW_TRACKS)
+    // A small station's list can hold the playing track again further down.
+    val playingAt = tracks.indexOfFirst { it.id == player.state.current?.trackId }
     val hiddenList = hidden.data.orEmpty()
+    fun change(body: StationRequest) =
+        save.run<Station?> { apiCall { apis.stations.updateStation(UUID.fromString(s.id), body) }.onSuccess { it?.let(::stationSaved) } }
 
     LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
         item(key = "hero") {
@@ -261,6 +283,7 @@ fun StationScreen(id: String, session: Session) {
                 color = color,
                 art = { Art(app.stationCover(s.id), s.name, Modifier.fillMaxWidth().aspectSquare()) },
                 kind = when {
+                    s.artist != null -> "Your artist station"
                     !s.parentGenre.isNullOrEmpty() -> "Style station"
                     genreStation -> "Genre station"
                     s.shared -> "Station"
@@ -269,17 +292,24 @@ fun StationScreen(id: String, session: Session) {
                 title = s.name,
                 meta = {
                     val text = buildAnnotatedString {
-                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(genreLabel(s)) }
-                        append("  •  ")
+                        if (s.artist == null) {
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(genreLabel(s)) }
+                            append("  •  ")
+                        }
                         append(Format.plural(s.trackCount, "track"))
                         if (s.allPlaylists || genreStation) {
                             append("  •  ")
                             append(if (genreStation) "from your whole library" else "from every playlist")
                         }
+                        if (s.artist != null) {
+                            append("  •  ${Format.number(s.artistTrackCount ?: 0)} by the artist")
+                            if (s.similarSongs == true) append(", ${Format.number(s.similarTrackCount ?: 0)} similar")
+                        }
                     }
                     // The genre's page lists its style stations; a style opens its genre's.
                     val genrePage = if (genreStation) s.parentGenre?.takeIf { it.isNotEmpty() } ?: s.genres.firstOrNull() else null
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        s.artist?.let { ArtistLinks(listOf(it), it.name, fontSize = 14.sp, color = Ow.Ink, fontWeight = FontWeight.SemiBold, underline = true, linkPadding = PaddingValues(bottom = 4.dp)) }
                         Text(
                             text,
                             fontSize = 14.sp,
@@ -311,10 +341,21 @@ fun StationScreen(id: String, session: Session) {
                         onClick = { player.playOrToggle(s.id, s.name) },
                     )
                     if (!active) OwIconButton(Icons.Default.Refresh, "Shuffle the preview", preview.refresh)
-                    if (canChange && !genreStation) {
+                    if (canChange && s.artist != null) {
+                        val similar = s.similarSongs == true
+                        OwButton(
+                            "Similar songs",
+                            { change(StationRequest(similarSongs = !similar)) },
+                            Modifier.semantics { stateDescription = if (similar) "On" else "Off" },
+                            variant = if (similar) Variant.Primary else Variant.Ghost,
+                            small = true,
+                            loading = save.pending,
+                            icon = SimilarIcon,
+                        )
+                    } else if (canChange && !genreStation) {
                         OwButton(
                             if (s.enhance) "Enhanced" else "Enhance",
-                            { save.run<Station?> { apiCall { apis.stations.updateStation(UUID.fromString(s.id), StationRequest(enhance = !s.enhance)) } } },
+                            { change(StationRequest(enhance = !s.enhance)) },
                             variant = if (s.enhance) Variant.Primary else Variant.Ghost,
                             small = true,
                             loading = save.pending,
@@ -350,18 +391,23 @@ fun StationScreen(id: String, session: Session) {
             item(key = "spin") { Spinner() }
         } else if (tracks.isEmpty()) {
             item(key = "empty") {
-                Empty(
-                    "No tracks yet",
-                    body = if (genreStation) {
-                        "No song in your library has this main genre right now. Rescan, or check the genres in Admin."
-                    } else {
-                        "None of this station's playlist tracks are in your library with these genres. Rescan, or widen the genres."
-                    },
-                )
+                val artist = s.artist
+                if (artist != null) {
+                    EmptyArtistStation(artist)
+                } else {
+                    Empty(
+                        "No tracks yet",
+                        body = if (genreStation) {
+                            "No song in your library has this main genre right now. Rescan, or check the genres in Admin."
+                        } else {
+                            "None of this station's playlist tracks are in your library with these genres. Rescan, or widen the genres."
+                        },
+                    )
+                }
             }
         } else {
             itemsIndexed(tracks.take(PREVIEW_TRACKS), key = { i, t -> "${t.id}-$i" }) { i, t ->
-                TrackListRow(t, i + 1, onHide = { tr ->
+                TrackListRow(t, i + 1, current = i == playingAt, onHide = { tr ->
                     if (active) player.hide(s.id, tr.id) else hide.run<Unit?> { apiCall { apis.stations.hideTrack(UUID.fromString(s.id), io.github.felixclements.ownwave.api.models.HideTrackRequest(trackId = tr.id)) } }
                 })
             }
@@ -388,16 +434,10 @@ fun StationScreen(id: String, session: Session) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            buildAnnotatedString {
-                                withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(t.title) }
-                                withStyle(SpanStyle(color = Ow.Muted)) { append(" · ${t.artist ?: "Unknown artist"}") }
-                            },
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(t.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            ArtistLinks(t.artists, t.artist)
+                        }
                         OwButton(
                             "Bring back",
                             { restore.run<Unit?>(tag = t.trackId) { apiCall { apis.stations.unhideTrack(UUID.fromString(s.id), t.trackId) } } },
@@ -419,7 +459,9 @@ fun StationScreen(id: String, session: Session) {
             confirm = "Delete",
             onConfirm = {
                 deleting = false
-                del.run<Unit?>(onSuccess = { nav.replace(Route.Stations) }) { apiCall { apis.stations.deleteStation(UUID.fromString(s.id)) } }
+                del.run<Unit?>(onSuccess = { nav.replace(Route.Stations) }) {
+                    apiCall { apis.stations.deleteStation(UUID.fromString(s.id)) }.onSuccess { stationDeleted(s.id) }
+                }
             },
             onDismiss = { deleting = false },
         )

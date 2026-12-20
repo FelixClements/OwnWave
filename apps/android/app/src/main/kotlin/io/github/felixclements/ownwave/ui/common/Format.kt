@@ -23,7 +23,10 @@ object Format {
     }
 
     /** "1 track", "1,234 tracks". */
-    fun plural(n: Int, word: String): String = "${NumberFormat.getIntegerInstance().format(n)} $word${if (n == 1) "" else "s"}"
+    fun plural(n: Int, word: String): String = "${number(n)} $word${if (n == 1) "" else "s"}"
+
+    /** "1,234". */
+    fun number(n: Int): String = NumberFormat.getIntegerInstance().format(n)
 
     /** 3:07, or 1:02:03 past an hour. */
     fun duration(seconds: Double?): String {

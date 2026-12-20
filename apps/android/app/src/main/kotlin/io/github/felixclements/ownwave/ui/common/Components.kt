@@ -63,9 +63,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -217,6 +219,16 @@ fun OwIconButton(
     ) {
         Icon(icon, contentDescription = null, tint = tint ?: if (active) Ow.Accent else Ow.Muted, modifier = Modifier.size(iconSize))
     }
+}
+
+/** The web's Sparkle: the star of a similar song. The three stars of `AutoAwesome` are Enhance's. */
+val SimilarIcon: ImageVector by lazy {
+    ImageVector.Builder("Similar", 24.dp, 24.dp, 24f, 24f).addPath(
+        addPathNodes("M12 3l2 6.5L20.5 12 14 14.5 12 21l-2-6.5L3.5 12 10 9.5z"),
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 2f,
+        strokeLineJoin = StrokeJoin.Round,
+    ).build()
 }
 
 /** The round accent play button. */
@@ -601,11 +613,11 @@ fun MediaCard(
 
 fun Modifier.aspectSquare() = aspectRatio(1f)
 
-/** One track row: number or equalizer, artwork, title and artist, then [trailing]. */
+/** One track row: number or equalizer, artwork, title and [subtitle], then [trailing]. */
 @Composable
 fun TrackRow(
     title: String,
-    subtitle: String?,
+    subtitle: @Composable () -> Unit,
     art: String?,
     artName: String,
     modifier: Modifier = Modifier,
@@ -640,7 +652,7 @@ fun TrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            subtitle?.let { Text(it, fontSize = 13.sp, color = Ow.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            subtitle()
         }
         trailing?.invoke(this)
     }

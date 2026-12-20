@@ -1,5 +1,7 @@
 package io.github.felixclements.ownwave.ui
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import io.github.felixclements.ownwave.ui.admin.AdminJson
 import io.github.felixclements.ownwave.ui.admin.phase
 import io.github.felixclements.ownwave.ui.common.Colors
@@ -64,8 +66,36 @@ class WebParityTest {
     }
 
     @Test fun `routes survive encoding`() {
-        val routes = listOf(Route.Home, Route.Search, Route.Library, Route.Playlists, Route.Admin, Route.Stations, Route.Settings, Route.Station("a"), Route.Playlist("b"), Route.Genre("techno"))
+        val routes = listOf(Route.Home, Route.Search, Route.Library, Route.Playlists, Route.Admin, Route.Stations, Route.Settings, Route.Station("a"), Route.Playlist("b"), Route.Genre("techno"), Route.Artist("c"))
         routes.forEach { assertEquals(it, Route.decode(it.encode())) }
+    }
+
+    @Test fun `the artist route keeps its id and its place in the back stack`() {
+        val id = "11111111-1111-1111-1111-111111111111"
+        assertEquals("artist/$id", Route.Artist(id).encode())
+        assertEquals(Route.Artist(id), Route.decode("artist/$id"))
+
+        // The encoded stack is what a killed app gets back.
+        val nav = Navigator(mutableStateListOf("search", "station/s", "artist/$id"), mutableIntStateOf(0))
+        assertEquals(Route.Artist(id), nav.current)
+        assertEquals(Route.Search, nav.root)
+        nav.push(Route.Artist(id)) // a name on the artist's own page
+        nav.back()
+        assertEquals(Route.Station("s"), nav.current)
+    }
+
+    @Test fun `each open page has its own key, and a tab opened from scratch a new one`() {
+        val nav = Navigator(mutableStateListOf("search"), mutableIntStateOf(0))
+        val search = nav.keys
+        nav.push(Route.Artist("a"))
+        nav.push(Route.Artist("b"))
+        nav.push(Route.Artist("a"))
+        assertEquals(4, nav.keys.toSet().size)
+        repeat(3) { nav.back() }
+        assertEquals(search, nav.keys)
+        nav.push(Route.Artist("a"))
+        nav.tab(Route.Search)
+        assertTrue(nav.keys.none { it in search })
     }
 
     @Test fun `scan progress follows the web`() {

@@ -1,6 +1,8 @@
 package io.github.felixclements.ownwave.ui.common
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Favorite
@@ -18,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.felixclements.ownwave.api.models.CreditedArtist
 import io.github.felixclements.ownwave.api.models.QueueTrack
 import io.github.felixclements.ownwave.api.models.Track
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
@@ -32,33 +35,38 @@ data class TrackItem(
     val album: String?,
     val durationSeconds: Double? = null,
     val liked: Boolean = false,
+    /** The credited artists; null or empty when not known: then [artist] is shown. */
+    val artists: List<CreditedArtist>? = null,
+    /** A similar song of an artist station. */
+    val similar: Boolean = false,
 )
 
-fun QueueTrack.toItem() = TrackItem(id, title, artist, album, durationSeconds, liked)
+fun QueueTrack.toItem() = TrackItem(id, title, artist, album, durationSeconds, liked, artists, similar == true)
 
-fun Track.toItem() = TrackItem(id, title, artist, album, durationSeconds)
+fun Track.toItem() = TrackItem(id, title, artist, album, durationSeconds, artists = artists)
 
-fun TrackUi.toItem(): TrackItem? = trackId?.let { TrackItem(it, title, artist, album, durationMs?.let { ms -> ms / 1000.0 }) }
+fun TrackUi.toItem(): TrackItem? =
+    trackId?.let { TrackItem(it, title, artist, album, durationMs?.let { ms -> ms / 1000.0 }, artists = artists, similar = similar) }
 
 /**
  * A row of the web's TrackList: number (or the equalizer while it plays), cover, title and artist,
- * then like and a menu with "Not in this station" (when [onHide] is set) and "Never play".
+ * a star on a similar song, then like and a menu with "Not in this station" (when [onHide] is set) and "Never play".
  */
 @Composable
 fun TrackListRow(
     track: TrackItem,
     index: Int?,
     modifier: Modifier = Modifier,
+    current: Boolean = LocalPlayer.current.state.current?.trackId == track.id,
     showActions: Boolean = true,
     onHide: ((TrackItem) -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val app = LocalAppData.current
     val player = LocalPlayer.current
-    val current = player.state.current?.trackId == track.id
     TrackRow(
         title = track.title,
-        subtitle = track.artist ?: "Unknown artist",
+        subtitle = { ArtistLinks(track.artists, track.artist) },
         art = app.trackCover(track.id),
         artName = track.album?.takeIf { it.isNotBlank() } ?: track.title,
         modifier = modifier,
@@ -67,6 +75,9 @@ fun TrackListRow(
         playing = current && player.state.isPlaying,
         onClick = onClick,
     ) {
+        if (track.similar) {
+            Icon(SimilarIcon, "Similar song", tint = Ow.Muted, modifier = Modifier.padding(end = 4.dp).size(14.dp))
+        }
         if (showActions) {
             val liked = player.liked(track.id, track.liked)
             OwIconButton(
