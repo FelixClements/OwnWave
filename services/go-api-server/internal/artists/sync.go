@@ -74,9 +74,12 @@ func readCredits(files []file) credits {
 }
 
 // Sync brings the credited artists in line with the library: new artists are
-// added, those without songs removed, and a known artist keeps their id. It
-// returns how many artists and files changed. Running it again changes
-// nothing. Run it after the copies are grouped: they decide what a song is.
+// added, those without songs removed, and a known artist keeps their id. An
+// artist without songs stays while a station uses them, so the station fills
+// again when songs return under that name; lists and searches leave them out
+// by their songs. It returns how many artists and files changed. Running it
+// again changes nothing. Run it after the copies are grouped: they decide
+// what a song is.
 func (s *Service) Sync(ctx context.Context) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -164,12 +167,23 @@ func (s *Service) syncArtists(ctx context.Context, tx pgx.Tx, want map[string]st
 			return 0, nil, err
 		}
 	}
+	changed := len(keys)
 	if len(gone) > 0 {
-		if _, err := tx.Exec(ctx, `DELETE FROM credited_artists WHERE id = ANY($1::uuid[])`, gone); err != nil {
+		// Lock them first: the DELETE then sees a station another transaction
+		// made for one meanwhile (stations.createForArtist locks it too).
+		if _, err := tx.Exec(ctx, `SELECT FROM credited_artists WHERE id = ANY($1::uuid[]) FOR UPDATE`, gone); err != nil {
 			return 0, nil, err
 		}
+		tag, err := tx.Exec(ctx, `
+			DELETE FROM credited_artists a WHERE a.id = ANY($1::uuid[])
+			  AND NOT EXISTS (SELECT 1 FROM stations s WHERE s.artist_id = a.id)
+		`, gone)
+		if err != nil {
+			return 0, nil, err
+		}
+		changed += int(tag.RowsAffected())
 	}
-	return len(keys) + len(gone), ids, nil
+	return changed, ids, nil
 }
 
 // syncCredits stores who each file credits and returns how many files

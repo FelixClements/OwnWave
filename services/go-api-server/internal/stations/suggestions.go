@@ -31,7 +31,7 @@ type poolData struct {
 	matched     map[string]map[string]bool // playlist id -> its matched songs, by best copy (no library picks)
 	trackGenres map[string]map[string]bool // track id -> station genres
 	genres      []Genre                    // station genres (no styles), display order
-	stations    map[string]bool            // pool key + "|" + genres key of existing custom stations
+	stations    map[string]bool            // pool key + "|" + genres key of existing playlist stations
 	dismissed   map[string]bool            // pool key + "|" + genre
 }
 
@@ -89,7 +89,7 @@ func (s *Service) loadPools(ctx context.Context) (*poolData, error) {
 		{`SELECT COALESCE((SELECT string_agg(sp.playlist_id::text, ',' ORDER BY sp.playlist_id::text)
 		                   FROM station_playlists sp WHERE sp.station_id = s.id), ''),
 		         array_to_string(s.genres, ',')
-		  FROM stations s WHERE s.auto_genre IS NULL AND NOT s.all_playlists`, func(pool, genres string) {
+		  FROM stations s WHERE s.auto_genre IS NULL AND s.artist_id IS NULL AND NOT s.all_playlists`, func(pool, genres string) {
 			d.stations[pool+"|"+genres] = true
 		}},
 		{`SELECT pool_key, genre FROM station_suggestion_dismissals`, func(pool, genre string) {

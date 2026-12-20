@@ -18,7 +18,7 @@ func (a *sqlArgs) add(v any) string {
 // style. Any other station plays the songs of the local matches of its
 // playlists (of every playlist for AllPlaylists), with Enhance also of their
 // library picks, and when it has genres, songs with one of them among their
-// station genres or as their style.
+// station genres or as their style. For artist stations see artistSongs.
 func (d Definition) where(args *sqlArgs) string {
 	if d.Library {
 		// A best copy is a track with no track_copies row. Spelled through
@@ -27,6 +27,9 @@ func (d Definition) where(args *sqlArgs) string {
 		// ~75 of them took over a minute.
 		return `t.id IN (` + songsWithGenres(args.add(d.Genres), true) + `)
 		AND NOT EXISTS (SELECT 1 FROM track_copies c WHERE c.track_id = t.id)`
+	}
+	if d.ArtistID != "" {
+		return d.artistSongs(args)
 	}
 	matches, picks := "", ""
 	if !d.AllPlaylists {

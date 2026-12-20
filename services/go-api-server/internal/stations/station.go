@@ -1,9 +1,12 @@
-// Package stations owns stations. There are two kinds.
+// Package stations owns stations. There are three sorts.
 //
 // Custom stations are made by hand: admins make shared ones, everyone else
 // personal ones. A custom station's pool is one or more synced Spotify
 // playlists: their local matches and library picks, optionally limited to
 // station genres (primary or secondary).
+//
+// Artist stations are personal too, at most one per user and artist: every
+// song that credits the artist and, unless switched off, similar songs.
 //
 // Genre stations are made by Refresh: one shared station per station genre
 // (a genre or a style) with enough songs in the library. A genre station
@@ -23,6 +26,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"ownwave/api/internal/artists"
 )
 
 // ErrInvalid wraps every station validation failure.
@@ -39,7 +44,7 @@ var ErrForbidden = errors.New("only admins change shared stations")
 // station, e.g. a custom station that duplicates one.
 var ErrConflict = errors.New("station conflict")
 
-// Station kinds.
+// Station kinds. An artist station is custom, with its artist set.
 const (
 	KindCustom = "custom"
 	KindGenre  = "genre"
@@ -54,6 +59,9 @@ type Definition struct {
 	// Library: a genre station's pool, every song of the library whose main
 	// genre (or, for a style, whose style) is in Genres. Playlists play no part.
 	Library bool `json:"-"`
+	// ArtistID: an artist station's pool, every song that credits this
+	// artist. Playlists and genres play no part.
+	ArtistID string `json:"-"`
 	// AllPlaylists: the pool is every playlist, including ones added
 	// later; PlaylistIDs is then ignored.
 	AllPlaylists bool     `json:"all_playlists"`
@@ -61,7 +69,7 @@ type Definition struct {
 	// Genres limits the pool to these station genres; empty means all.
 	Genres []string `json:"genres"`
 	// Enhance mixes in the playlists' library picks: songs from the
-	// library that sound like them.
+	// library that sound like them. On an artist station: similar songs.
 	Enhance bool `json:"enhance"`
 }
 
@@ -73,15 +81,23 @@ type Station struct {
 	// Kind is KindCustom or KindGenre (style stations included).
 	Kind string `json:"kind"`
 	// ParentGenre is set on a style station: the genre its style belongs to.
-	ParentGenre  string `json:"parent_genre,omitempty"`
-	AllPlaylists bool   `json:"all_playlists"`
+	ParentGenre string `json:"parent_genre,omitempty"`
+	// Artist is set on an artist station only, as are SimilarSongs and the
+	// counts of the two sorts of songs, which add up to TrackCount.
+	Artist            *artists.Ref `json:"artist,omitempty"`
+	SimilarSongs      *bool        `json:"similar_songs,omitempty"`
+	ArtistTrackCount  *int         `json:"artist_track_count,omitempty"`
+	SimilarTrackCount *int         `json:"similar_track_count,omitempty"`
+
+	AllPlaylists bool `json:"all_playlists"`
 	// PlaylistIDs are the playlists the station plays; for AllPlaylists
 	// stations, every playlist right now.
 	PlaylistIDs []string `json:"playlist_ids"`
 	Genres      []string `json:"genres"`
 	// MainGenres are, for a station of chosen playlists without genres, the
 	// genres most of its songs have; it is listed under them. Empty otherwise.
-	MainGenres []string  `json:"main_genres"`
+	MainGenres []string `json:"main_genres"`
+	// Enhance is the same as SimilarSongs on an artist station.
 	Enhance    bool      `json:"enhance"`
 	TrackCount int       `json:"track_count"`
 	UpdatedAt  time.Time `json:"updated_at"`
@@ -98,20 +114,29 @@ func (s Station) ListedGenres() []string {
 
 // Definition returns what the station plays.
 func (s Station) Definition() Definition {
-	return Definition{Library: s.Kind == KindGenre, AllPlaylists: s.AllPlaylists, PlaylistIDs: s.PlaylistIDs, Genres: s.Genres, Enhance: s.Enhance}
+	d := Definition{Library: s.Kind == KindGenre, AllPlaylists: s.AllPlaylists, PlaylistIDs: s.PlaylistIDs, Genres: s.Genres, Enhance: s.Enhance}
+	if s.Artist != nil {
+		d.ArtistID = s.Artist.ID
+	}
+	return d
 }
 
 // Request is the create/update body. On update, nil fields keep their
-// current value. A genre station only changes its name.
+// current value. A genre station only changes its name, an artist station
+// its name and SimilarSongs.
 type Request struct {
 	Name         *string  `json:"name"`
 	AllPlaylists *bool    `json:"all_playlists"`
 	PlaylistIDs  []string `json:"playlist_ids"`
 	Genres       []string `json:"genres"`
 	Enhance      *bool    `json:"enhance"`
+	// ArtistID creates an artist station.
+	ArtistID     *string `json:"artist_id"`
+	SimilarSongs *bool   `json:"similar_songs"`
 }
 
-// Normalize trims, dedupes and sorts the definition and checks its shape.
+// Normalize trims, dedupes and sorts the definition of a playlist station and
+// checks its shape.
 // Whether the playlists and genres exist is checked against the database.
 func (d Definition) Normalize() (Definition, error) {
 	out := Definition{AllPlaylists: d.AllPlaylists, PlaylistIDs: []string{}, Enhance: d.Enhance}

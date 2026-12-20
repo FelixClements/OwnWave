@@ -5,6 +5,7 @@ package artists_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -147,4 +148,38 @@ func TestAnArtistNeedsASong(t *testing.T) {
 	require.NoError(t, err)
 	f.sync()
 	require.Equal(t, map[string]int{"Oxia": 1, "Guest": 1}, f.songs())
+}
+
+// An artist without songs stays while a station uses them, also when the
+// station is made while Sync runs.
+func TestSyncKeepsAnArtistAStationUses(t *testing.T) {
+	f := newFixture(t)
+	f.track("a.flac", "Virtua; Akraa", 44100)
+	f.sync()
+	virtua := f.id("virtua")
+	f.exec(`INSERT INTO users (username, password_hash) VALUES ('listener', 'x')`)
+	f.exec(`DELETE FROM tracks`)
+
+	tx, err := f.pool.Begin(f.ctx)
+	require.NoError(t, err)
+	defer tx.Rollback(f.ctx)
+	_, err = tx.Exec(f.ctx, `INSERT INTO stations (user_id, name, artist_id) SELECT id, 'Virtua', $1::uuid FROM users`, virtua)
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.svc.Sync(f.ctx)
+		done <- err
+	}()
+	require.Eventually(t, func() bool {
+		return f.one(`SELECT COUNT(*)::text FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`) == "1"
+	}, 10*time.Second, 10*time.Millisecond, "Sync waits for the station")
+	require.NoError(t, tx.Commit(f.ctx))
+	require.NoError(t, <-done)
+	require.Equal(t, map[string]int{"Virtua": 0}, f.songs(), "Akraa, whom no station uses, is gone")
+	require.Equal(t, virtua, f.id("virtua"))
+	require.Zero(t, f.sync(), "keeping the artist is no change")
+
+	f.exec(`DELETE FROM stations`)
+	require.Equal(t, 1, f.sync())
+	require.Empty(t, f.songs())
 }

@@ -107,7 +107,7 @@ func TestArtistPage(t *testing.T) {
 	f.exec(`DELETE FROM tracks`)
 	rec = get(f.artistID("virtua"))
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.JSONEq(t, `{"id":"`+f.artistID("virtua")+`","name":"Virtua","song_count":0,"main_genres":[],"releases":[]}`, rec.Body.String())
+	require.JSONEq(t, `{"id":"`+f.artistID("virtua")+`","name":"Virtua","song_count":0,"main_genres":[],"releases":[],"similar_count":0}`, rec.Body.String())
 }
 
 func TestArtistCover(t *testing.T) {
