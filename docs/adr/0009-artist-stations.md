@@ -17,8 +17,10 @@ Two facts about the live library (9402 songs, 2026-12-20) shape this:
   credit, so "Virtua; Akraa" is one row. About 2600 songs have several credited
   artists. Carl Cox is on 41 songs, 5 of them under his name alone.
 
-The scan joins several artist tags with "; ". Another 152 songs have a credit
-with "&", "/", "," or "and" but no ";". Of those, 114 carry exactly one
+These credits name several artists in one tag, separated by ";". When a file
+has several artist tags instead, the scan keeps only the first, so such a song
+counts for its first artist alone. Another 152 songs have a credit with "&",
+"/", "," or "and" but no ";". Of those, 114 carry exactly one
 MusicBrainz artist id and none carry several: they are nearly all band names,
 such as AC/DC and Earth, Wind & Fire. About a third of all songs have no
 MusicBrainz artist id.
