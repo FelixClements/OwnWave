@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
-import { Ban, EyeOff, Heart } from 'lucide-react';
-import type { Playlist, QueueTrack, Station } from '@/api/types';
+import { Ban, EyeOff, Heart, Sparkle } from 'lucide-react';
+import type { CreditedArtist, Playlist, QueueTrack, Station } from '@/api/types';
 import { FALLBACK, imageColor, nameColor, rgb, type Rgb } from '@/lib/color';
 import { formatDuration, plural } from '@/lib/format';
 import { useGenreNames } from '@/lib/queries';
@@ -11,14 +11,40 @@ import { Art, Equalizer, IconButton, PlayButton } from './ui';
 
 export const stationCover = (id: string) => `/api/stations/${encodeURIComponent(id)}/cover`;
 
+export const artistCover = (id: string) => `/api/artists/${encodeURIComponent(id)}/cover`;
+
 /** The playlist's Spotify cover, once a sync has downloaded it. */
 export const playlistCover = (p: Pick<Playlist, 'id' | 'has_cover'>) =>
   p.has_cover ? `/api/playlists/${encodeURIComponent(p.id)}/cover` : undefined;
 
-/** "Techno, House" or "All genres". */
+/**
+ * A song's artists, each name a link to their page. `text` is the credit as
+ * written, shown while the song's artists are not known yet.
+ */
+export function ArtistLinks({ artists, text, onNavigate }: { artists?: CreditedArtist[]; text?: string | null; onNavigate?: () => void }) {
+  if (!artists?.length) return <>{text || 'Unknown artist'}</>;
+  return (
+    <>
+      {artists.map((a, i) => (
+        <Fragment key={a.id}>
+          {i > 0 && ', '}
+          <Link
+            to={`/artist/${a.id}`}
+            onClick={onNavigate}
+            className="rounded-sm hover:text-ink hover:underline focus-visible:text-ink focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+          >
+            {a.name}
+          </Link>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** "Techno, House", "All genres" or "Artist station". */
 export function useStationGenreLabel() {
   const name = useGenreNames();
-  return (s: Pick<Station, 'genres'>) => (s.genres.length ? s.genres.map(name).join(', ') : 'All genres');
+  return (s: Pick<Station, 'genres' | 'artist'>) => (s.artist ? 'Artist station' : s.genres.length ? s.genres.map(name).join(', ') : 'All genres');
 }
 
 /** Square station card with a play button that appears on hover. */
@@ -128,6 +154,8 @@ export function TrackList({
 }) {
   const player = usePlayer();
   if (!tracks.length) return <>{empty}</>;
+  // A small station's list can hold the playing track again further down.
+  const playing = tracks.findIndex((t) => t.id === player.track?.id);
   return (
     <div role="table" aria-label="Tracks" className="text-sm">
       <div role="row" className="grid grid-cols-[2rem_1fr_auto] items-center gap-4 border-b border-line px-4 pb-2 text-[12px] uppercase tracking-wider text-muted md:grid-cols-[2rem_minmax(0,4fr)_minmax(0,3fr)_5rem_auto]">
@@ -139,7 +167,7 @@ export function TrackList({
       </div>
       <div className="mt-2">
         {tracks.map((t, i) => {
-          const current = player.track?.id === t.id;
+          const current = i === playing;
           return (
             <div
               role="row"
@@ -154,10 +182,18 @@ export function TrackList({
               </span>
               <span role="cell" className="flex min-w-0 items-center gap-3">
                 <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" rounded="md" />
-                <span className="min-w-0">
+                <span className="min-w-0 flex-1">
                   <span className={clsx('block truncate font-medium', current ? 'text-accent' : 'text-ink')}>{t.title}</span>
-                  <span className="block truncate text-[13px] text-muted">{t.artist ?? 'Unknown artist'}</span>
+                  <span className="block truncate text-[13px] text-muted">
+                    <ArtistLinks artists={t.artists} text={t.artist} />
+                  </span>
                 </span>
+                {t.similar && (
+                  <span className="flex shrink-0 items-center gap-1 text-[12px] text-muted" title="Similar song">
+                    <Sparkle className="h-3.5 w-3.5" aria-hidden />
+                    <span className="sr-only sm:not-sr-only">Similar</span>
+                  </span>
+                )}
               </span>
               <span role="cell" className="hidden truncate text-muted md:block">
                 {t.album}

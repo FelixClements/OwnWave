@@ -6,7 +6,7 @@ import { formatDuration } from '@/lib/format';
 import { QUALITY_LABELS, streamQuality, updateSettings, useSettings } from '@/lib/settings';
 import { rgb } from '@/lib/color';
 import { coverUrl, usePlaybackTime, usePlayer } from '@/player/PlayerProvider';
-import { useArtColor } from './media';
+import { ArtistLinks, useArtColor } from './media';
 import { Art, IconButton, PauseGlyph, PlayGlyph } from './ui';
 
 /** A range input styled as a thin bar that fills with the accent colour. */
@@ -107,7 +107,9 @@ export function PlayerBar() {
               </button>
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold">{t.title}</div>
-                <div className="truncate text-[12px] text-muted">{t.artist ?? 'Unknown artist'}</div>
+                <div className="truncate text-[12px] text-muted">
+                  <ArtistLinks artists={t.artists} text={t.artist} />
+                </div>
               </div>
               <LikeButton />
             </>
@@ -138,13 +140,19 @@ export function PlayerBar() {
       {/* phone mini player */}
       {t && (
         <div className="relative mx-1 flex items-center gap-3 overflow-hidden rounded-md bg-raised p-2 md:hidden" aria-label="Player">
-          <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => p.setExpanded(true)} aria-label="Open now playing">
-            <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" />
-            <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold">{t.title}</span>
-              <span className="block truncate text-[12px] text-muted">{t.artist}</span>
-            </span>
-          </button>
+          {/* The button lies under the text, so the artist links are not inside it. */}
+          <div className="relative min-w-0 flex-1">
+            <button type="button" className="absolute inset-0 w-full rounded" onClick={() => p.setExpanded(true)} aria-label="Open now playing" />
+            <div className="pointer-events-none relative flex items-center gap-3">
+              <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" />
+              <div className="min-w-0">
+                <div className="truncate text-sm font-semibold">{t.title}</div>
+                <div className="truncate text-[12px] text-muted [&>a]:pointer-events-auto">
+                  <ArtistLinks artists={t.artists} text={t.artist} />
+                </div>
+              </div>
+            </div>
+          </div>
           <LikeButton size="sm" />
           <IconButton label={p.playing ? 'Pause' : 'Play'} onClick={p.toggle} className="text-ink">
             {p.playing ? <PauseGlyph /> : <PlayGlyph />}
@@ -203,7 +211,10 @@ export function NowPlaying() {
           <div className="mt-6 flex items-center gap-3">
             <div className="min-w-0 flex-1">
               <h2 className="truncate text-2xl font-bold">{t.title}</h2>
-              <p className="truncate text-ink/70">{[t.artist, t.album].filter(Boolean).join(' · ')}</p>
+              <p className="truncate text-ink/70">
+                <ArtistLinks artists={t.artists} text={t.artist} onNavigate={() => p.setExpanded(false)} />
+                {t.album && ` · ${t.album}`}
+              </p>
             </div>
             <IconButton label={`Not in this station: ${t.title}`} onClick={() => p.hide(t)}>
               <EyeOff className="h-5 w-5" />
@@ -229,7 +240,9 @@ export function NowPlaying() {
                 <Art src={coverUrl(u.id)} name={u.album || u.title} className="h-10 w-10" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium">{u.title}</div>
-                  <div className="truncate text-[12px] text-muted">{u.artist}</div>
+                  <div className="truncate text-[12px] text-muted">
+                    <ArtistLinks artists={u.artists} text={u.artist} onNavigate={() => p.setExpanded(false)} />
+                  </div>
                 </div>
                 <span className="text-[12px] tabular-nums text-muted">{formatDuration(u.duration_seconds)}</span>
               </li>

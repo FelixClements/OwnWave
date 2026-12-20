@@ -1,6 +1,6 @@
 # 0009: Artist stations, with artists identified by name
 
-Status: accepted, 2026-12-20. Built on the server: the artists (decisions 2 and 3, issue #164, migration 039) and the stations (issue #165, migration 040). The web (#166) and Android (#167) screens are not yet.
+Status: accepted, 2026-12-20. Built on the server: the artists (decisions 2 and 3, issue #164, migration 039) and the stations (issue #165, migration 040), and in the web player (issue #166). The Android screens (#167) are not yet.
 
 ## Context
 

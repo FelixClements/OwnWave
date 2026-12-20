@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '@/lib/auth';
 import { AppRoutes } from './App';
-import type { Playlist, Station } from '@/api/types';
+import type { ArtistPage, Playlist, QueueTrack, Station, Track } from '@/api/types';
 
 type Handler = (body: unknown, url: URL) => unknown;
 
@@ -24,7 +24,7 @@ function fakeApi(routes: Record<string, Handler>) {
       const handler = routes[key] ?? Object.entries(routes).find(([k]) => new RegExp(`^${k.replace(/\{[^}]+\}/g, '[^/]+')}$`).test(key))?.[1];
       if (!handler) return new Response('not found', { status: 404 });
       try {
-        const data = handler(body, url);
+        const data = await handler(body, url);
         return data === undefined ? new Response(null, { status: 204 }) : Response.json(data);
       } catch (status) {
         return new Response('unauthorized', { status: status as number });
@@ -462,6 +462,31 @@ describe('App', () => {
     expect(calls.filter((c) => c.path === '/api/stations/s1/queue')).toHaveLength(1);
   });
 
+  it('keeps a late answer for one station out of the next one', async () => {
+    const other: Station = { ...station, id: 's2', name: 'Other' };
+    const song = (id: string) => ({ id, title: `Title ${id}`, position: 0, liked: false });
+    let answer: (v: unknown) => void = () => {};
+    let fetches = 0;
+    signedIn({
+      'GET /api/stations': () => ({ stations: [station, other] }),
+      // The second page of the first station takes its time.
+      'GET /api/stations/s1/queue': () => (fetches++ ? new Promise((resolve) => (answer = resolve)) : { queue: [song('a1'), song('a2')] }),
+      'GET /api/stations/s2/queue': () => ({ queue: [song('b1'), song('b2')] }),
+    });
+    renderAt('/');
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByRole('button', { name: 'Play Bunker Techno' }))[0]);
+    await waitFor(() => expect(fetches).toBe(2));
+    await user.click(screen.getAllByRole('button', { name: 'Play Other' })[0]);
+    await user.click((await screen.findAllByRole('button', { name: 'Open now playing' }))[0]);
+    const full = await screen.findByRole('dialog', { name: 'Now playing' });
+    // The second station got its own next round while the first one's was still out.
+    await waitFor(() => expect(within(full).getAllByRole('listitem').map((li) => li.textContent)).toHaveLength(3));
+    answer({ queue: [song('a1'), song('a2'), song('a3')] });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(within(full).queryByText(/Title a/)).not.toBeInTheDocument();
+  });
+
   it('hides a song on a station and brings it back', async () => {
     let hidden: { track_id: string; title: string; artist?: string }[] = [];
     const song = { id: 't1', title: 'Domino', artist: 'Oxia', liked: false };
@@ -746,5 +771,299 @@ describe('App', () => {
     signedIn({ 'GET /api/me': () => ({ ...admin, is_admin: false }) });
     renderAt('/admin');
     expect(await screen.findByText(/Good (morning|afternoon|evening)/)).toBeInTheDocument();
+  });
+
+  describe('artists', () => {
+    const virtua = { id: 'a1', name: 'Virtua' };
+    const akraa = { id: 'a2', name: 'Akraa' };
+    const song = (id: string, title: string, extra: Partial<Track> = {}): Track => ({ id, title, artist: 'Virtua', artists: [virtua], ...extra });
+    const joint = song('j1', 'Stargaze', { artist: 'Virtua; Akraa', artists: [virtua, akraa] });
+    const artistStation: Station = {
+      ...station,
+      id: 'as1',
+      name: 'Virtua',
+      shared: false,
+      playlist_ids: [],
+      genres: [],
+      enhance: true,
+      track_count: 40,
+      artist: virtua,
+      similar_songs: true,
+      artist_track_count: 8,
+      similar_track_count: 32,
+    };
+    const page: ArtistPage = {
+      ...virtua,
+      song_count: 8,
+      similar_count: 32,
+      main_genres: ['techno'],
+      releases: [
+        { id: 'r1', title: 'The Last Descent', songs: [1, 2, 3, 4, 5].map((n) => song(`d${n}`, `Descent ${n}`)) },
+        { id: 'r2', title: 'Aether', songs: [joint] },
+        { songs: [song('l1', 'Loose'), song('l2', 'Looser')] },
+      ],
+    };
+    const queue: QueueTrack[] = [
+      { ...joint, position: 0, liked: false },
+      { id: 'q2', title: 'Afterglow', artist: 'Kabes', position: 1, liked: false, similar: true },
+    ];
+    const hrefs = (root: HTMLElement) => within(root).queryAllByRole('link').map((a) => a.getAttribute('href'));
+
+    /** A server with one artist, whose station is made on request, once. */
+    function artistServer(extra: Record<string, Handler> = {}, over: Partial<ArtistPage> = {}) {
+      let mine = over.station;
+      return signedIn({
+        'GET /api/artists/{id}': () => ({ ...page, ...over, station: mine }),
+        'GET /api/search': () => ({ tracks: [joint], albums: [], artists: [{ ...virtua, song_count: over.song_count ?? 8 }] }),
+        'GET /api/search/stations': () => ({ results: [] }),
+        'GET /api/stations': () => ({ stations: [station, ...(mine ? [mine] : [])] }),
+        'POST /api/stations': () => (mine ??= artistStation),
+        'GET /api/stations/{id}': () => mine ?? artistStation,
+        'GET /api/stations/{id}/queue': () => ({ queue }),
+        'GET /api/stations/{id}/hidden-tracks': () => ({ tracks: [] }),
+        ...extra,
+      });
+    }
+    const creations = (calls: ReturnType<typeof fakeApi>) => calls.filter((c) => c.method === 'POST' && c.path === '/api/stations');
+
+    it('shows an artist with their songs by release and starts their station once', async () => {
+      const calls = artistServer();
+      renderAt('/artist/a1');
+      const user = userEvent.setup();
+      const main = await screen.findByRole('main');
+      expect(await within(main).findByRole('heading', { name: 'Virtua', level: 1 })).toBeInTheDocument();
+      expect(within(main).getByText('8 songs')).toBeInTheDocument();
+      expect(within(main).getByText('2 releases')).toBeInTheDocument(); // not the songs without one
+      expect(await within(main).findByRole('link', { name: 'Techno' })).toHaveAttribute('href', '/genre/techno');
+
+      const release = within(main).getByRole('region', { name: 'The Last Descent' });
+      expect(within(release).getAllByRole('listitem')).toHaveLength(3);
+      await user.click(within(release).getByRole('button', { name: /Show 2 more/ }));
+      expect(within(release).getAllByRole('listitem')).toHaveLength(5);
+      expect(within(main).getByRole('region', { name: 'Songs without a release' })).toBeInTheDocument();
+      expect(hrefs(within(main).getByRole('region', { name: 'Aether' }))).toEqual(['/artist/a1', '/artist/a2']);
+      // Songs are for viewing only.
+      expect(within(main).queryByRole('button', { name: /Like|Never play/ })).not.toBeInTheDocument();
+
+      expect(within(main).getByText('Plays Virtua and songs that sound similar')).toBeInTheDocument();
+      await user.click(within(main).getByRole('button', { name: 'Start station' }));
+      expect(await within(main).findByRole('button', { name: 'Pause' })).toBeInTheDocument();
+      expect(creations(calls).map((c) => c.body)).toEqual([{ artist_id: 'a1' }]);
+      expect(calls.some((c) => c.path === '/api/stations/as1/queue')).toBe(true);
+      expect(within(main).getByRole('link', { name: 'Go to your artist station' })).toHaveAttribute('href', '/station/as1');
+      expect(within(main).queryByRole('button', { name: 'Start station' })).not.toBeInTheDocument();
+      // The other places that list stations have it too.
+      expect(await within(screen.getByRole('complementary', { name: 'Sidebar' })).findByText('Artist station · 40 tracks')).toBeInTheDocument();
+    });
+
+    it('keeps further releases behind a button', async () => {
+      const releases = Array.from({ length: 7 }, (_, i) => ({ id: `r${i}`, title: `Album ${i}`, songs: [song(`s${i}`, `Song ${i}`)] }));
+      artistServer({}, { releases });
+      renderAt('/artist/a1');
+      const more = await screen.findByRole('button', { name: 'Show 2 more releases' });
+      expect(screen.queryByText('Album 5')).not.toBeInTheDocument();
+      await userEvent.setup().click(more);
+      expect(screen.getByText('Album 6')).toBeInTheDocument();
+    });
+
+    it('tells an unknown artist from a failed request', async () => {
+      signedIn({
+        'GET /api/artists/gone': () => {
+          throw 404;
+        },
+        'GET /api/artists/down': () => {
+          throw 500;
+        },
+      });
+      renderAt('/artist/gone');
+      expect(await screen.findByText('Artist not found')).toBeInTheDocument();
+      cleanup();
+      renderAt('/artist/down');
+      expect(await screen.findByText('Could not load this artist')).toBeInTheDocument();
+    });
+
+    it('opens the artist page from search, each name of a joint credit on its own', async () => {
+      artistServer();
+      renderAt('/search?q=virtua');
+      const user = userEvent.setup();
+      const row = (await screen.findByText('Stargaze')).closest('li')!;
+      expect(hrefs(row)).toEqual(['/artist/a1', '/artist/a2']);
+      const results = screen.getByRole('heading', { name: 'Artists' }).closest('section')!;
+      await user.click(within(results).getByRole('link', { name: 'Virtua' }));
+      expect(await screen.findByRole('button', { name: 'Start station' })).toBeInTheDocument();
+    });
+
+    it('shows the credit as text while its artists are not known', async () => {
+      artistServer({ 'GET /api/tracks': () => ({ tracks: [joint, { id: 'n1', title: 'New File', artist: 'Virtua; Akraa' }, { id: 'n2', title: 'Untagged' }] }) });
+      vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
+      renderAt('/library');
+      await screen.findByText('New File');
+      expect(screen.getByText('Virtua; Akraa')).toBeInTheDocument();
+      expect(screen.getByText('Unknown artist')).toBeInTheDocument();
+      expect(hrefs(screen.getByRole('main'))).toEqual(['/artist/a1', '/artist/a2']);
+    });
+
+    it('links the artists in the player, which closes the full view', async () => {
+      artistServer({}, { station: artistStation });
+      renderAt('/station/as1');
+      const user = userEvent.setup();
+      await user.click(await within(await screen.findByRole('main')).findByRole('button', { name: 'Play Virtua' }));
+      await screen.findByText('Now playing and up next');
+      // Desktop bar and phone bar: links of their own, not inside the button that opens the full view.
+      const links = screen.getAllByRole('link', { name: 'Akraa' }).filter((a) => !screen.getByRole('main').contains(a));
+      expect(links).toHaveLength(2);
+      links.forEach((a) => expect(a.parentElement!.closest('button, a')).toBeNull());
+
+      await user.click(screen.getAllByRole('button', { name: 'Open now playing' })[0]);
+      const full = await screen.findByRole('dialog', { name: 'Now playing' });
+      await user.click(within(full).getAllByRole('link', { name: 'Akraa' })[0]);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Now playing' })).not.toBeInTheDocument());
+      expect(await screen.findByRole('region', { name: 'Aether' })).toBeInTheDocument();
+    });
+
+    it('creates an artist station in the window, and opens it', async () => {
+      const calls = artistServer();
+      renderAt('/stations');
+      const user = userEvent.setup();
+      await user.click(await within(await screen.findByRole('main')).findByRole('button', { name: /New station/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'New station' });
+      expect(within(dialog).getByRole('group', { name: 'Playlists' })).toBeInTheDocument();
+      await user.click(within(dialog).getByRole('tab', { name: 'Artist' }));
+      expect(within(dialog).queryByRole('group', { name: 'Playlists' })).not.toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: 'Create station' })).toBeDisabled();
+
+      await user.type(within(dialog).getByLabelText('Artist'), 'virt');
+      await user.click(await within(dialog).findByRole('button', { name: /Virtua\s*8 songs/ }));
+      const name = await within(dialog).findByLabelText('Name');
+      expect(name).toHaveValue('Virtua');
+      expect(within(dialog).getByText('Plays 40 tracks: 8 by Virtua and 32 similar.')).toBeInTheDocument();
+      expect(within(dialog).queryByText(/repeat quickly/)).not.toBeInTheDocument();
+
+      const similar = within(dialog).getByRole('switch', { name: 'Similar songs' });
+      expect(similar).toBeChecked();
+      await user.click(similar);
+      expect(within(dialog).getByText('Plays 8 tracks by Virtua.')).toBeInTheDocument();
+      expect(within(dialog).getByText(/Only 8 songs: this station will repeat quickly/)).toBeInTheDocument();
+
+      await user.clear(name);
+      await user.type(name, 'My Virtua');
+      await user.click(within(dialog).getByRole('button', { name: 'Create station' }));
+      expect(await screen.findByText('Your artist station')).toBeInTheDocument();
+      expect(creations(calls).map((c) => c.body)).toEqual([{ artist_id: 'a1', similar_songs: false, name: 'My Virtua' }]);
+    });
+
+    it('keeps the name in step with the artist until it is typed, and does not warn from 10 songs', async () => {
+      const calls = artistServer(
+        {
+          'GET /api/search': () => ({ tracks: [], albums: [], artists: [{ ...virtua, song_count: 10 }, { ...akraa, song_count: 10 }] }),
+          'GET /api/artists/a2': () => ({ ...page, ...akraa, song_count: 10 }),
+        },
+        { song_count: 10 },
+      );
+      renderAt('/stations');
+      const user = userEvent.setup();
+      await user.click(await within(await screen.findByRole('main')).findByRole('button', { name: /New station/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'New station' });
+      await user.click(within(dialog).getByRole('tab', { name: 'Artist' }));
+      await user.type(within(dialog).getByLabelText('Artist'), 'a');
+      await user.type(within(dialog).getByLabelText('Artist'), 'a');
+      await user.click(await within(dialog).findByRole('button', { name: /Virtua/ }));
+      expect(await within(dialog).findByLabelText('Name')).toHaveValue('Virtua');
+      await user.click(within(dialog).getByRole('button', { name: 'Change artist' }));
+      await user.type(within(dialog).getByLabelText('Artist'), 'ak');
+      await user.click(await within(dialog).findByRole('button', { name: /Akraa/ }));
+      expect(await within(dialog).findByLabelText('Name')).toHaveValue('Akraa');
+      await user.click(within(dialog).getByRole('switch', { name: 'Similar songs' }));
+      expect(within(dialog).queryByText(/repeat quickly/)).not.toBeInTheDocument();
+      // An untouched name is the server's to fill in.
+      await user.click(within(dialog).getByRole('button', { name: 'Create station' }));
+      await waitFor(() => expect(creations(calls).map((c) => c.body)).toEqual([{ artist_id: 'a2', similar_songs: false }]));
+    });
+
+    it('opens the station the user already has of the artist', async () => {
+      const calls = artistServer({}, { station: { ...artistStation, name: 'Evening Virtua' } });
+      renderAt('/stations');
+      const user = userEvent.setup();
+      await user.click(await within(await screen.findByRole('main')).findByRole('button', { name: /New station/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'New station' });
+      await user.click(within(dialog).getByRole('tab', { name: 'Artist' }));
+      await user.type(within(dialog).getByLabelText('Artist'), 'virt');
+      await user.click(await within(dialog).findByRole('button', { name: /Virtua/ }));
+      expect(await within(dialog).findByText(/You already have a station of Virtua: “Evening Virtua”/)).toBeInTheDocument();
+      expect(within(dialog).queryByLabelText('Name')).not.toBeInTheDocument();
+      await user.click(within(dialog).getByRole('button', { name: 'Open station' }));
+      expect(await screen.findByRole('heading', { name: 'Evening Virtua', level: 1 })).toBeInTheDocument();
+      expect(creations(calls)).toHaveLength(0);
+    });
+
+    it('shows an artist station, marks its similar songs and edits only its name and switch', async () => {
+      const sent: unknown[] = [];
+      let current = artistStation;
+      artistServer({
+        'GET /api/stations/{id}': () => current,
+        'PUT /api/stations/{id}': (body) => {
+          sent.push(body);
+          const change = body as { name?: string; similar_songs?: boolean };
+          return (current = { ...current, ...change, enhance: !!change.similar_songs, ...(change.similar_songs ? {} : { track_count: 8, similar_track_count: 0 }) });
+        },
+      });
+      renderAt('/station/as1');
+      const user = userEvent.setup();
+      expect(await screen.findByText('Your artist station')).toBeInTheDocument();
+      const main = screen.getByRole('main');
+      expect(main).toHaveTextContent('Virtua•40 tracks•8 by the artist, 32 similar');
+      expect(main).not.toHaveTextContent('All genres');
+      const rows = (await within(main).findAllByRole('row')).slice(1);
+      expect(hrefs(rows[0])).toEqual(['/artist/a1', '/artist/a2']);
+      expect(within(rows[0]).queryByText('Similar')).not.toBeInTheDocument();
+      expect(within(rows[1]).getByText('Similar')).toBeInTheDocument();
+
+      const similar = within(main).getByRole('button', { name: 'Similar songs' });
+      expect(similar).toHaveAttribute('aria-pressed', 'true');
+      expect(within(main).queryByRole('button', { name: /Enhance/ })).not.toBeInTheDocument();
+      await user.click(similar);
+      await waitFor(() => expect(similar).toHaveAttribute('aria-pressed', 'false'));
+      expect(main).toHaveTextContent('8 tracks•8 by the artist');
+
+      await user.click(within(main).getByRole('button', { name: 'Edit station' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Edit station' });
+      expect(within(dialog).queryByRole('tab')).not.toBeInTheDocument();
+      expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
+      await user.type(within(dialog).getByLabelText('Name'), ' Mix');
+      await user.click(within(dialog).getByRole('switch', { name: 'Similar songs' }));
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(sent).toEqual([{ similar_songs: false }, { name: 'Virtua Mix', similar_songs: true }]));
+    });
+
+    it('says why an artist station is empty', async () => {
+      const empty = { 'GET /api/stations/{id}/queue': () => ({ queue: [] }) };
+      artistServer(empty, { song_count: 0, releases: [] });
+      renderAt('/station/as1');
+      expect(await screen.findByText(/Virtua has no songs in the library right now/)).toBeInTheDocument();
+      cleanup();
+      artistServer(empty);
+      renderAt('/station/as1');
+      expect(await screen.findByText('You hid or banned every song of this station.')).toBeInTheDocument();
+    });
+
+    it('offers to start the station again after it is deleted', async () => {
+      vi.stubGlobal('confirm', () => true);
+      let mine: Station | undefined = artistStation;
+      artistServer({
+        'GET /api/artists/{id}': () => ({ ...page, station: mine }),
+        'DELETE /api/stations/{id}': () => {
+          mine = undefined;
+          return undefined;
+        },
+      });
+      renderAt('/artist/a1');
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('link', { name: 'Go to your artist station' }));
+      await user.click(await screen.findByRole('button', { name: 'Delete station' }));
+      expect(await screen.findByRole('heading', { name: 'Stations' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      expect(await screen.findByRole('button', { name: 'Start station' })).toBeInTheDocument();
+    });
   });
 });

@@ -4,18 +4,21 @@ import type { Track } from '@/api/types';
 import { formatDuration, timeAgo } from '@/lib/format';
 import { useFeedback, useFeedbackList, useHistory, useTracks } from '@/lib/queries';
 import { coverUrl } from '@/player/PlayerProvider';
+import { ArtistLinks } from '@/components/media';
 import { Art, Button, Empty, Spinner, Tabs } from '@/components/ui';
 
 type Tab = 'tracks' | 'liked' | 'banned' | 'history';
 
-function Row({ t, right }: { t: Pick<Track, 'title' | 'artist' | 'album'> & { id: string }; right?: React.ReactNode }) {
+function Row({ t, right }: { t: Pick<Track, 'title' | 'artist' | 'artists' | 'album'> & { id: string }; right?: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 rounded-md px-3 py-2 text-sm hover:bg-raised/70 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_auto]">
       <span className="flex min-w-0 items-center gap-3">
         <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" />
         <span className="min-w-0">
           <span className="block truncate font-medium">{t.title}</span>
-          <span className="block truncate text-[13px] text-muted">{t.artist ?? 'Unknown artist'}</span>
+          <span className="block truncate text-[13px] text-muted">
+            <ArtistLinks artists={t.artists} text={t.artist} />
+          </span>
         </span>
       </span>
       <span className="hidden truncate text-muted md:block">{t.album}</span>
@@ -96,7 +99,7 @@ function HistoryTab() {
   return (
     <>
       {h.data.map((e, i) => (
-        <Row key={`${e.track_id}-${i}`} t={{ id: e.track_id, title: e.title, artist: e.artist ?? undefined, album: e.album ?? undefined }} right={timeAgo(e.played_at)} />
+        <Row key={`${e.track_id}-${i}`} t={{ id: e.track_id, title: e.title, artist: e.artist ?? undefined, artists: e.artists, album: e.album ?? undefined }} right={timeAgo(e.played_at)} />
       ))}
     </>
   );

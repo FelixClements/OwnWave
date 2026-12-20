@@ -36,7 +36,7 @@ export type EngineEvents<T> = {
 /** Ask for more tracks when this many (or fewer) are left after the current one. */
 export const LOOKAHEAD = 2;
 const RAMP_STEP_MS = 50;
-/** append() skips tracks among this many last played. */
+/** A track comes back after this many others, or after all others of a smaller station. */
 const RECENT_SKIP = 50;
 /** previous() restarts the track instead when it has played this long. */
 const RESTART_AFTER = 3;
@@ -51,6 +51,8 @@ export class PlayerEngine<T extends EngineTrack> {
   private crossfade = 0;
   private fading: ReturnType<typeof setInterval> | null = null;
   private askedMore = false;
+  /** Tracks that failed since a track last played. */
+  private failed = new Set<string>();
   private wantPlaying = false;
   private readonly detach: (() => void)[] = [];
 
@@ -69,7 +71,10 @@ export class PlayerEngine<T extends EngineTrack> {
       this.listen(el, 'error', () => {
         if (el !== this.active) return;
         const t = this.queue[this.index];
-        if (t) this.events.onError?.(t, new Error('playback error'));
+        if (t) {
+          this.failed.add(t.id);
+          this.events.onError?.(t, new Error('playback error'));
+        }
         this.advance();
       });
     }
@@ -108,37 +113,63 @@ export class PlayerEngine<T extends EngineTrack> {
     this.stopFade();
     this.queue = [...tracks];
     this.askedMore = false;
+    this.failed.clear();
     this.standbyFor = -1;
     this.standby.src = '';
     this.start(index, autoplay);
   }
 
   /**
-   * Adds tracks to the end, skipping ones still queued and the last
-   * RECENT_SKIP played (the server's next page may repeat them).
+   * Adds the server's next page to the end, without the tracks still queued
+   * and the last RECENT_SKIP played. When that leaves nothing, the station is
+   * small and plays again. Tracks that failed wait until another one plays,
+   * so a station that cannot play at all ends instead of asking forever.
    */
   append(tracks: T[]) {
+    const page = [...new Map(tracks.filter((t) => !this.failed.has(t.id)).map((t) => [t.id, t])).values()];
     const skip = new Set(this.queue.slice(Math.max(0, this.index - RECENT_SKIP)).map((t) => t.id));
+    const fresh = page.filter((t) => !skip.has(t.id));
     const waiting = this.index >= this.queue.length; // ran out of tracks
-    this.queue.push(...tracks.filter((t) => !skip.has(t.id)));
+    this.queue.push(...(fresh.length ? fresh : this.again(page)));
     this.askedMore = false;
     if (waiting && this.index < this.queue.length) this.start(this.index, this.wantPlaying);
     else this.preloadNext();
   }
 
-  /** Drops a track (e.g. banned). Removing the current one skips it. */
+  /**
+   * One more round of a small station: each time the first track of the page
+   * that enough others were queued after. One always is: of n tracks, the one
+   * queued longest ago has at least n - 1 after it.
+   */
+  private again(page: T[]): T[] {
+    const others = Math.min(RECENT_SKIP, page.length - 1);
+    const last = new Map(this.queue.map((t, i) => [t.id, i]));
+    const left = [...page];
+    const round: T[] = [];
+    while (left.length) {
+      const at = this.queue.length + round.length;
+      const i = left.findIndex((t) => at - (last.get(t.id) ?? -Infinity) > others);
+      const [track] = left.splice(Math.max(0, i), 1);
+      last.set(track.id, at);
+      round.push(track);
+    }
+    return round;
+  }
+
+  /** Drops a track (e.g. banned), wherever it is still to come. Removing the current one skips it. */
   remove(id: string) {
-    const i = this.queue.findIndex((t, k) => t.id === id && k >= this.index);
-    if (i < 0) return;
-    if (i === this.index) {
-      this.queue.splice(i, 1);
+    const current = this.current?.id === id;
+    const next = this.queue[this.index + 1];
+    const keep = this.queue.filter((t, k) => k < this.index || t.id !== id);
+    if (keep.length === this.queue.length) return;
+    this.queue = keep;
+    if (current) {
       this.standbyFor = -1;
-      this.start(i, this.wantPlaying);
+      this.start(this.index, this.wantPlaying);
       return;
     }
-    this.queue.splice(i, 1);
-    if (this.standbyFor === i) this.standbyFor = -1;
-    else if (this.standbyFor > i) this.standbyFor--;
+    // The preloaded track is always the next one.
+    if (this.queue[this.index + 1] !== next) this.standbyFor = -1;
     this.preloadNext();
   }
 
@@ -255,6 +286,7 @@ export class PlayerEngine<T extends EngineTrack> {
   private onTimeUpdate() {
     const pos = this.position;
     const dur = this.duration;
+    if (pos > 0) this.failed.clear();
     this.events.onTime?.(pos, dur);
     if (this.crossfade > 0 && !this.fading && dur > 0 && this.wantPlaying) {
       const n = this.index + 1;

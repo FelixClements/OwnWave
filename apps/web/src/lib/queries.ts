@@ -2,6 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { api, call, callAs } from '@/api/client';
 import type {
   AdminHealth,
+  ArtistPage,
   Feedback,
   GenreReport,
   GenreStationSettings,
@@ -24,6 +25,7 @@ export const keys = {
   queue: (id: string) => ['queue', id] as const,
   hidden: (id: string) => ['hidden', id] as const,
   poolGenres: (ids: string[] | 'all') => ['poolGenres', ids === 'all' ? 'all' : [...ids].sort().join(',')] as const,
+  artist: (id: string) => ['artists', id] as const,
   suggestions: ['suggestions'] as const,
   browse: (node: string) => ['browse', node] as const,
   playlists: ['playlists'] as const,
@@ -104,6 +106,9 @@ function useInvalidateStations() {
     void qc.invalidateQueries({ queryKey: keys.suggestions });
     void qc.invalidateQueries({ queryKey: ['browse'] });
     void qc.invalidateQueries({ queryKey: keys.genreStations });
+    void qc.invalidateQueries({ queryKey: ['stationSearch'] });
+    // An artist's page has the user's station of them.
+    void qc.invalidateQueries({ queryKey: ['artists'] });
   };
 }
 
@@ -117,6 +122,7 @@ export function useSaveStation() {
         : call(api.POST('/api/stations', { body })),
     onSuccess: (station: Station) => {
       qc.setQueryData(keys.station(station.id), station);
+      if (station.artist) qc.setQueryData<ArtistPage>(keys.artist(station.artist.id), (page) => page && { ...page, station });
       void qc.invalidateQueries({ queryKey: keys.queue(station.id) });
       invalidate();
     },
@@ -125,9 +131,13 @@ export function useSaveStation() {
 
 export function useDeleteStation() {
   const invalidate = useInvalidateStations();
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => call(api.DELETE('/api/stations/{id}', { params: { path: { id } } })),
-    onSuccess: invalidate,
+    onSuccess: (_d, id) => {
+      qc.setQueriesData<ArtistPage>({ queryKey: ['artists'] }, (page) => (page?.station?.id === id ? { ...page, station: undefined } : page));
+      invalidate();
+    },
   });
 }
 
@@ -285,6 +295,14 @@ export const useTracks = (q: string) =>
         (r) => r.tracks,
       ),
     getNextPageParam: (last, pages) => (last.length === PAGE ? pages.length * PAGE : undefined),
+  });
+
+/** An artist with their songs by release, and the user's station of them. */
+export const useArtist = (id: string | undefined) =>
+  useQuery({
+    queryKey: keys.artist(id ?? ''),
+    queryFn: () => call(api.GET('/api/artists/{id}', { params: { path: { id: id! } } })),
+    enabled: !!id,
   });
 
 export const useSearch = (q: string) =>

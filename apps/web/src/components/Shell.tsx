@@ -91,7 +91,7 @@ function Sidebar() {
                   <span className="min-w-0 flex-1">
                     <span className={clsx('block truncate font-medium', active && 'text-accent')}>{s.name}</span>
                     <span className="block truncate text-[13px] text-muted">
-                      {s.shared ? 'Station' : 'Your station'} · {plural(s.track_count, 'track')}
+                      {s.artist ? 'Artist station' : s.shared ? 'Station' : 'Your station'} · {plural(s.track_count, 'track')}
                     </span>
                   </span>
                   {active && player.playing && <Volume2 className="h-4 w-4 shrink-0 text-accent" aria-label="Playing" />}
@@ -102,7 +102,7 @@ function Sidebar() {
           {stations?.length === 0 && (
             <li className="m-2 rounded-lg bg-raised p-4">
               <p className="font-bold">Create your first station</p>
-              <p className="mt-1 text-[13px] text-muted">Pick playlists and genres; OwnWave plays the matches from your library.</p>
+              <p className="mt-1 text-[13px] text-muted">Pick playlists or an artist; OwnWave plays the matches from your library.</p>
               <button type="button" onClick={() => setCreating(true)} className="mt-4 rounded-full bg-ink px-4 py-1.5 text-sm font-bold text-black">
                 Create station
               </button>
