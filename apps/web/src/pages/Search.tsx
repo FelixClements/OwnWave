@@ -3,19 +3,11 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Search as SearchIcon, X } from 'lucide-react';
 import type { Station } from '@/api/types';
 import { nameColor, rgb } from '@/lib/color';
+import { useDebounced } from '@/lib/debounce';
 import { useBrowse, useSearch, useStationSearch, useStations } from '@/lib/queries';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
-import { CardGrid, Section, StationCard, stationCover } from '@/components/media';
+import { ArtistLinks, CardGrid, Section, StationCard, stationCover } from '@/components/media';
 import { Art, Empty, IconButton, PlayButton, Spinner } from '@/components/ui';
-
-function useDebounced<T>(value: T, ms = 250): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
 
 const REASONS: Record<string, string> = {
   station: 'Station',
@@ -137,7 +129,10 @@ export function SearchPage() {
                         <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" />
                         <div className="min-w-0">
                           <div className="truncate font-medium">{t.title}</div>
-                          <div className="truncate text-[13px] text-muted">{[t.artist, t.album].filter(Boolean).join(' · ')}</div>
+                          <div className="truncate text-[13px] text-muted">
+                            <ArtistLinks artists={t.artists} text={t.artist} />
+                            {t.album && ` · ${t.album}`}
+                          </div>
                         </div>
                       </li>
                     ))}
@@ -164,7 +159,9 @@ export function SearchPage() {
                     <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" />
                     <div className="min-w-0">
                       <div className="truncate font-medium">{t.title}</div>
-                      <div className="truncate text-[13px] text-muted">{t.artist}</div>
+                      <div className="truncate text-[13px] text-muted">
+                        <ArtistLinks artists={t.artists} text={t.artist} />
+                      </div>
                     </div>
                   </li>
                 ))}
@@ -175,9 +172,9 @@ export function SearchPage() {
             <Section title="Artists">
               <div className="flex flex-wrap gap-2">
                 {artists.slice(0, 20).map((a) => (
-                  <button key={a.id} type="button" onClick={() => setQ(a.name)} className="rounded-full bg-raised px-4 py-2 text-sm font-semibold hover:bg-line">
+                  <Link key={a.id} to={`/artist/${a.id}`} className="rounded-full bg-raised px-4 py-2 text-sm font-semibold hover:bg-line">
                     {a.name}
-                  </button>
+                  </Link>
                 ))}
               </div>
             </Section>

@@ -51,7 +51,8 @@ export function StationsPage() {
         </CardGrid>
       ) : (
         <Empty icon={<Radio className="h-12 w-12" />} title="Nothing here yet">
-          A station plays the songs of one or more playlists that are in your library, optionally only some genres. Each genre and
+          A station plays the songs of one or more playlists that are in your library, optionally only some genres, or the songs of an
+          artist. Each genre and
           style gets its own station once enough of your library's songs are in it.
         </Empty>
       )}

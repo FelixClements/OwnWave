@@ -1,9 +1,113 @@
 import { useEffect, useState } from 'react';
-import { Sparkles } from 'lucide-react';
-import type { Station } from '@/api/types';
+import { useNavigate } from 'react-router-dom';
+import { Sparkle, Sparkles } from 'lucide-react';
+import type { Artist, ArtistPage, Station, StationRequest } from '@/api/types';
+import { useDebounced } from '@/lib/debounce';
 import { plural } from '@/lib/format';
-import { usePlaylists, usePoolGenres, useSaveStation } from '@/lib/queries';
-import { Button, Chip, ErrorText, Input, Modal } from './ui';
+import { useArtist, usePlaylists, usePoolGenres, useSaveStation, useSearch } from '@/lib/queries';
+import { artistCover } from './media';
+import { Switch } from './settings-ui';
+import { Art, Button, Chip, ErrorText, Input, Modal, Spinner, Tabs } from './ui';
+
+/** An artist with fewer songs repeats quickly without similar songs. */
+const FEW_SONGS = 10;
+
+function ArtistCard({ artist }: { artist: Artist }) {
+  return (
+    <>
+      <Art src={artistCover(artist.id)} name={artist.name} className="h-11 w-11" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{artist.name}</span>
+        {artist.song_count != null && <span className="block text-[12px] text-muted">{plural(artist.song_count, 'song')} in your library</span>}
+      </span>
+    </>
+  );
+}
+
+/** Picks one artist of the library: a search, then the artist with "Change". */
+function ArtistPicker({ artist, onChange }: { artist: Artist | null; onChange: (a: Artist | null) => void }) {
+  const [q, setQ] = useState('');
+  const query = useDebounced(q.trim());
+  const results = useSearch(artist ? '' : query);
+  if (artist) {
+    return (
+      <div>
+        <div className="mb-1.5 text-[13px] font-semibold">Artist</div>
+        <div className="flex items-center gap-3 rounded-md bg-card px-3 py-2.5">
+          <ArtistCard artist={artist} />
+          {/* Takes the focus over from the result that was picked. */}
+          <Button size="sm" variant="ghost" aria-label="Change artist" autoFocus onClick={() => (setQ(''), onChange(null))}>
+            Change
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  const artists = results.data?.artists ?? [];
+  return (
+    <div>
+      <Input label="Artist" value={q} onChange={(e) => setQ(e.target.value)} autoFocus autoComplete="off" placeholder="Search artists in your library" />
+      {query.length > 1 && (
+        <div className="mt-2">
+          <ErrorText error={results.error} />
+          {results.isLoading ? (
+            <Spinner />
+          ) : artists.length ? (
+            <ul aria-label="Artists found" className="max-h-60 overflow-y-auto">
+              {artists.map((a) => (
+                <li key={a.id}>
+                  <button
+                    type="button"
+                    onClick={() => onChange(a)}
+                    className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left hover:bg-card focus-visible:bg-card focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+                  >
+                    <ArtistCard artist={a} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            !results.error && <p className="text-sm text-muted">No artist matches “{query}”.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SimilarSwitch({ name, checked, onChange }: { name: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="flex items-center gap-3">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 font-medium">
+          <Sparkle className="h-4 w-4" aria-hidden /> Similar songs
+        </div>
+        <div className="text-[12px] text-muted">Mix in songs from your library that sound like {name}</div>
+      </div>
+      <Switch label="Similar songs" checked={checked} onChange={onChange} />
+    </div>
+  );
+}
+
+/** How many tracks a station of the artist would play, and whether they repeat quickly. */
+function ArtistStationSize({ artist, similarSongs }: { artist: ArtistPage; similarSongs: boolean }) {
+  const own = artist.song_count;
+  const similar = artist.similar_count ?? 0;
+  return (
+    <div className="space-y-2 text-[13px]" role="status">
+      <p className="text-muted">
+        {similarSongs && similar > 0
+          ? `Plays ${plural(own + similar, 'track')}: ${own.toLocaleString()} by ${artist.name} and ${similar.toLocaleString()} similar.`
+          : `Plays ${plural(own, 'track')} by ${artist.name}.${similarSongs ? ' No similar songs are known yet.' : ''}`}
+      </p>
+      {!similarSongs && own < FEW_SONGS && (
+        <p className="text-amber-300">
+          Only {plural(own, 'song')}: this station will repeat quickly.{similar > 0 && ' Turn on similar songs for more variety.'}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * Create or edit a station: a name, the playlists it draws from (picked
@@ -11,6 +115,10 @@ import { Button, Chip, ErrorText, Input, Modal } from './ui';
  * genres it keeps (counts are for those playlists), and Enhance, which mixes
  * in library songs that sound like the playlists. A genre station keeps
  * itself up to date, so only its name changes here.
+ *
+ * A new station can also be one artist's: the user has at most one of each,
+ * so picking an artist they have opens that station. Afterwards only its name
+ * and similar songs change.
  */
 export function StationEditor({
   open,
@@ -23,7 +131,7 @@ export function StationEditor({
   onClose: () => void;
   /** The station to edit; without it the editor creates one. */
   station?: Station;
-  /** Prefill for a new station. */
+  /** Prefill for a new station of playlists. */
   initial?: { name?: string; playlist_ids?: string[]; genres?: string[]; all_playlists?: boolean; enhance?: boolean };
   onSaved?: (s: Station) => void;
 }) {
@@ -34,17 +142,29 @@ export function StationEditor({
   const [allPlaylists, setAllPlaylists] = useState(false);
   const [genres, setGenres] = useState<string[]>([]);
   const [enhance, setEnhance] = useState(false);
+  const [from, setFrom] = useState<'playlists' | 'artist'>('playlists');
+  const [artist, setArtist] = useState<Artist | null>(null);
+  const [nameEdited, setNameEdited] = useState(false);
+  const [similarSongs, setSimilarSongs] = useState(true);
+  const navigate = useNavigate();
   const genreStation = station?.kind === 'genre';
-  const pool = usePoolGenres(genreStation ? [] : allPlaylists ? 'all' : playlistIds);
+  const newArtistStation = !station && from === 'artist';
+  const artistPage = useArtist(open && newArtistStation ? artist?.id : undefined);
+  const existing = newArtistStation ? artistPage.data?.station : undefined;
+  const pool = usePoolGenres(genreStation || station?.artist || newArtistStation ? [] : allPlaylists ? 'all' : playlistIds);
 
   useEffect(() => {
     if (!open) return;
-    const from = station ?? initial;
-    setName(from?.name ?? '');
-    setAllPlaylists(from?.all_playlists ?? false);
-    setPlaylistIds(from?.all_playlists ? [] : (from?.playlist_ids ?? []));
-    setGenres(from?.genres ?? []);
-    setEnhance(from?.enhance ?? false);
+    const values = station ?? initial;
+    setName(values?.name ?? '');
+    setAllPlaylists(values?.all_playlists ?? false);
+    setPlaylistIds(values?.all_playlists ? [] : (values?.playlist_ids ?? []));
+    setGenres(values?.genres ?? []);
+    setEnhance(values?.enhance ?? false);
+    setFrom('playlists');
+    setArtist(null);
+    setNameEdited(false);
+    setSimilarSongs(station?.similar_songs ?? true);
     save.reset();
   }, [open, station?.id]);
 
@@ -55,23 +175,34 @@ export function StationEditor({
     ? Math.min(pool.data?.tracks ?? 0, poolGenres.filter((g) => genres.includes(g.id)).reduce((n, g) => n + g.tracks, 0))
     : (pool.data?.tracks ?? 0);
   const hasPool = allPlaylists || playlistIds.length > 0;
-  const canSave = name.trim() && (genreStation || hasPool);
-  const body = genreStation
-    ? { name: name.trim() }
-    : allPlaylists
-      ? { name: name.trim(), all_playlists: true, playlist_ids: [], genres, enhance }
-      : { name: name.trim(), all_playlists: false, playlist_ids: playlistIds, genres, enhance };
+  // A new artist station is called after the artist until the user types a name.
+  const shownName = newArtistStation && !nameEdited ? (artist?.name ?? '') : name;
+  const named = !!shownName.trim();
+  const canSave = newArtistStation ? !!existing || (!!artist && !artistPage.isLoading && named) : named && (genreStation || !!station?.artist || hasPool);
+  const body: StationRequest = newArtistStation
+    ? // Without a name the server takes the artist's, cut to the longest name it allows.
+      { artist_id: artist?.id, similar_songs: similarSongs, ...(nameEdited && { name: name.trim() }) }
+    : station?.artist
+      ? { name: name.trim(), similar_songs: similarSongs }
+      : genreStation
+        ? { name: name.trim() }
+        : allPlaylists
+          ? { name: name.trim(), all_playlists: true, playlist_ids: [], genres, enhance }
+          : { name: name.trim(), all_playlists: false, playlist_ids: playlistIds, genres, enhance };
 
-  const submit = () =>
-    save.mutate(
-      { id: station?.id, body },
-      {
-        onSuccess: (s) => {
-          onSaved?.(s);
-          onClose();
-        },
-      },
-    );
+  /** Another choice: a name left empty is filled in again. */
+  const refillName = () => {
+    if (!name.trim()) setNameEdited(false);
+    save.reset();
+  };
+
+  const done = (s: Station) => {
+    if (onSaved) onSaved(s);
+    // The answer may be a station the user already had: show which one it is.
+    else if (newArtistStation) navigate(`/station/${s.id}`);
+    onClose();
+  };
+  const submit = () => (existing ? done(existing) : save.mutate({ id: station?.id, body }, { onSuccess: done }));
 
   return (
     <Modal
@@ -85,7 +216,7 @@ export function StationEditor({
             Cancel
           </Button>
           <Button variant="primary" onClick={submit} disabled={!canSave} loading={save.isPending}>
-            {station ? 'Save' : 'Create station'}
+            {station ? 'Save' : existing ? 'Open station' : 'Create station'}
           </Button>
         </>
       }
@@ -97,9 +228,53 @@ export function StationEditor({
           if (canSave) submit();
         }}
       >
-        <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus required placeholder="Late night techno" />
+        {!station && !initial && (
+          <div className="inline-block rounded-full bg-card p-1">
+            <Tabs
+              label="What the station plays"
+              value={from}
+              onChange={(v) => (setFrom(v), refillName())}
+              tabs={[
+                { id: 'playlists', label: 'Playlists' },
+                { id: 'artist', label: 'Artist' },
+              ]}
+            />
+          </div>
+        )}
+        {newArtistStation && <ArtistPicker artist={artist} onChange={(a) => (setArtist(a), refillName())} />}
+        {existing && (
+          <p className="text-sm text-muted" role="status">
+            You already have a station of {artist?.name}
+            {existing.name !== artist?.name && `: “${existing.name}”`}.
+          </p>
+        )}
+        {(!newArtistStation || (artist && !artistPage.isLoading && !existing)) && (
+          <Input
+            label="Name"
+            value={shownName}
+            onChange={(e) => (setName(e.target.value), setNameEdited(true))}
+            maxLength={100}
+            autoFocus={!newArtistStation}
+            required
+            placeholder="Late night techno"
+          />
+        )}
 
-        {genreStation ? (
+        {newArtistStation ? (
+          artist &&
+          !existing &&
+          (artistPage.isLoading ? (
+            <Spinner />
+          ) : (
+            <>
+              <SimilarSwitch name={artist.name} checked={similarSongs} onChange={setSimilarSongs} />
+              {artistPage.data && <ArtistStationSize artist={artistPage.data} similarSongs={similarSongs} />}
+              <ErrorText error={artistPage.error} />
+            </>
+          ))
+        ) : station?.artist ? (
+          <SimilarSwitch name={station.artist.name} checked={similarSongs} onChange={setSimilarSongs} />
+        ) : genreStation ? (
           <p className="text-sm text-muted">
             A genre station plays every song in your library with this main genre and keeps itself up to date, so only its name changes. Admins can hide it
             or give it back its genre's name on the Admin page.

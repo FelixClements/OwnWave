@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Pencil, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { Pencil, RefreshCw, Sparkle, Sparkles, Trash2 } from 'lucide-react';
+import type { CreditedArtist } from '@/api/types';
 import { useAuth } from '@/lib/auth';
 import { plural } from '@/lib/format';
-import { useDeleteStation, useHiddenTracks, useHideTrack, usePlaylists, useQueue, useSaveStation, useStation } from '@/lib/queries';
+import { useArtist, useDeleteStation, useHiddenTracks, useHideTrack, usePlaylists, useQueue, useSaveStation, useStation } from '@/lib/queries';
 import { usePlayer } from '@/player/PlayerProvider';
-import { HeroBody, HeroHeader, TrackList, stationCover, useArtColor, useStationGenreLabel } from '@/components/media';
+import { ArtistLinks, HeroBody, HeroHeader, TrackList, stationCover, useArtColor, useStationGenreLabel } from '@/components/media';
 import { StationEditor } from '@/components/StationEditor';
 import { Art, Button, Empty, ErrorText, IconButton, PlayButton, Spinner } from '@/components/ui';
 
@@ -25,7 +26,10 @@ function HiddenTracks({ stationId }: { stationId: string }) {
           <li key={t.track_id} className="flex items-center gap-3 rounded-md px-4 py-2 text-sm hover:bg-raised/70">
             <span className="min-w-0 flex-1 truncate">
               <span className="font-medium">{t.title}</span>
-              <span className="text-muted"> · {t.artist ?? 'Unknown artist'}</span>
+              <span className="text-muted">
+                {' '}
+                · <ArtistLinks artists={t.artists} text={t.artist} />
+              </span>
             </span>
             <Button size="sm" disabled={restore.isPending} onClick={() => restore.mutate({ stationId, trackId: t.track_id, restore: true })}>
               Bring back
@@ -35,6 +39,17 @@ function HiddenTracks({ stationId }: { stationId: string }) {
       </ul>
       <ErrorText error={restore.error} />
     </details>
+  );
+}
+
+/** Why an artist station plays nothing: the artist's songs are gone, or the user took them all off. */
+function EmptyArtistStation({ artist }: { artist: CreditedArtist }) {
+  const page = useArtist(artist.id);
+  if (page.isLoading) return <Spinner />;
+  return page.data && page.data.song_count > 0 ? (
+    <Empty title="No tracks left">You hid or banned every song of this station.</Empty>
+  ) : (
+    <Empty title="No tracks right now">{artist.name} has no songs in the library right now. The station plays again when they are back.</Empty>
   );
 }
 
@@ -69,11 +84,15 @@ export function StationPage() {
       <HeroHeader
         color={color}
         art={<Art src={stationCover(s.id)} name={s.name} className="aspect-square w-full" />}
-        kind={s.parent_genre ? 'Style station' : genreStation ? 'Genre station' : s.shared ? 'Station' : 'Your station'}
+        kind={s.artist ? 'Your artist station' : s.parent_genre ? 'Style station' : genreStation ? 'Genre station' : s.shared ? 'Station' : 'Your station'}
         title={s.name}
         meta={
           <>
-            {genreStation ? (
+            {s.artist ? (
+              <Link to={`/artist/${s.artist.id}`} className="font-semibold hover:underline">
+                {s.artist.name}
+              </Link>
+            ) : genreStation ? (
               // The genre's page lists its style stations; a style links to its genre's.
               <Link to={`/genre/${s.parent_genre ?? s.genres[0]}`} className="font-semibold hover:underline">
                 {genreLabel(s)}
@@ -83,6 +102,13 @@ export function StationPage() {
             )}
             <span className="mx-1.5">•</span>
             {plural(s.track_count, 'track')}
+            {s.artist && (
+              <>
+                <span className="mx-1.5">•</span>
+                {(s.artist_track_count ?? 0).toLocaleString()} by the artist
+                {s.similar_songs && `, ${(s.similar_track_count ?? 0).toLocaleString()} similar`}
+              </>
+            )}
             {(s.all_playlists || genreStation) && (
               <>
                 <span className="mx-1.5">•</span>
@@ -118,7 +144,19 @@ export function StationPage() {
               <RefreshCw className="h-5 w-5" />
             </IconButton>
           )}
-          {canChange && !genreStation && (
+          {canChange && s.artist && (
+            <Button
+              size="sm"
+              variant={s.similar_songs ? 'primary' : 'ghost'}
+              aria-pressed={!!s.similar_songs}
+              loading={save.isPending}
+              title={s.similar_songs ? 'Playing similar songs from your library too' : `Mix in songs from your library that sound like ${s.artist.name}`}
+              onClick={() => save.mutate({ id: s.id, body: { similar_songs: !s.similar_songs } })}
+            >
+              <Sparkle className="h-4 w-4" /> Similar songs
+            </Button>
+          )}
+          {canChange && !genreStation && !s.artist && (
             <Button
               size="sm"
               variant={s.enhance ? 'primary' : 'ghost'}
@@ -166,11 +204,15 @@ export function StationPage() {
             tracks={tracks.slice(0, PREVIEW_TRACKS)}
             onHide={(t) => (active ? player.hide(t) : hide.mutate({ stationId: s.id, trackId: t.id }))}
             empty={
-              <Empty title="No tracks yet">
-                {genreStation
-                  ? 'No song in your library has this main genre right now. Rescan, or check the genres in Admin.'
-                  : "None of this station's playlist tracks are in your library with these genres. Rescan, or widen the genres."}
-              </Empty>
+              s.artist ? (
+                <EmptyArtistStation artist={s.artist} />
+              ) : (
+                <Empty title="No tracks yet">
+                  {genreStation
+                    ? 'No song in your library has this main genre right now. Rescan, or check the genres in Admin.'
+                    : "None of this station's playlist tracks are in your library with these genres. Rescan, or widen the genres."}
+                </Empty>
+              )
             }
           />
         )}

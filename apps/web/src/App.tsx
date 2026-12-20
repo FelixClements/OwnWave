@@ -7,6 +7,7 @@ import { useSetupStatus } from '@/lib/queries';
 import { PlayerProvider } from '@/player/PlayerProvider';
 import { Shell } from '@/components/Shell';
 import { Spinner } from '@/components/ui';
+import { ArtistPage } from '@/pages/Artist';
 import { GenrePage } from '@/pages/Genre';
 import { HomePage } from '@/pages/Home';
 import { InvitePage } from '@/pages/Invite';
@@ -68,6 +69,7 @@ function SignedInApp() {
           <Route path="search" element={<SearchPage />} />
           <Route path="stations" element={<StationsPage />} />
           <Route path="station/:id" element={<StationPage />} />
+          <Route path="artist/:id" element={<ArtistPage />} />
           <Route path="genre/:id" element={<GenrePage />} />
           <Route path="playlists" element={<PlaylistsPage />} />
           <Route path="playlist/:id" element={<PlaylistPage />} />

@@ -7,7 +7,7 @@ import { useAuth } from '@/lib/auth';
 import { formatDuration, plural, timeAgo } from '@/lib/format';
 import { usePlaylist, usePlaylistActions, usePlaylistItemActions, usePlaylistPicks, useRemovePick, useTrackPicker } from '@/lib/queries';
 import { coverUrl } from '@/player/PlayerProvider';
-import { HeroBody, HeroHeader, playlistCover, useArtColor } from '@/components/media';
+import { ArtistLinks, HeroBody, HeroHeader, playlistCover, useArtColor } from '@/components/media';
 import { StationEditor } from '@/components/StationEditor';
 import { Art, Button, Empty, ErrorText, IconButton, Input, Modal, Spinner, Tabs } from '@/components/ui';
 import { matchPct } from './Playlists';
@@ -147,7 +147,9 @@ function ItemRow({
       <span className="hidden min-w-0 truncate text-[13px] text-muted md:block">
         {item.track_id ? (
           <>
-            {item.local_title} <span className="text-faint">· {item.local_artist}</span>
+            {item.local_title} <span className="text-faint">
+              · <ArtistLinks artists={item.local_artists} text={item.local_artist} />
+            </span>
           </>
         ) : (
           'Not in your library'
@@ -177,7 +179,9 @@ function PickRow({ pick, index, onRemove, removing }: { pick: PlaylistPick; inde
         <Art src={coverUrl(pick.track_id)} name={pick.title} className="h-10 w-10" />
         <span className="min-w-0">
           <span className="block truncate font-medium">{pick.title}</span>
-          <span className="block truncate text-[13px] text-muted">{pick.artist ?? 'Unknown artist'}</span>
+          <span className="block truncate text-[13px] text-muted">
+            <ArtistLinks artists={pick.artists} text={pick.artist} />
+          </span>
         </span>
       </span>
       <span className="text-right tabular-nums text-muted">{pick.duration_seconds ? formatDuration(pick.duration_seconds) : ''}</span>
