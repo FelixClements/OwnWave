@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"ownwave/api/internal/analytics"
+	"ownwave/api/internal/artists"
 	"ownwave/api/internal/auth"
 	"ownwave/api/internal/listening"
 	"ownwave/api/internal/pipeline"
@@ -43,7 +44,7 @@ func (f *fakeSpotify) FetchImage(context.Context, string) ([]byte, string, error
 // withSpotify makes the handler sync playlists from fake.
 func (f *stationsFixture) withSpotify(fake *fakeSpotify) {
 	f.h.playlists = playlists.NewService(f.pool, fake)
-	f.h.pipeline = pipeline.New(f.pool, f.h.playlists, f.h.stations)
+	f.h.pipeline = pipeline.New(f.pool, f.h.playlists, artists.NewService(f.pool), f.h.stations)
 }
 
 func (f *stationsFixture) refresh() []stations.Change {

@@ -311,7 +311,7 @@ func (h *Handler) SearchStations(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"query": stations.CleanQuery(q), "results": hits})
 }
 
-// coverCandidates bounds how many tracks are tried for a station cover.
+// coverCandidates bounds how many tracks are tried for a station or artist cover.
 const coverCandidates = 8
 
 // GetStationCover returns the station's cover: the playlist's cover for a
@@ -350,8 +350,14 @@ func (h *Handler) GetStationCover(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, "station cover", err)
 		return
 	}
+	h.writeFirstCover(w, r, "station cover", ids)
+}
+
+// writeFirstCover answers with the cover art of the first of the tracks that
+// has any.
+func (h *Handler) writeFirstCover(w http.ResponseWriter, r *http.Request, op string, trackIDs []string) {
 	var firstErr error
-	for _, trackID := range ids {
+	for _, trackID := range trackIDs {
 		cover, err := h.trackCover(r.Context(), trackID)
 		switch {
 		case err == nil:
@@ -364,9 +370,9 @@ func (h *Handler) GetStationCover(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if firstErr != nil {
-		writeCoverError(w, r, "station cover", firstErr)
+		writeCoverError(w, r, op, firstErr)
 		return
 	}
-	// A station without any cover art is normal; see GetTrackCover.
+	// Having no cover art at all is normal; see GetTrackCover.
 	writeNoCover(w)
 }

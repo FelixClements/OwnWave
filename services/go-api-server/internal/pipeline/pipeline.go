@@ -1,8 +1,9 @@
 // Package pipeline keeps stations up to date with the library. After a
 // library scan or genre scoring (the analytics worker says so with a
 // Postgres NOTIFY), after playlist changes, at startup and every hour, it
-// groups copies of a song, matches playlist tracks to local files, rebuilds
-// playlist picks and refreshes the genre stations.
+// groups copies of a song, updates the credited artists, matches playlist
+// tracks to local files, rebuilds playlist picks and refreshes the genre
+// stations.
 //
 // NOTIFY only wakes the runner: the state it acts on is all in the
 // database, so a missed notice is caught up by the next run.
@@ -19,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"ownwave/api/internal/artists"
 	"ownwave/api/internal/playlists"
 	"ownwave/api/internal/settings"
 	"ownwave/api/internal/stations"
@@ -72,6 +74,12 @@ type Library interface {
 	RebuildPicks(ctx context.Context, followLibrary bool) (int, error)
 }
 
+// Artists keeps the credited artists.
+type Artists interface {
+	// Sync brings them in line with the library; it reads the grouped copies.
+	Sync(ctx context.Context) (int, error)
+}
+
 // Refresher brings the genre stations in line with the library.
 type Refresher interface {
 	Refresh(ctx context.Context) ([]stations.Change, error)
@@ -80,25 +88,30 @@ type Refresher interface {
 type Runner struct {
 	pool    *pgxpool.Pool
 	library Library
+	artists Artists
 	refresh Refresher
 	kick    chan string
 }
 
-func New(pool *pgxpool.Pool, library *playlists.Service, refresh *stations.Service) *Runner {
-	return &Runner{pool: pool, library: library, refresh: refresh, kick: make(chan string, 1)}
+func New(pool *pgxpool.Pool, library *playlists.Service, credits *artists.Service, refresh *stations.Service) *Runner {
+	return &Runner{pool: pool, library: library, artists: credits, refresh: refresh, kick: make(chan string, 1)}
 }
 
-// Run groups copies and matches pending playlist tracks (when match is
-// set, as the background runs do; requests stay quick without), rebuilds the
-// picks of playlists that changed, refreshes the genre stations and logs the
-// run. Concurrent runs are serialised by each step's
-// advisory lock.
+// Run groups copies, updates the credited artists and matches pending
+// playlist tracks (when match is set, as the background runs do; requests
+// stay quick without), rebuilds the picks of playlists that changed,
+// refreshes the genre stations and logs the run. Concurrent runs are
+// serialised by each step's advisory lock.
 func (r *Runner) Run(ctx context.Context, trigger string, match bool) (Run, error) {
 	run := Run{Trigger: trigger, StartedAt: time.Now(), Changes: []stations.Change{}}
 	var err error
 	if match {
-		var n int
-		if _, err = r.library.GroupCopies(ctx); err == nil {
+		_, err = r.library.GroupCopies(ctx)
+		if err == nil {
+			_, err = r.artists.Sync(ctx)
+		}
+		if err == nil {
+			var n int
 			if n, err = r.library.MatchPending(ctx); err == nil {
 				run.Matched = &n
 			}

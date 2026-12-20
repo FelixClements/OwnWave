@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"ownwave/api/internal/artists"
 )
 
 // GenreCorrection is an admin's genre for a song, for all songs of a release
@@ -23,6 +25,8 @@ type GenreCorrection struct {
 	TrackID     *string `json:"track_id,omitempty"`
 	TrackTitle  *string `json:"track_title,omitempty"`
 	TrackArtist *string `json:"track_artist,omitempty"`
+	// TrackArtists are the credited artists in TrackArtist.
+	TrackArtists []artists.Ref `json:"track_artists,omitempty"`
 	// ReleaseID, ReleaseTitle and ReleaseArtist are set on a release's correction.
 	ReleaseID     *string `json:"release_id,omitempty"`
 	ReleaseTitle  *string `json:"release_title,omitempty"`
@@ -167,11 +171,20 @@ func (s *Service) GenreCorrections(ctx context.Context, search string) ([]GenreC
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (GenreCorrection, error) {
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (GenreCorrection, error) {
 		var c GenreCorrection
 		err := row.Scan(&c.ID, &c.Scope, &c.TrackID, &c.TrackTitle, &c.TrackArtist,
 			&c.ReleaseID, &c.ReleaseTitle, &c.ReleaseArtist, &c.Artist, &c.Genre, &c.Style, &c.CreatedAt)
 		return c, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return list, artists.Attach(ctx, s.pool, list, func(c *GenreCorrection) (string, *[]artists.Ref) {
+		if c.TrackID == nil {
+			return "", &c.TrackArtists
+		}
+		return *c.TrackID, &c.TrackArtists
 	})
 }
 

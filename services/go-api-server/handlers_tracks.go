@@ -47,14 +47,6 @@ func (h *Handler) ListAlbums(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"albums": albums})
 }
-func (h *Handler) ListArtists(w http.ResponseWriter, r *http.Request) {
-	artists, err := h.library.ListArtists(r.Context())
-	if err != nil {
-		writeInternalError(w, r, "list artists", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"artists": artists})
-}
 func (h *Handler) RecordPlay(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.currentUser(w, r)
 	if !ok {

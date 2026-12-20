@@ -377,16 +377,48 @@ paths:
     get:
       operationId: listArtists
       tags: [library]
-      summary: Every artist
+      summary: Every artist, by name
+      description: |
+        Credited artists: a song by "A; B" or "A feat. B" counts for both A
+        and B. They follow the library after each scan.
       responses:
         "200":
           description: Artists
           content: { application/json: { schema: { type: object, properties: { artists: { type: array, items: { $ref: "#/components/schemas/Artist" } } } } } }
+  /api/artists/{id}:
+    get:
+      operationId: getArtist
+      tags: [library]
+      summary: An artist with their songs by release
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { description: Artist, content: { application/json: { schema: { $ref: "#/components/schemas/ArtistPage" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/artists/{id}/cover:
+    get:
+      operationId: getArtistCover
+      tags: [library]
+      summary: Cover art of one of the artist's songs
+      description: |
+        Rate limited to 300 per minute per IP, together with the other
+        covers. 204 when none of the songs tried has cover art; 404 only for
+        an unknown artist.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Image" }
+        "204": { $ref: "#/components/responses/NoCover" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /api/search:
     get:
       operationId: search
       tags: [library]
       summary: Search tracks, albums and artists
+      description: |
+        Artists are credited artists whose name contains every word of the
+        query, whatever its case and accents: best match first, then most
+        songs. At most 20 of each kind.
       parameters: [{ name: q, in: query, required: true, schema: { type: string } }]
       responses:
         "200":
@@ -1315,6 +1347,7 @@ components:
         id: { type: string }
         title: { type: string }
         artist: { type: string }
+        artists: { type: array, items: { $ref: "#/components/schemas/CreditedArtist" }, description: "Each artist the artist text credits, in its order; left out when none is known yet" }
         album: { type: string }
         track_number: { type: integer }
         duration_seconds: { type: number, format: double }
@@ -1344,6 +1377,7 @@ components:
         track_id: { type: string }
         title: { type: string }
         artist: { type: [string, "null"] }
+        artists: { type: array, items: { $ref: "#/components/schemas/CreditedArtist" }, description: "Each artist the artist text credits, in its order; left out when none is known yet" }
         album: { type: [string, "null"] }
         station_id: { type: [string, "null"] }
         played_at: { type: string, format: date-time }
@@ -1353,8 +1387,36 @@ components:
       properties: { id: { type: string }, title: { type: string } }
     Artist:
       type: object
+      description: Someone credited on at least one song. Names that differ only in case, accents or spacing are one artist
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        song_count: { type: integer, description: "Songs that credit the artist, copies counted once" }
+    CreditedArtist:
+      type: object
+      description: An artist a song credits; GET /api/artists/{id} is their page
       required: [id, name]
       properties: { id: { type: string }, name: { type: string } }
+    ArtistPage:
+      type: object
+      required: [id, name, song_count, main_genres, releases]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        song_count: { type: integer, description: "Songs that credit the artist, copies counted once" }
+        main_genres: { type: array, items: { type: string }, description: "Ids of the genres at least 20% of the artist's songs have as their main genre (at most 3, most songs first)" }
+        releases:
+          type: array
+          description: The artist's songs by release, the release with the most of them first; songs without a release come last
+          items: { $ref: "#/components/schemas/ArtistRelease" }
+    ArtistRelease:
+      type: object
+      required: [songs]
+      properties:
+        id: { type: string, description: Left out for the songs without a release }
+        title: { type: string, description: Left out for the songs without a release }
+        songs: { type: array, items: { $ref: "#/components/schemas/Track" }, description: "By track number; each song by its best copy" }
     Station:
       type: object
       required: [id, name, shared, kind, all_playlists, playlist_ids, genres, main_genres, enhance, track_count, updated_at]
@@ -1515,6 +1577,7 @@ components:
         track_id: { type: string }
         title: { type: string }
         artist: { type: string }
+        artists: { type: array, items: { $ref: "#/components/schemas/CreditedArtist" }, description: "Each artist the artist text credits, in its order; left out when none is known yet" }
         duration_seconds: { type: number, format: double }
         hits: { type: integer, description: "How many of the playlist's tracks have this song among their nearest" }
         similarity: { type: number, description: Cosine similarity to the closest of them }
@@ -1525,6 +1588,7 @@ components:
         track_id: { type: string }
         title: { type: string }
         artist: { type: string }
+        artists: { type: array, items: { $ref: "#/components/schemas/CreditedArtist" }, description: "Each artist the artist text credits, in its order; left out when none is known yet" }
     GenreReviewSong:
       type: object
       required: [track_id, title, genre, source, hidden_by, priority]
@@ -1532,6 +1596,7 @@ components:
         track_id: { type: string }
         title: { type: string }
         artist: { type: string }
+        artists: { type: array, items: { $ref: "#/components/schemas/CreditedArtist" }, description: "Each artist the artist text credits, in its order; left out when none is known yet" }
         genre: { type: [string, "null"], description: The decided genre; null for an unsure song }
         style: { type: string }
         source: { type: string, description: "strong_sources, release, classifier or unsure" }
@@ -1567,6 +1632,7 @@ components:
         track_id: { type: string }
         title: { type: string }
         artist: { type: string }
+        artists: { type: array, items: { $ref: "#/components/schemas/CreditedArtist" }, description: "Each artist the artist text credits, in its order; left out when none is known yet" }
         genre_tag: { type: string }
         release_id: { type: string }
         release_title: { type: string }
@@ -1656,6 +1722,7 @@ components:
         track_id: { type: string, description: Set when it corrects a song }
         track_title: { type: string }
         track_artist: { type: string }
+        track_artists: { type: array, items: { $ref: "#/components/schemas/CreditedArtist" }, description: "Each artist the track_artist text credits, in its order; left out when none is known yet" }
         release_id: { type: string, description: Set when it corrects a release }
         release_title: { type: string }
         release_artist: { type: string }
@@ -1676,6 +1743,7 @@ components:
         track_id: { type: string, description: Local track; absent when missing }
         local_title: { type: string }
         local_artist: { type: string }
+        local_artists: { type: array, items: { $ref: "#/components/schemas/CreditedArtist" }, description: "Each artist the local_artist text credits, in its order; left out when none is known yet" }
         match_method: { type: string, enum: [exact, fuzzy, manual] }
         manual: { type: boolean, description: "An admin set the match: picked track_id, or marked it as having no local file when track_id is absent" }
         hidden: { type: boolean, description: Left out of the playlist's stations and picks }

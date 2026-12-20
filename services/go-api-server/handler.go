@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"ownwave/api/internal/analytics"
+	"ownwave/api/internal/artists"
 	"ownwave/api/internal/auth"
 	"ownwave/api/internal/library"
 	"ownwave/api/internal/listening"
@@ -89,7 +90,7 @@ func NewHandler(pool *pgxpool.Pool, cfg Config) *Handler {
 		settings:     settings.NewService(pool),
 		playlists:    playlistService,
 		stations:     stationService,
-		pipeline:     pipeline.New(pool, playlistService, stationService),
+		pipeline:     pipeline.New(pool, playlistService, artists.NewService(pool), stationService),
 		stream:       streaming.New(streaming.Config{MusicDir: cfg.MusicDir, FFmpegPath: cfg.FFmpegPath}),
 		coverCache:   streaming.NewCoverCache(cfg.CoverCacheDir, 1000, 4),
 		analytics:    analytics.NewHTTPClient(cfg.PythonURL),

@@ -1,6 +1,6 @@
 # 0009: Artist stations, with artists identified by name
 
-Status: accepted, 2026-12-20. Not built yet.
+Status: accepted, 2026-12-20. The artists (decisions 2 and 3) are built: issue #164, migration 039. The stations are not yet.
 
 ## Context
 

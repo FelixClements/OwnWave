@@ -116,6 +116,18 @@ func (s *Service) mainGenres(ctx context.Context, st Station) ([]string, error) 
 	}
 	args := sqlArgs{}
 	pool := st.Definition().where(&args)
+	return s.poolMainGenres(ctx, pool, args)
+}
+
+// SongMainGenres returns the main genres of a set of songs, such as an
+// artist's, by the rule stations use.
+func (s *Service) SongMainGenres(ctx context.Context, songIDs []string) ([]string, error) {
+	return s.poolMainGenres(ctx, `t.id = ANY($1::uuid[])`, sqlArgs{songIDs})
+}
+
+// poolMainGenres returns the main genres of the songs `tracks t` for which
+// pool, a predicate with its args, holds.
+func (s *Service) poolMainGenres(ctx context.Context, pool string, args sqlArgs) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH pool AS (SELECT t.id FROM tracks t WHERE `+pool+`)
 		SELECT g.genre FROM pool p
