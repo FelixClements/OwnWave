@@ -2,7 +2,7 @@
 
 Native client: Kotlin, Jetpack Compose, Media3. Plan and decisions: [docs/redesign/ANDROID.md](../../docs/redesign/ANDROID.md).
 
-Status: sign in, stations, background playback with like and ban, Android Auto, signed-in devices, and signed releases.
+Status: sign in, stations, artist pages and artist stations, background playback with like and ban, Android Auto, signed-in devices, and signed releases.
 
 ## Install
 

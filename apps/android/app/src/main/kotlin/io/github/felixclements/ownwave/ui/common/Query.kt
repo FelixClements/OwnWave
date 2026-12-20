@@ -11,8 +11,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import io.github.felixclements.ownwave.api.models.ArtistPage
+import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.auth.Session
+import io.github.felixclements.ownwave.data.ApiException
 import io.github.felixclements.ownwave.data.ApiFactory
+import io.github.felixclements.ownwave.data.StationRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -23,17 +27,38 @@ import java.util.concurrent.ConcurrentHashMap
  * What every signed-in screen needs: the session, its APIs, and a small cache. Mutations call
  * [invalidate], and every query on screen refetches (like the web's react-query invalidations, only coarser).
  */
-class AppData(val session: Session, val apis: ApiFactory.Apis) {
+class AppData(val session: Session, val apis: ApiFactory.Apis, val stations: StationRepository) {
     internal val version = MutableStateFlow(0)
     internal val cache = ConcurrentHashMap<String, Any>()
 
     fun invalidate() = version.update { it + 1 }
+
+    /** Puts a created or changed station in the cached answers, so no page shows the old one while it refetches. */
+    @Suppress("UNCHECKED_CAST")
+    fun stationSaved(s: Station) {
+        cache["station:${s.id}"] = s
+        cache.computeIfPresent("stations") { _, v ->
+            val list = v as List<Station>
+            if (list.any { it.id == s.id }) list.map { if (it.id == s.id) s else it } else list + s
+        }
+        s.artist?.let { a -> cache.computeIfPresent("artist:${a.id}") { _, page -> (page as ArtistPage).copy(station = s) } }
+    }
+
+    /** Takes a deleted station out of the cached answers. */
+    @Suppress("UNCHECKED_CAST")
+    fun stationDeleted(id: String) {
+        cache.remove("station:$id")
+        cache.remove("queue:$id")
+        cache.computeIfPresent("stations") { _, list -> (list as List<Station>).filter { it.id != id } }
+        cache.replaceAll { _, v -> if (v is ArtistPage && v.station?.id == id) v.copy(station = null) else v }
+    }
 
     private fun url(path: String) = session.server.newBuilder().addPathSegments(path).build().toString()
 
     fun stationCover(id: String) = url("api/stations/$id/cover")
     fun trackCover(id: String) = url("api/tracks/$id/cover")
     fun playlistCover(id: String) = url("api/playlists/$id/cover")
+    fun artistCover(id: String) = url("api/artists/$id/cover")
 }
 
 val LocalAppData = staticCompositionLocalOf<AppData> { error("No AppData") }
@@ -44,6 +69,8 @@ class Query<T>(
     /** A fetch is running (also while showing cached data). */
     val fetching: Boolean,
     val refresh: () -> Unit,
+    /** The HTTP status of [error], when the server answered. */
+    val errorCode: Int? = null,
 ) {
     /** Nothing to show yet. */
     val loading get() = data == null && error == null && fetching
@@ -65,6 +92,7 @@ fun <T : Any> rememberQuery(
     val version by app.version.collectAsState()
     var data by remember(key) { mutableStateOf(app.cache[key] as T?) }
     var error by remember(key) { mutableStateOf<String?>(null) }
+    var errorCode by remember(key) { mutableStateOf<Int?>(null) }
     var fetching by remember(key) { mutableStateOf(enabled) }
     var nonce by remember(key) { mutableIntStateOf(0) }
     val currentFetch by rememberUpdatedState(fetch)
@@ -83,12 +111,15 @@ fun <T : Any> rememberQuery(
                 app.cache[key] = it
                 data = it
                 error = null
-            }.onFailure { error = it.message ?: "Something went wrong." }
+            }.onFailure {
+                error = it.message ?: "Something went wrong."
+                errorCode = (it as? ApiException)?.code
+            }
             val wait = result.getOrNull()?.let(currentPoll) ?: break
             delay(wait)
         }
     }
-    return Query(data, error, fetching) { nonce++ }
+    return Query(data, error, fetching, { nonce++ }, errorCode)
 }
 
 class Mutation(

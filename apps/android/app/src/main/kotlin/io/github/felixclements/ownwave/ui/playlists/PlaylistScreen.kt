@@ -65,6 +65,7 @@ import io.github.felixclements.ownwave.data.apiCall
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.Art
+import io.github.felixclements.ownwave.ui.common.ArtistLinks
 import io.github.felixclements.ownwave.ui.common.Badge
 import io.github.felixclements.ownwave.ui.common.ConfirmDialog
 import io.github.felixclements.ownwave.ui.common.Empty
@@ -436,7 +437,7 @@ private fun PickRow(pick: PlaylistPick, index: Int, removing: Boolean, onRemove:
         Art(app.trackCover(pick.trackId), pick.title, Modifier.size(40.dp))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(pick.title, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(pick.artist ?: "Unknown artist", fontSize = 13.sp, color = Ow.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ArtistLinks(pick.artists, pick.artist)
         }
         pick.durationSeconds?.let { Text(Format.duration(it), fontSize = 13.sp, color = Ow.Muted) }
         if (onRemove != null) {

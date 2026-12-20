@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Alignment
@@ -78,6 +79,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.ui.admin.AdminScreen
+import io.github.felixclements.ownwave.ui.artists.ArtistScreen
 import io.github.felixclements.ownwave.ui.common.AppData
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.LocalTopInset
@@ -119,13 +121,20 @@ fun rememberPageListState(): LazyListState {
 fun SignedInApp(session: Session) {
     val context = LocalContext.current
     val app = context.container
-    val appData = remember(session) { AppData(session, app.apiFactory.forServer(session.server)) }
+    val appData = remember(session) { AppData(session, app.apiFactory.forServer(session.server), app.stationRepository) }
     val vm: PlayerViewModel = viewModel()
     val playerState = vm.state.collectAsStateWithLifecycle()
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val player = remember(vm, appData) { PlayerHandle(vm, playerState, appData, scope) { nowPlaying = true } }
     val nav = rememberNavigator()
+    // Each open page keeps its scroll position, search text and tabs, so back returns to where the user was.
+    val pageStates = rememberSaveableStateHolder()
+    var openPages by remember { mutableStateOf(nav.keys) }
+    LaunchedEffect(nav.keys) {
+        (openPages - nav.keys.toSet()).forEach(pageStates::removeState)
+        openPages = nav.keys
+    }
     val scrolled = remember { mutableStateOf(false) }
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
@@ -143,7 +152,7 @@ fun SignedInApp(session: Session) {
                 val route = nav.current
                 // A new page starts unscrolled.
                 LaunchedEffect(route) { scrolled.value = false }
-                Page(route, session)
+                pageStates.SaveableStateProvider(nav.keys.last()) { Page(route, session) }
                 TopBar(session, scrolled.value)
             }
             Spacer(Modifier.height(8.dp))
@@ -173,6 +182,7 @@ private fun Page(route: Route, session: Session) {
         is Route.Station -> StationScreen(route.id, session)
         is Route.Playlist -> PlaylistScreen(route.id, session)
         is Route.Genre -> GenreScreen(route.id)
+        is Route.Artist -> ArtistScreen(route.id)
     }
 }
 

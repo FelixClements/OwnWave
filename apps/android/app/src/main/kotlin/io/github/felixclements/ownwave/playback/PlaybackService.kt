@@ -39,6 +39,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.felixclements.ownwave.MainActivity
 import io.github.felixclements.ownwave.R
+import io.github.felixclements.ownwave.api.models.CreditedArtist
 import io.github.felixclements.ownwave.api.models.QueueTrack
 import io.github.felixclements.ownwave.artwork.ArtworkUris
 import io.github.felixclements.ownwave.auth.Session
@@ -86,6 +87,9 @@ class PlaybackService : MediaLibraryService() {
     /** Like state per track id, seeded from the queue and changed by the like button. */
     private val liked = mutableMapOf<String, Boolean>()
     private val banned = mutableSetOf<String>()
+
+    /** Tracks being taken off the station: a queue fetched meanwhile may still have them. */
+    private val hiding = mutableSetOf<String>()
     private var stationId: String? = null
     private var refilling = false
     private var skippedErrors = 0
@@ -167,7 +171,6 @@ class PlaybackService : MediaLibraryService() {
         stationId = null // first, so stopping does not save a resume point
         player.stop()
         player.clearMediaItems()
-        stationQueue.reset()
         liked.clear()
         banned.clear()
         browseTree.clear()
@@ -188,6 +191,8 @@ class PlaybackService : MediaLibraryService() {
             album = meta.albumTitle?.toString(),
             durationMs = meta.durationMs,
             positionMs = player.currentPosition.coerceAtLeast(0),
+            artists = ItemExtras.artists(meta.extras),
+            similar = ItemExtras.similar(meta.extras),
         )
         scope.launch { container.resumeStore.save(point) }
     }
@@ -198,7 +203,7 @@ class PlaybackService : MediaLibraryService() {
             .setMediaId(MediaIds.track(trackId, stationId))
             .setUri(MediaIds.trackUri(trackId))
             .setMediaMetadata(
-                trackMetadata(title, artist, album, durationMs, ArtworkUris.track(trackId)),
+                trackMetadata(title, artist, album, durationMs, ArtworkUris.track(trackId), artists, similar),
             )
             .build()
 
@@ -209,7 +214,6 @@ class PlaybackService : MediaLibraryService() {
         // Play what the station page shows; the server reshuffles on every fetch.
         val tracks = StationPreviews.take(s.server, id) ?: container.playbackRepository.queue(s, id).getOrThrow()
         stationId = id
-        stationQueue.reset()
         playReporter.reset()
         liked.clear()
         tracks.forEach { liked[it.id] = it.liked }
@@ -223,16 +227,16 @@ class PlaybackService : MediaLibraryService() {
         refilling = true
         scope.launch {
             try {
+                val leaving = hiding.toSet()
                 val tracks = container.playbackRepository.queue(s, station).getOrNull() ?: return@launch
                 if (stationId != station) return@launch
-                val upcoming = (player.currentMediaItemIndex.coerceAtLeast(0) until player.mediaItemCount)
-                    .mapNotNull { MediaIds.parseTrack(player.getMediaItemAt(it).mediaId)?.trackId }
-                    .toSet()
-                val fresh = stationQueue.fresh(tracks.filter { it.id !in banned }, { it.id }, upcoming)
-                if (fresh.isEmpty()) return@launch
-                fresh.forEach { liked.putIfAbsent(it.id, it.liked) }
+                val playable = tracks.filter { it.id !in banned && it.id !in leaving && it.id !in hiding }
+                val queued = List(player.mediaItemCount) { trackIdAt(it).orEmpty() }
+                val next = stationQueue.next(playable, { it.id }, queued, player.currentMediaItemIndex)
+                if (next.isEmpty()) return@launch
+                next.forEach { liked.putIfAbsent(it.id, it.liked) }
                 val firstNew = player.mediaItemCount
-                player.addMediaItems(fresh.map { it.toMediaItem(station) })
+                player.addMediaItems(next.map { it.toMediaItem(station) })
                 if (player.playbackState == Player.STATE_ENDED) {
                     player.seekTo(firstNew, 0)
                     player.play()
@@ -243,16 +247,36 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    private fun trackIdAt(index: Int): String? = MediaIds.parseTrack(player.getMediaItemAt(index).mediaId)?.trackId
+
+    /** Skips the playing track and drops all its copies: a small station has it queued more than once. */
+    private fun dropFromQueue(trackId: String) {
+        for (i in player.mediaItemCount - 1 downTo 0) {
+            if (trackIdAt(i) == trackId) player.removeMediaItem(i)
+        }
+        maybeRefill()
+    }
+
     private fun QueueTrack.toMediaItem(station: String): MediaItem =
         MediaItem.Builder()
             .setMediaId(MediaIds.track(id, station))
             .setUri(MediaIds.trackUri(id))
             .setMediaMetadata(
-                trackMetadata(title, artist, album, durationSeconds?.let { (it * 1000).toLong() }, ArtworkUris.track(id)),
+                trackMetadata(
+                    title, artist, album, durationSeconds?.let { (it * 1000).toLong() }, ArtworkUris.track(id), artists, similar == true,
+                ),
             )
             .build()
 
-    private fun trackMetadata(title: String?, artist: String?, album: String?, durationMs: Long?, artwork: String?) =
+    private fun trackMetadata(
+        title: String?,
+        artist: String?,
+        album: String?,
+        durationMs: Long?,
+        artwork: String?,
+        artists: List<CreditedArtist>?,
+        similar: Boolean,
+    ) =
         MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
@@ -262,6 +286,7 @@ class PlaybackService : MediaLibraryService() {
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .setExtras(ItemExtras.of(artists, similar))
             .build()
 
     private fun BrowseEntry.toMediaItem(): MediaItem =
@@ -304,8 +329,7 @@ class PlaybackService : MediaLibraryService() {
         val s = session ?: return
         banned += track.trackId
         scope.launch { container.playbackRepository.ban(s, track.trackId) }
-        player.removeMediaItem(player.currentMediaItemIndex)
-        maybeRefill()
+        dropFromQueue(track.trackId)
     }
 
     /** Takes the current track off its station on the server and skips it at once; sent once, not retried. */
@@ -313,9 +337,12 @@ class PlaybackService : MediaLibraryService() {
         val track = currentTrack() ?: return
         val stationId = track.stationId ?: return
         val s = session ?: return
-        scope.launch { container.playbackRepository.hide(s, stationId, track.trackId) }
-        player.removeMediaItem(player.currentMediaItemIndex)
-        maybeRefill()
+        hiding += track.trackId
+        scope.launch {
+            container.playbackRepository.hide(s, stationId, track.trackId)
+            hiding -= track.trackId
+        }
+        dropFromQueue(track.trackId)
     }
 
     private fun publishLikeState() {
@@ -358,7 +385,8 @@ class PlaybackService : MediaLibraryService() {
         val item = player.currentMediaItem ?: return
         val track = MediaIds.parseTrack(item.mediaId) ?: return
         val duration = player.duration.takeIf { it != C.TIME_UNSET } ?: item.mediaMetadata.durationMs ?: 0L
-        if (!playReporter.shouldReport(item.mediaId, player.currentPosition, duration)) return
+        // With the index, so a small station's track counts again when it plays again.
+        if (!playReporter.shouldReport("${item.mediaId}#${player.currentMediaItemIndex}", player.currentPosition, duration)) return
         val s = session ?: return
         scope.launch { container.playbackRepository.recordPlay(s, track.trackId, track.stationId) }
     }
@@ -367,7 +395,6 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class PlayerEvents : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            mediaItem?.mediaId?.let(MediaIds::parseTrack)?.let { stationQueue.markPlayed(it.trackId) }
             publishLikeState()
             maybeRefill()
             saveResumePoint()
@@ -549,6 +576,7 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<Void>> = scope.future {
             if (session == null) return@future signedOut(params)
+            lastSearch = null // a new search: stations may have been added since
             search(query).fold(
                 onSuccess = {
                     mediaSession.notifySearchResultChanged(browser, query, it.size, params)

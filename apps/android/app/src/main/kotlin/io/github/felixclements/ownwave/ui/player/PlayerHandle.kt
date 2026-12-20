@@ -35,6 +35,11 @@ class PlayerHandle(
         if (isActive(stationId)) vm.togglePlay() else vm.play(stationId, name)
     }
 
+    /** Plays the station; one that already plays keeps its queue. */
+    fun play(stationId: String, name: String) {
+        if (!isPlaying(stationId)) playOrToggle(stationId, name)
+    }
+
     fun toggle() = vm.togglePlay()
     fun next() = vm.next()
     fun previous() = vm.previous()

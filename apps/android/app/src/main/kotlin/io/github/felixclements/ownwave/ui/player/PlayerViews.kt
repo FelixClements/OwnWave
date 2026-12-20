@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,6 +52,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.felixclements.ownwave.ui.common.Art
+import io.github.felixclements.ownwave.ui.common.ArtistLinks
 import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.OwIconButton
@@ -81,19 +85,17 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
             .clip(RoundedCornerShape(6.dp))
             .background(Ow.Raised),
     ) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(onClick = player.expand)
-                    .semantics { contentDescription = "Open now playing" },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Art(track.cover(), track.album ?: track.title, Modifier.size(40.dp))
-                Column(Modifier.padding(start = 12.dp)) {
-                    Text(track.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    track.artist?.let { Text(it, fontSize = 12.sp, color = Ow.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).heightIn(min = 56.dp)) {
+                // The button lies under the text, so the artist links are not inside it.
+                Box(Modifier.matchParentSize().clickable(role = Role.Button, onClick = player.expand).semantics { contentDescription = "Open now playing" })
+                Row(Modifier.padding(start = 8.dp, top = 8.dp)) {
+                    Art(track.cover(), track.album ?: track.title, Modifier.size(40.dp))
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(track.title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // The names reach down to the edge of the bar, to be easier to hit.
+                        ArtistLinks(track.artists, track.artist, fontSize = 12.sp, linkPadding = PaddingValues(bottom = 6.dp))
+                    }
                 }
             }
             LikeButton(state.liked, onClick = { track.trackId?.let { player.toggleLike(it) } }, small = true)
@@ -163,12 +165,14 @@ fun NowPlaying(onClose: () -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(track.title, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            listOfNotNull(track.artist, track.album).joinToString(" · "),
+                        ArtistLinks(
+                            track.artists,
+                            track.artist,
                             fontSize = 15.sp,
                             color = Ow.Ink.copy(alpha = 0.7f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            underline = true,
+                            album = track.album,
+                            onNavigate = onClose,
                         )
                     }
                     val trackId = track.trackId
@@ -228,7 +232,7 @@ fun NowPlaying(onClose: () -> Unit) {
                 Art(u.cover(), u.album ?: u.title, Modifier.size(40.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(u.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    u.artist?.let { Text(it, fontSize = 12.sp, color = Ow.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    ArtistLinks(u.artists, u.artist, fontSize = 12.sp, onNavigate = onClose)
                 }
                 Text(Format.duration(u.durationMs?.let { it / 1000.0 }), fontSize = 12.sp, color = Ow.Muted)
             }

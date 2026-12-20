@@ -24,6 +24,7 @@ object Ow {
     val AccentStrong = Color(0xFF14B8A6)
     val AccentSoft = Color(0x262DD4BF)
     val Danger = Color(0xFFF87171)
+    val Warning = Color(0xFFFCD34D)
     val Sky = Color(0xFF38BDF8)
 
     /** The teal wash at the top of Home and the sign-in page. */

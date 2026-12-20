@@ -12,6 +12,7 @@ Detail for [Phase 5 of the redesign plan](PLAN.md#phase-5-android-app).
 | PR 2: playback | ✅ Merged: [PR #88](https://github.com/FelixClements/OwnWave/pull/88). On the emulator with a real account: stations play, the queue and covers load, and a play was recorded. Still to check on a phone: an hour with the screen off, lock screen and Bluetooth controls, the notification's like and ban buttons. |
 | PR 3: Android Auto | ✅ Merged: [PR #89](https://github.com/FelixClements/OwnWave/pull/89). Build, 52 unit tests and lint pass. The smoke test `AutoBrowseSmokeTest` (platform `MediaBrowser`, the same path as Auto) passed against the real server: 4 tabs with the Auto hints, stations with readable covers, genres and playlists, search, and voice. Still to check: the DHU or a car (it was not installed), thumbs in Auto, and resume after the app was stopped. |
 | PR 4: signed release | ✅ Merged: [PR #90](https://github.com/FelixClements/OwnWave/pull/90). The release workflow, signing from secrets, the devices list in Settings (7 tests, 59 in all) and the install steps. A signed `assembleRelease` with R8 was built and checked locally with a throwaway key. Release keystore and secrets created 2026-12-04; the workflow is now `.github/workflows/release.yml` on tags `v*` and also tags the server images. First release: `v0.1.0`. |
+| Artist pages and artist stations | ✅ Built ([issue #167](https://github.com/FelixClements/OwnWave/issues/167), [ADR 0009](../adr/0009-artist-stations.md)). See [Artists](#artists-issue-167). |
 
 ### Picking this up later
 
@@ -103,7 +104,8 @@ apps/android/
   ✅ playback/
   ✅   PlaybackService.kt     MediaLibraryService + MediaLibrarySession.Callback
   ✅   MediaIds.kt            station:/track: media ids, ownwave://track/<id> URIs
-  ✅   StationQueue.kt        refill, dedupe; pure Kotlin
+  ✅   StationQueue.kt        refill, dedupe, rounds of small stations; pure Kotlin
+  ✅   ItemExtras.kt          credited artists and the similar mark on a MediaItem, for the phone UI
   ✅   PlayReporter.kt        30 s or half-track rule -> POST /played
   ✅   QualityPolicy.kt       network -> Quality
   ✅   StreamResolver.kt      ownwave://track/<id> -> https URL with current quality
@@ -111,7 +113,7 @@ apps/android/
   ✅   BrowseTree.kt          /api/browse -> browse entries (Auto): node check, 60 s cache, paging, search picks
   ✅ artwork/ArtworkUris.kt   content://…artwork/<stations|playlists|tracks>/<id> <-> api/<kind>/<id>/cover
   ✅ artwork/ArtworkProvider.kt  content:// proxy for covers (Auto, notification, phone UI)
-  ✅ data/ResumeStore.kt     last station, track and position (DataStore "resume")
+  ✅ data/ResumeStore.kt     last station, track (with its artists) and position (DataStore "resume")
   app/src/androidTest/…/AutoBrowseSmokeTest.kt  manual smoke test against a signed-in device
 ```
 
@@ -148,6 +150,7 @@ The plan:
 - Playing a station calls `GET /api/stations/{id}/queue` (up to 200 tracks) and sets them as the player's MediaItems.
 - A MediaItem's id is `track:<trackId>|station:<stationId>` and its URI is `ownwave://track/<trackId>`. A `ResolvingDataSource` turns that URI into `<server>/api/stream/<id>?quality=<q>` when the track loads. The quality therefore follows the network at load time, and saved items never contain the host or the token.
 - **Refill:** when the player is 3 items from the end, the app fetches the queue again and appends tracks that are not among the last 50 played. A station keeps playing without end.
+  - A station of 50 songs or fewer has nothing left to append at some point. It then starts another round: the songs that waited longest come first, so each song returns only after all the others. A station of one song repeats it. The rules are those of the web player (`engine.ts`).
 - **Quality:** `QualityPolicy` checks `NET_CAPABILITY_NOT_METERED`. Defaults are `high` (Opus 160) on Wi-Fi and `normal` (Opus 96) on mobile data. Both can be changed in Settings. `original` is only offered for Wi-Fi.
 - **Plays:** `PlayReporter` posts `POST /api/tracks/{id}/played {station_id}` once per item, after 30 s or half the track (the same rule as the web player).
 - **Like and ban:** custom `SessionCommand`s, shown through `setMediaButtonPreferences` (heart and block icons) in the notification and in Auto. Ban calls `POST /feedback {ban}`, removes the item and skips. Like toggles between `POST` and `DELETE`.
@@ -186,6 +189,15 @@ The original plan:
 - **Settings:** quality on Wi-Fi and on mobile data, signed-in devices (`GET/DELETE /api/me/devices`, with the current one marked), sign out. ✅ PR 2: quality and sign out. ✅ PR 4: the devices list. This device comes first and is marked; the others can be signed out after a confirm. A 404 counts as already signed out.
 - The UI talks to the service through `MediaController`. It never holds its own player.
 
+### Artists (issue #167)
+
+- **Artist screen** (`Route.Artist`, `artist/<id>`): cover, name, songs, releases, main genres, "Start station" and the songs by release, for viewing only. `POST /api/stations` with `artist_id` answers with the station the user already has, so the button both creates and plays.
+- **Links:** `ArtistLinks` shows every credited artist of a song as its own link, in Search, the Library, playlists, station lists, the mini player and now playing. Without known artists it shows the credit as plain text. A link is never inside another button: touches and TalkBack would mix them up.
+- **Artists in the player:** the phone UI needs the artists' ids, which a MediaItem has no field for. They travel in its metadata extras (`ItemExtras`) and in the `ResumePoint`. The notification, the lock screen and Android Auto show the plain credit.
+- **Artist station:** the station screen links to the artist, counts the artist's and the similar songs, switches similar songs and marks them with a star. The editor has a Playlists and an Artist tab for a new station; an existing artist station changes only its name and the switch.
+- **Back** returns to the page as it was left (search text, scroll position, loaded library pages): `SignedInApp` keeps the state of every page on the back stack, also after the system stops the app.
+- **Android Auto** has no new screens. Artist stations come with the others from `/api/browse` and `/api/search/stations`.
+
 ## Testing
 
 - **JVM unit tests:** `StationQueue` (refill, dedupe), `PlayReporter` (30 s and half-track thresholds, once per item), `QualityPolicy`, `StreamResolver`, `AuthInterceptor` (host check, 401 handling), and the repositories against OkHttp `MockWebServer` with recorded JSON shaped by the spec.
@@ -198,6 +210,7 @@ The original plan:
     - `BrowseTreeTest`: entries, known nodes only, the cache and its TTL with failures not cached, paging without overflow, the voice pick, search dedupe.
     - `StationRepositoryTest`: browse node, a failure that is not retried, the search query trimmed, a blank search sends nothing.
   - ✅ PR 4 adds 7 tests, for 59 in all: `DeviceRepositoryTest` (this device first, failures not retried, an HTML page, DELETE path, 404 counts as done, never revokes this device or a non-UUID id).
+  - ✅ Artists: the route's encoding and the back stack (`WebParityTest`), the artist and create calls (`StationRepositoryTest`), saved songs with and without artists (`ResumeStoreTest`), cached pages after a station is saved or deleted (`AppDataTest`), and whole plays of stations of 1 to 120 songs (`StationQueueTest`).
 - **Smoke test (manual):** `AutoBrowseSmokeTest`, 5 tests against a signed-in device (see "Picking this up later"). It is not run in CI.
 - **Manual:** emulator or phone through the T3 device panel. Android Auto through the Desktop Head Unit (DHU, in the SDK extras) with "unknown sources" turned on in Auto's developer settings.
 - `openapi_test.go` already keeps the spec complete. The Android build checks that the spec still generates and compiles against the app.
