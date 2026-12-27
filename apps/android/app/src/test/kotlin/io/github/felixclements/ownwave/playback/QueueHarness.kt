@@ -205,7 +205,7 @@ open class QueueHarness {
             answer("${source.type} $offset+$limit") {
                 val all = lists[source].orEmpty()
                 val songs = all.drop(offset).take(limit)
-                if (source.type in listOf(Source.ARTIST, Source.PLAYLIST)) {
+                if (source.type in listOf(Source.ARTIST, Source.RELEASE, Source.PLAYLIST)) {
                     SongPage(all.toList(), 0, all.size, more = false)
                 } else {
                     SongPage(songs, offset, offset + songs.size, more = offset + songs.size < all.size)

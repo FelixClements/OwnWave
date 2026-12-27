@@ -16,8 +16,8 @@ const val MAX_PAGE = 200
 
 /**
  * The rows of a list from [offset] on, in the order its page shows them. The pages and the player
- * both read a list with this, so they agree on its rows. An artist and a playlist come whole, from
- * their first song on, whatever the [offset].
+ * both read a list with this, so they agree on its rows. An artist, a release and a playlist
+ * come whole, from their first song on, whatever the [offset].
  */
 suspend fun ApiFactory.Apis.songPage(source: Source, offset: Int, limit: Int = MAX_PAGE): Result<SongPage> {
     fun page(songs: List<Song>, total: Int?): SongPage {
@@ -31,6 +31,7 @@ suspend fun ApiFactory.Apis.songPage(source: Source, offset: Int, limit: Int = M
         source.type == Source.LIBRARY ->
             apiBody { library.listTracks(limit, offset, source.query.ifEmpty { null }) }.map { page(it.tracks.map(Track::toSong), null) }
         source.type == Source.ARTIST -> apiBody { library.getArtist(UUID.fromString(source.id)) }.map { whole(it.songs()) }
+        source.type == Source.RELEASE -> apiBody { library.getRelease(UUID.fromString(source.id)) }.map { whole(it.songs.inOrder()) }
         source.type == Source.PLAYLIST -> apiBody { playlists.getPlaylist(UUID.fromString(source.id)) }.map { whole(it.items.toSongs()) }
         // A search result plays alone.
         else -> Result.success(whole(emptyList()))
@@ -41,10 +42,14 @@ suspend fun ApiFactory.Apis.songPage(source: Source, offset: Int, limit: Int = M
 suspend fun ApiFactory.Apis.bannedOrLiked(kind: FeedbackListFeedback, offset: Int, limit: Int = MAX_PAGE): Result<Pair<List<Song>, Int?>> =
     apiBody { playback.listFeedback(kind, limit, offset) }.map { it.tracks.map(Track::toSong) to it.total }
 
-fun Track.toSong() = Song(id, title, artist, album, durationSeconds.toMs(), artists.orEmpty(), liked == true, banned == true)
+fun Track.toSong() =
+    Song(id, title, artist, album, durationSeconds.toMs(), artists.orEmpty(), liked == true, banned == true, releaseId = releaseId)
 
 /** All songs of an artist, release by release. */
 fun ArtistPage.songs(): List<Song> = releases.flatMap { r -> r.songs.map(Track::toSong) }
+
+/** The songs of a release as its page shows them, disc by disc. */
+fun List<Track>.inOrder(): List<Song> = discsOf(this).flatMap { disc -> disc.songs.map { it.track.toSong() } }
 
 /** The songs of a playlist that can be played: those with a file in the library, and not hidden. */
 fun List<PlaylistItem>.toSongs(): List<Song> = mapNotNull { if (it.hidden) null else it.toSong() }
@@ -59,14 +64,17 @@ fun PlaylistItem.toSong(): Song? = trackId?.let {
         liked = liked == true,
         banned = banned == true,
         row = spotifyTrackId,
+        releaseId = releaseId,
     )
 }
 
 /** One row for each time it was played. */
-private fun HistoryEntry.toSong() =
-    Song(trackId, title, artist, album, durationSeconds.toMs(), artists.orEmpty(), liked == true, banned == true, row = "$trackId $playedAt")
+private fun HistoryEntry.toSong() = Song(
+    trackId, title, artist, album, durationSeconds.toMs(), artists.orEmpty(), liked == true, banned == true,
+    row = "$trackId $playedAt", releaseId = releaseId,
+)
 
 private fun Double?.toMs(): Long? = this?.let { (it * 1000).toLong() }
 
 fun QueueTrack.toSong() =
-    Song(id, title, artist, album, durationSeconds.toMs(), artists.orEmpty(), liked, similar = similar == true)
+    Song(id, title, artist, album, durationSeconds.toMs(), artists.orEmpty(), liked, similar = similar == true, releaseId = releaseId)

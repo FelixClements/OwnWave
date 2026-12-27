@@ -146,6 +146,7 @@ private fun LikeButton(liked: Boolean, onClick: () -> Unit, small: Boolean = fal
 
 private fun playingFrom(source: Source?) = when (source?.type) {
     Source.ARTIST -> "PLAYING FROM ARTIST"
+    Source.RELEASE -> "PLAYING FROM RELEASE"
     Source.PLAYLIST -> "PLAYING FROM PLAYLIST"
     Source.LIKED, Source.LIBRARY -> "PLAYING FROM YOUR LIBRARY"
     Source.SEARCH -> "PLAYING FROM SEARCH"
@@ -240,6 +241,7 @@ private fun NowPlayingPage(say: (String) -> Unit, onClose: () -> Unit) {
                             color = Ow.Ink.copy(alpha = 0.7f),
                             underline = true,
                             album = track.album,
+                            releaseId = track.releaseId,
                             onNavigate = onClose,
                         )
                     }

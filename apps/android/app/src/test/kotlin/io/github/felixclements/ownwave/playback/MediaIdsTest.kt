@@ -41,6 +41,14 @@ class MediaIdsTest {
         }
     }
 
+    @Test fun `a song of a release, also one that was queued from it, knows the release`() {
+        val release = Source.release("r1", "R")
+        val ref = MediaIds.parseTrack(MediaIds.track(song, release))!!
+        assertEquals(PlayedFrom("release", "r1") to song.row, ref.from to ref.row)
+        assertNull(ref.stationId)
+        assertEquals(PlayedFrom("release", "r1"), MediaIds.parseTrack(MediaIds.track(song.copy(key = "k1"), release))!!.from)
+    }
+
     @Test fun `a station's song is written as before`() {
         assertEquals("track:t1|station:s1", MediaIds.track(song, Source.station("s1")))
         assertNull(MediaIds.parseTrack("track:t1|station:s1")!!.row)

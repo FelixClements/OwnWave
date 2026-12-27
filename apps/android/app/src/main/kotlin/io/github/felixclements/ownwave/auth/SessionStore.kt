@@ -11,16 +11,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Keeps the signed-in session in DataStore, with the token encrypted by [TokenCipher].
  * [state] is in memory too, so the OkHttp interceptor can read it without suspending.
+ *
+ * Signing out removes the session and then all else the user has on this device ([forget]). That runs
+ * in [scope], because the screen that asked for it closes as soon as nobody is signed in.
  */
 class SessionStore(
     private val dataStore: DataStore<Preferences>,
     private val cipher: TokenCipher,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
+    private val forget: suspend () -> Unit = {},
 ) {
     private val _state = MutableStateFlow<SessionState>(SessionState.Loading)
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -28,11 +34,21 @@ class SessionStore(
     /** The current session, or null while loading or signed out. */
     val current: Session? get() = (_state.value as? SessionState.SignedIn)?.session
 
+    /** Held while the files change, so signing in waits until everything of the user before is gone. */
+    private val writing = Mutex()
+
     init {
-        scope.launch { _state.value = load()?.let(SessionState::SignedIn) ?: SessionState.SignedOut }
+        scope.launch {
+            val session = load()
+            _state.value = session?.let(SessionState::SignedIn) ?: SessionState.SignedOut
+            // The app can be ended before it has removed everything.
+            if (session == null) erase()
+        }
     }
 
-    suspend fun save(session: Session) {
+    suspend fun save(session: Session) = writing.withLock {
+        // Signing out may still wait to do this. It does nothing more once somebody is signed in.
+        forget()
         dataStore.edit {
             it[SERVER] = session.server.toString()
             it[TOKEN] = cipher.encrypt(session.token)
@@ -43,9 +59,16 @@ class SessionStore(
         _state.value = SessionState.SignedIn(session)
     }
 
-    suspend fun clear() {
-        _state.value = SessionState.SignedOut
+    /** Signs [session] out. A late answer for an old one leaves the session after it alone. */
+    suspend fun clear(session: Session) {
+        if (_state.compareAndSet(SessionState.SignedIn(session), SessionState.SignedOut)) scope.launch { erase() }.join()
+    }
+
+    /** The token goes first. */
+    private suspend fun erase() = writing.withLock {
+        if (current != null) return@withLock
         dataStore.edit { it.clear() }
+        forget()
     }
 
     private suspend fun load(): Session? {

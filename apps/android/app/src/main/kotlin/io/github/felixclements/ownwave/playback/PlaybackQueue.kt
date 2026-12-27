@@ -11,6 +11,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import kotlin.random.Random
 
@@ -189,6 +190,16 @@ class PlaybackQueue(
         expected = ref(songs.first(), source)
         player.loaded(songs)
         songs
+    }
+
+    /**
+     * The songs of the station that was heard last ([last] asks for it), for a headset that asks to
+     * play when nothing is saved. Null when there is none, or when it is not here in time: the
+     * service cannot wait for a slow server.
+     */
+    suspend fun startLastStation(limitMs: Long, last: suspend () -> String?): Pair<String, List<Song>>? = starting {
+        val (id, songs) = withTimeoutOrNull(limitMs) { last()?.let { it to loadStation(it).getOrThrow() } } ?: return@starting null
+        id to startStation(id, songs)
     }
 
     /** Starts a list. Returns why it could not; then what played before goes on. */

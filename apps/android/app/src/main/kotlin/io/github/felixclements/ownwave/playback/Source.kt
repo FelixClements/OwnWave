@@ -24,17 +24,19 @@ data class Source(
         const val LIKED = "liked"
         const val LIBRARY = "library"
         const val ARTIST = "artist"
+        const val RELEASE = "release"
         const val PLAYLIST = "playlist"
         const val SEARCH = "search"
 
         /** What a list can be. A type that is not here is not read from a media id or a resume point. */
-        val LISTS = setOf(LIKED, LIBRARY, ARTIST, PLAYLIST, SEARCH)
+        val LISTS = setOf(LIKED, LIBRARY, ARTIST, RELEASE, PLAYLIST, SEARCH)
 
         fun station(id: String) = Source(STATION, id)
         val Liked = Source(LIKED, name = "Liked songs")
         val Recent = Source(LIBRARY, name = "Recently played", recent = true)
         fun allTracks(query: String = "") = Source(LIBRARY, name = if (query.isEmpty()) "All tracks" else "All tracks: $query", query = query)
         fun artist(id: String, name: String) = Source(ARTIST, id, name)
+        fun release(id: String, name: String) = Source(RELEASE, id, name)
         fun playlist(id: String, name: String) = Source(PLAYLIST, id, name)
         fun search(query: String) = Source(SEARCH, name = "Search: $query", query = query)
     }
@@ -59,6 +61,8 @@ data class Song(
     val round: Int = 0,
     /** Set for a song the user queued, a new one each time: the same song can be queued twice. */
     val key: String? = null,
+    /** The release its file is on, for "Go to release"; null when it has none. */
+    val releaseId: String? = null,
 )
 
 /** A song the user queued, and what they queued it from. It counts as played from there. */

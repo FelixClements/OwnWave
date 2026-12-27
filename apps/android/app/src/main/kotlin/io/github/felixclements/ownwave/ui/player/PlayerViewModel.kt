@@ -56,8 +56,10 @@ data class TrackUi(
     val key: String? = null,
     /** What it plays from. */
     val from: Source? = null,
+    /** The release it is on, if any. */
+    val releaseId: String? = null,
 ) {
-    fun toSong(): Song? = trackId?.let { Song(it, title, artist, album, durationMs, artists, liked, similar = similar) }
+    fun toSong(): Song? = trackId?.let { Song(it, title, artist, album, durationMs, artists, liked, similar = similar, releaseId = releaseId) }
 }
 
 data class PlayerUiState(
@@ -300,6 +302,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         liked = ItemExtras.liked(mediaMetadata.extras),
         key = MediaIds.parseTrack(mediaId)?.key,
         from = ItemExtras.from(mediaMetadata.extras) ?: from,
+        releaseId = ItemExtras.releaseId(mediaMetadata.extras),
     )
 
     override fun onCleared() {

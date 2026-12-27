@@ -74,9 +74,10 @@ class SongRows(private val player: PlayerHandle, val list: SongList, private val
 
     val isPlaying: Boolean get() = player.state.isPlaying
 
-    fun label(song: Song): String {
+    /** [kind] is for a page with more than songs: "Play song Deep by Oxia". */
+    fun label(song: Song, kind: String? = null): String {
         val name = if (song.artist.isNullOrBlank()) song.title else "${song.title} by ${song.artist}"
-        return "${if (plays(song.row) && isPlaying) "Pause" else "Play"} $name"
+        return listOfNotNull(if (plays(song.row) && isPlaying) "Pause" else "Play", kind, name).joinToString(" ")
     }
 
     fun press(row: String) {
@@ -105,26 +106,45 @@ fun SongRow(
     modifier: Modifier = Modifier,
     index: Int? = null,
     withCover: Boolean = true,
-    /** Follows the artists. */
-    album: String? = null,
+    /** Its release follows the artists, with a link. */
+    withRelease: Boolean = false,
+    /** What a screen reader calls it, see [SongRows.label]. */
+    kind: String? = null,
     /** What its menu queues it from. */
     from: Source? = rows?.list?.source,
+    /** The user does something with it: plays it, follows a link or opens the menu. */
+    onUse: () -> Unit = {},
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val app = LocalAppData.current
     val current = rows?.isCurrent(song.row) == true
     TrackRow(
         title = song.title,
-        subtitle = { ArtistLinks(song.artists, song.artist, album = album, linkPadding = it) },
+        subtitle = {
+            ArtistLinks(
+                song.artists,
+                song.artist,
+                album = song.album.takeIf { withRelease },
+                releaseId = song.releaseId,
+                linkPadding = it,
+                onNavigate = onUse,
+            )
+        },
         cover = { if (withCover) Art(app.trackCover(song.id), song.album?.takeIf { it.isNotBlank() } ?: song.title, Modifier.size(40.dp)) },
         modifier = modifier,
         index = index,
         current = current,
         playing = current && rows.isPlaying,
         banned = rows != null && LocalPlayer.current.banned(song.id, song.banned),
-        onClick = rows?.let { { it.press(song.row) } },
-        clickLabel = rows?.label(song).orEmpty(),
+        onClick = rows?.let {
+            {
+                onUse()
+                it.press(song.row)
+            }
+        },
+        clickLabel = rows?.label(song, kind).orEmpty(),
         menu = SongMenuTarget(song.title, song, from),
+        onMenu = onUse,
         trailing = trailing,
     )
 }

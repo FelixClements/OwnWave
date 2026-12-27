@@ -87,6 +87,38 @@ class SongListsTest {
         assertFalse(page.more)
     }
 
+    @Test fun `a release comes whole, disc by disc, as its page shows it`() = runTest {
+        fun song(n: Int, disc: Int?) = """{"id":"t$n","title":"$n","release_id":"$id"${if (disc == null) "" else ""","disc_number":$disc"""}}"""
+        enqueue(
+            """{"id":"$id","title":"R","is_compilation":false,"song_count":4,"duration_seconds":4,
+               "songs":[${song(1, 1)},${song(2, 2)},${song(3, null)},${song(4, 2)}]}""",
+        )
+        val page = page(Source.release(id, "R"), offset = 150)
+        assertEquals(listOf("t1", "t3", "t2", "t4"), page.songs.map { it.id })
+        assertEquals(0, page.at)
+        assertFalse(page.more)
+        assertEquals("/api/releases/$id", server.takeRequest().url.encodedPath)
+        enqueue("release not found", code = 404)
+        assertEquals(404, (apis.songPage(Source.release(id, "R"), 0).exceptionOrNull() as ApiException).code)
+    }
+
+    @Test fun `every list says which release a song is on`() = runTest {
+        val track = """{"id":"t1","title":"One","release_id":"r1"}"""
+        enqueue("""{"tracks":[$track],"total":1}""")
+        enqueue("""{"tracks":[$track]}""")
+        enqueue("""{"history":[{"track_id":"t1","title":"One","played_at":"2026-12-27T10:00:00Z","artist":null,"release_id":"r1"}],"total":1}""")
+        enqueue("""{"id":"$id","name":"A","song_count":1,"main_genres":[],"releases":[{"id":"r1","title":"R1","songs":[$track]}]}""")
+        enqueue("""{"id":"$id","title":"R","is_compilation":false,"song_count":1,"duration_seconds":4,"songs":[$track]}""")
+        enqueue(
+            """{"playlist":{"id":"$id","spotify_id":"p","name":"P","track_count":1,"matched_count":1,"hidden_count":0,"pick_count":0,"has_cover":false},
+               "items":[{"spotify_track_id":"s1","title":"S","artists":[],"first_seen_at":"2026-01-01T00:00:00Z","last_seen_at":"2026-01-01T00:00:00Z",
+               "manual":false,"hidden":false,"track_id":"t1","release_id":"r1"}]}""",
+        )
+        for (source in listOf(Source.Liked, Source.allTracks(), Source.Recent, Source.artist(id, "A"), Source.release(id, "R"), Source.playlist(id, "P"))) {
+            assertEquals(source.toString(), "r1", page(source).songs.single().releaseId)
+        }
+    }
+
     @Test fun `a playlist has its songs that are in the library, without the hidden ones`() = runTest {
         fun item(n: Int, more: String) =
             """{"spotify_track_id":"s$n","title":"Spotify $n","artists":["X","Y"],"first_seen_at":"2026-01-01T00:00:00Z","last_seen_at":"2026-01-01T00:00:00Z","manual":false$more}"""

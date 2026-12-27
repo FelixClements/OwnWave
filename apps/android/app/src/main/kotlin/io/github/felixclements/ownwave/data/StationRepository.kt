@@ -10,6 +10,9 @@ import retrofit2.Response
 import java.io.IOException
 import java.util.UUID
 
+/** The server rejects a longer text to search for. */
+const val MAX_SEARCH = 200
+
 /** Station lists, artists and their stations, the browse tree and station search. Failures are returned, never retried. */
 class StationRepository(private val apis: ApiFactory) {
 
@@ -27,7 +30,7 @@ class StationRepository(private val apis: ApiFactory) {
 
     /** Stations matching a name, genre, playlist or artist (`/api/search/stations`), best first, at most 10. */
     suspend fun searchStations(session: Session, query: String): Result<List<SearchHit>> {
-        val q = query.trim().take(MAX_QUERY)
+        val q = query.trim().take(MAX_SEARCH)
         if (q.isEmpty()) return Result.success(emptyList())
         return call { apis.forServer(session.server).stations.searchStations(q) }.map { it.results }
     }
@@ -64,10 +67,5 @@ class StationRepository(private val apis: ApiFactory) {
         Result.failure(e)
     } catch (e: kotlinx.serialization.SerializationException) {
         Result.failure(e)
-    }
-
-    private companion object {
-        /** The server rejects longer queries. */
-        const val MAX_QUERY = 200
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,6 +36,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -82,6 +85,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -93,6 +97,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -271,22 +276,35 @@ data class TabItem<T>(val id: T, val label: String, val count: Int? = null)
 @Composable
 fun <T> Tabs(tabs: List<TabItem<T>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        tabs.forEach { t ->
-            val on = t.id == selected
-            Row(
-                Modifier
-                    .height(32.dp)
-                    .clip(CircleShape)
-                    .background(if (on) Ow.Ink else Ow.Raised)
-                    .clickable(role = Role.Tab) { onSelect(t.id) }
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val fg = if (on) Color.Black else Ow.Ink
-                Text(t.label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                t.count?.let { Text("  $it", color = fg.copy(alpha = 0.6f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-            }
-        }
+        tabs.forEach { Tab(it, it.id == selected, onSelect) }
+    }
+}
+
+/** [Tabs] on one line that scrolls, so what is below keeps its place on a narrow phone and with large text. */
+@Composable
+fun <T> TabLine(tabs: List<TabItem<T>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = PagePad, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        tabs.forEach { Tab(it, it.id == selected, onSelect) }
+    }
+}
+
+@Composable
+private fun <T> Tab(tab: TabItem<T>, on: Boolean, onSelect: (T) -> Unit) {
+    Row(
+        Modifier
+            .height(32.dp)
+            .clip(CircleShape)
+            .background(if (on) Ow.Ink else Ow.Raised)
+            .selectable(on, role = Role.Tab) { onSelect(tab.id) }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val fg = if (on) Color.Black else Ow.Ink
+        Text(tab.label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        tab.count?.let { Text("  $it", color = fg.copy(alpha = 0.6f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
     }
 }
 
@@ -363,7 +381,7 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, action: (@Compos
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(title, style = androidx.compose.material3.MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f, fill = false))
+        Text(title, style = androidx.compose.material3.MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f, fill = false).semantics { heading() })
         action?.invoke()
     }
 }
@@ -463,6 +481,8 @@ fun SearchField(
     modifier: Modifier = Modifier,
     height: Dp = 48.dp,
     shape: Shape = CircleShape,
+    /** The search key of the keyboard. */
+    onSearch: (() -> Unit)? = null,
 ) {
     BasicTextField(
         value = value,
@@ -471,6 +491,7 @@ fun SearchField(
         textStyle = TextStyle(color = Ow.Ink, fontSize = 15.sp),
         cursorBrush = SolidColor(Ow.Accent),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = if (onSearch != null) KeyboardActions(onSearch = { onSearch() }) else KeyboardActions.Default,
         modifier = modifier.fillMaxWidth(),
         decorationBox = { inner ->
             Row(
@@ -591,6 +612,9 @@ fun MediaCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     highlight: Boolean = false,
+    shape: Shape = RoundedCornerShape(6.dp),
+    /** For a screen reader, when the name does not tell what it is. */
+    description: String? = null,
     overlay: @Composable (androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
 ) {
@@ -599,11 +623,12 @@ fun MediaCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box {
-            Art(art, name, Modifier.fillMaxWidth().aspectSquare().shadow(8.dp, RoundedCornerShape(6.dp)))
+            Art(art, name, Modifier.fillMaxWidth().aspectSquare().shadow(8.dp, shape), shape)
             overlay?.invoke(this)
         }
         Column {
@@ -647,9 +672,11 @@ fun TrackRow(
     onClick: (() -> Unit)? = null,
     clickLabel: String = "Play $title",
     menu: SongMenuTarget? = null,
+    onMenu: () -> Unit = {},
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val opened = rememberSongMenu()
+    if (opened.open != null) LaunchedEffect(Unit) { onMenu() }
     val hold = menu?.takeUnless { it.isEmpty }
     val pad = if (onClick != null) 12.dp else 8.dp
     Row(
@@ -679,8 +706,9 @@ fun TrackRow(
             }
             Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (index != null) {
-                    Box(Modifier.width(32.dp)) {
-                        if (current) Equalizer(paused = !playing) else Text("$index", color = Ow.Muted, fontSize = 14.sp)
+                    // "100" in large text is wider.
+                    Box(Modifier.widthIn(min = 32.dp)) {
+                        if (current) Equalizer(paused = !playing) else Text("$index", color = Ow.Muted, fontSize = 14.sp, maxLines = 1)
                     }
                 }
                 Box(contentAlignment = Alignment.Center) {
@@ -735,6 +763,8 @@ fun HeroHeader(
     art: @Composable () -> Unit,
     kind: String,
     title: String,
+    /** Less for a very long title. */
+    titleSize: TextUnit = 36.sp,
     meta: (@Composable () -> Unit)? = null,
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
@@ -751,12 +781,12 @@ fun HeroHeader(
             Text(kind, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 title,
-                fontSize = 36.sp,
-                lineHeight = 40.sp,
+                fontSize = titleSize,
+                lineHeight = titleSize * 1.1f,
                 fontWeight = FontWeight.Black,
                 letterSpacing = (-0.9).sp,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp),
+                modifier = Modifier.padding(top = 4.dp).semantics { heading() },
             )
             meta?.let {
                 Box(Modifier.padding(top = 12.dp)) {

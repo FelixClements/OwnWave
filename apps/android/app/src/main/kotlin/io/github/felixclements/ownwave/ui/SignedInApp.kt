@@ -93,13 +93,13 @@ import io.github.felixclements.ownwave.ui.player.PlayerHandle
 import io.github.felixclements.ownwave.ui.player.PlayerViewModel
 import io.github.felixclements.ownwave.ui.playlists.PlaylistScreen
 import io.github.felixclements.ownwave.ui.playlists.PlaylistsScreen
+import io.github.felixclements.ownwave.ui.releases.ReleaseScreen
 import io.github.felixclements.ownwave.ui.search.SearchScreen
 import io.github.felixclements.ownwave.ui.settings.SettingsScreen
 import io.github.felixclements.ownwave.ui.stations.GenreScreen
 import io.github.felixclements.ownwave.ui.stations.StationScreen
 import io.github.felixclements.ownwave.ui.stations.StationsScreen
 import io.github.felixclements.ownwave.ui.theme.Ow
-import kotlinx.coroutines.launch
 
 /** Whether the page has scrolled under the top bar, which then darkens (the web's TopBar). */
 private val LocalScrolled = compositionLocalOf<MutableState<Boolean>> { mutableStateOf(false) }
@@ -149,7 +149,9 @@ fun SignedInApp(session: Session) {
     val scrolled = remember { mutableStateOf(false) }
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    BackHandler(enabled = nav.canGoBack && !nowPlaying) { nav.back() }
+    // Open without a song when the app was ended meanwhile and nothing plays yet: then the page is on top.
+    val playerOnTop = nowPlaying && playerState.value.current != null
+    BackHandler(enabled = nav.canGoBack && !playerOnTop) { nav.back() }
 
     CompositionLocalProvider(
         LocalAppData provides appData,
@@ -171,7 +173,7 @@ fun SignedInApp(session: Session) {
             BottomNav(session.isAdmin)
         }
         AnimatedVisibility(
-            visible = nowPlaying && playerState.value.current != null,
+            visible = playerOnTop,
             enter = slideInVertically { it },
             exit = slideOutVertically { it },
         ) {
@@ -194,6 +196,7 @@ private fun Page(route: Route, session: Session) {
         is Route.Playlist -> PlaylistScreen(route.id, session)
         is Route.Genre -> GenreScreen(route.id)
         is Route.Artist -> ArtistScreen(route.id)
+        is Route.Release -> ReleaseScreen(route.id)
         is Route.LibraryList -> LibraryScreen(route.tab, route.filter)
         is Route.SearchFor -> SearchScreen(route.query)
     }
@@ -245,7 +248,6 @@ fun Logo(modifier: Modifier = Modifier, markSize: Dp = 29.dp, textSize: Int = 18
 private fun UserMenu(session: Session) {
     val nav = LocalNavigator.current
     val app = LocalContext.current.container
-    val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
     Box {
         Box(
@@ -281,7 +283,7 @@ private fun UserMenu(session: Session) {
             HorizontalDivider(color = Ow.Line)
             MenuItem("Log out", Icons.AutoMirrored.Filled.Logout) {
                 open = false
-                scope.launch { app.signOut(session) }
+                app.signOut(session)
             }
         }
     }

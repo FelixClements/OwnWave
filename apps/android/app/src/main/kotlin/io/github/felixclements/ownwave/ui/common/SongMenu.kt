@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -81,7 +82,14 @@ private fun songEntries(target: SongMenuTarget, onNavigate: () -> Unit): List<Me
                 },
             )
         }
-        // "Go to release" comes here (#185).
+        song.releaseId?.let { id ->
+            add(
+                MenuEntry("Go to release", Icons.Default.Album) {
+                    onNavigate()
+                    nav.push(Route.Release(id))
+                },
+            )
+        }
         add(
             MenuEntry(if (liked) "Unlike" else "Like", if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder) {
                 player.toggleLike(song.id, song.liked)

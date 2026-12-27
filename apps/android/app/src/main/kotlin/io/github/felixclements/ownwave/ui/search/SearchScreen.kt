@@ -1,178 +1,330 @@
 package io.github.felixclements.ownwave.ui.search
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.recalculateWindowInsets
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.felixclements.ownwave.api.models.SearchHit
-import io.github.felixclements.ownwave.api.models.Station
-import io.github.felixclements.ownwave.api.models.Track
+import io.github.felixclements.ownwave.api.models.Artist
+import io.github.felixclements.ownwave.api.models.ReleaseHit
+import io.github.felixclements.ownwave.container
+import io.github.felixclements.ownwave.data.Found
+import io.github.felixclements.ownwave.data.RecentSearches
 import io.github.felixclements.ownwave.data.apiBody
 import io.github.felixclements.ownwave.data.toSong
+import io.github.felixclements.ownwave.data.topResult
+import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.SongList
 import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
-import io.github.felixclements.ownwave.ui.common.Art
 import io.github.felixclements.ownwave.ui.common.Colors
 import io.github.felixclements.ownwave.ui.common.Empty
 import io.github.felixclements.ownwave.ui.common.LocalAppData
+import io.github.felixclements.ownwave.ui.common.OwButton
+import io.github.felixclements.ownwave.ui.common.OwIconButton
 import io.github.felixclements.ownwave.ui.common.PagePad
-import io.github.felixclements.ownwave.ui.common.PlayButton
 import io.github.felixclements.ownwave.ui.common.SearchField
 import io.github.felixclements.ownwave.ui.common.SectionHeader
 import io.github.felixclements.ownwave.ui.common.SongRow
+import io.github.felixclements.ownwave.ui.common.SongRows
 import io.github.felixclements.ownwave.ui.common.Spinner
+import io.github.felixclements.ownwave.ui.common.TabItem
+import io.github.felixclements.ownwave.ui.common.TabLine
 import io.github.felixclements.ownwave.ui.common.TopSpacer
+import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.common.cardGrid
 import io.github.felixclements.ownwave.ui.common.rememberQuery
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
-import io.github.felixclements.ownwave.ui.common.rememberStations
 import io.github.felixclements.ownwave.ui.common.toColor
+import io.github.felixclements.ownwave.ui.player.Announcement
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
-import io.github.felixclements.ownwave.ui.stations.StationCard
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-private fun reason(r: SearchHit.Reason) = when (r) {
-    SearchHit.Reason.STATION -> "Station"
-    SearchHit.Reason.GENRE -> "Genre match"
-    SearchHit.Reason.PLAYLIST -> "From a matching playlist"
-    SearchHit.Reason.ARTIST -> "Has this artist"
-}
+/** How many of each kind show without a filter. */
+private const val FEW = 6
 
-/** apps/web/src/pages/Search.tsx: genres to browse, or stations, tracks and artists that match. */
-@OptIn(ExperimentalLayoutApi::class)
+/** Typing is over after this, and only then something is searched for. */
+private const val TYPED_AFTER_MS = 250L
+
+/** What was found is said once it has stayed the same this long. */
+private const val SAID_AFTER_MS = 700L
+
+private val FILTERS = listOf(TabItem<Kind?>(null, "All")) + Kind.entries.map { TabItem<Kind?>(it, it.label) }
+
+/**
+ * apps/web/src/pages/Search.tsx: recent searches and genres to browse, or everything that matches the
+ * text: the best result, then stations, songs, artists and releases, or one kind of them (ADR 0011).
+ */
 @Composable
 fun SearchScreen(text: String = "") {
-    val nav = LocalNavigator.current
-    var q by rememberSaveable { mutableStateOf(text) }
-    var query by rememberSaveable { mutableStateOf(text) }
-    LaunchedEffect(q) {
-        delay(250)
-        query = q.trim()
+    val session = LocalAppData.current.session
+    val focus = LocalFocusManager.current
+    val app = LocalContext.current.container
+    val recentTexts by remember { app.recentSearches.of(session.userId) }.collectAsState(emptyList())
+    /** Changes them, also when the page closes meanwhile. */
+    fun recent(change: suspend RecentSearches.(String) -> Unit) {
+        app.appScope.launch { app.recentSearches.change(session.userId) }
     }
-    val searching = query.length > 1
-    val stations = rememberQuery("search-stations:$query", enabled = searching) { apiBody { apis.stations.searchStations(query) } }
-    val library = rememberQuery("search-library:$query", enabled = searching) { apiBody { apis.library.search(query) } }
-    val all = rememberStations().data.orEmpty()
-    val byId = all.associateBy { it.id }
-    val hits = stations.data?.results.orEmpty().mapNotNull { h -> h.stationId?.let(byId::get)?.let { h to it } }
-    val tracks = library.data?.tracks.orEmpty()
-    val artists = library.data?.artists.orEmpty()
-    // A song that was found plays by itself: the others only match the text.
-    val songs = remember(tracks) { tracks.map(Track::toSong) }
-    val rows = rememberSongRows(remember(songs, query) { SongList.whole(Source.search(query), songs) }, only = true)
 
-    LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
-        item(key = "field") {
-            Column(Modifier.padding(horizontal = PagePad)) {
-                TopSpacer()
-                SearchField(q, { q = it }, "Stations, genres, playlists, artists", Icons.Default.Search, Modifier.padding(top = 4.dp, bottom = 24.dp))
+    var input by rememberSaveable(stateSaver = listSaver({ it.save() }, SearchInput::restore)) { mutableStateOf(SearchInput(text)) }
+    var query by rememberSaveable { mutableStateOf(input.query) }
+    LaunchedEffect(input.query) {
+        if (input.query.isNotEmpty() && input.query != query) delay(TYPED_AFTER_MS)
+        query = input.query
+    }
+    BackHandler(enabled = input.canGoBack) { input = input.back() }
+
+    /** Searches for a whole text at once. */
+    fun search(whole: SearchInput) {
+        input = whole
+        query = whole.query
+        focus.clearFocus()
+        recent { remember(it, whole.query) }
+    }
+
+    val searching = query.isNotEmpty() && input.query.isNotEmpty()
+    // The requests for a text end when there is another one, and their answers belong to it alone.
+    val stationSearch = rememberQuery("search-stations:$query", enabled = searching) { apiBody { apis.stations.searchStations(query) } }
+    val librarySearch = rememberQuery("search-library:$query", enabled = searching) { apiBody { apis.library.search(query) } }
+    val fromStations = Part(stationSearch, "stations")
+    val fromLibrary = Part(librarySearch, "songs, artists and releases")
+    // The best of all, so it waits for both. A request that failed has nothing to add.
+    val ready = !fromStations.waits && !fromLibrary.waits
+
+    val list = rememberPageListState()
+    // After the process was ended, the results come a moment later than the place the user was at.
+    val place = remember { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }
+    var placed by remember { mutableStateOf(place.first == 0) }
+    LaunchedEffect(ready, searching) {
+        if (placed || (searching && !ready)) return@LaunchedEffect
+        placed = true
+        list.scrollToItem(place.first, place.second)
+    }
+    // The keyboard goes once the user looks at the results.
+    LaunchedEffect(list) {
+        list.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) {
+                placed = true
+                focus.clearFocus()
             }
         }
-        when {
-            !searching -> browseGenres()
-            stations.loading && library.loading -> item(key = "spin") { Spinner() }
-            hits.isEmpty() && tracks.isEmpty() && artists.isEmpty() && !stations.fetching && !library.fetching -> item(key = "none") {
-                Empty("No results for “$query”", body = "Try a genre, a playlist name or an artist.")
+    }
+
+    val stations = stationSearch.data?.results.orEmpty().filter { it.stationId != null }
+    val tracks = librarySearch.data?.tracks.orEmpty()
+    val artists = librarySearch.data?.artists.orEmpty()
+    val releases = librarySearch.data?.releases.orEmpty()
+    val counts = mapOf(Kind.Stations to stations.size, Kind.Songs to tracks.size, Kind.Artists to artists.size, Kind.Releases to releases.size)
+    var said by remember { mutableStateOf("") }
+    val summary = if (searching && ready) summaryOf(query, input.filter, counts) else ""
+    LaunchedEffect(summary) {
+        said = ""
+        delay(SAID_AFTER_MS)
+        said = summary
+    }
+
+    val player = LocalPlayer.current
+    val songs = remember(tracks) { tracks.map { it.toSong() } }
+    // A song that was found plays by itself: the others only match the text.
+    val rows = rememberSongRows(remember(songs, query) { SongList.whole(Source.search(query), songs) }, only = true)
+    val top = if (!ready) {
+        null
+    } else {
+        topResult(Found(query, stationSearch.data?.query ?: query, stations, artists, releases, tracks) { player.banned(it.id, it.banned == true) })
+    }
+    // A search counts once one of its results is used.
+    val used = {
+        val pressed = query
+        focus.clearFocus()
+        recent { remember(it, pressed) }
+    }
+
+    // The page ends above the mini player, so only what the keyboard covers of it is left out.
+    Box(Modifier.fillMaxSize().recalculateWindowInsets().imePadding()) {
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
+            item(key = "field") {
+                Column(Modifier.padding(horizontal = PagePad)) {
+                    TopSpacer()
+                    SearchField(
+                        input.text,
+                        {
+                            placed = true
+                            input = input.type(it)
+                        },
+                        "Stations, songs, artists, releases",
+                        Icons.Default.Search,
+                        Modifier.padding(top = 4.dp, bottom = if (searching) 4.dp else 24.dp),
+                        onSearch = { search(input) },
+                    )
+                }
             }
-            else -> {
-                if (hits.isNotEmpty()) {
-                    item(key = "top") {
-                        Column(Modifier.padding(horizontal = PagePad)) {
-                            Text("Top result", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
-                            TopResult(hits[0].second, reason(hits[0].first.reason))
-                            Text("Tracks", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 24.dp, bottom = 12.dp))
-                            if (tracks.isEmpty()) Text("No tracks match.", fontSize = 14.sp, color = Ow.Muted)
-                        }
-                    }
-                    items(songs.take(4), key = { "t-${it.id}" }) { SongRow(it, rows, album = it.album) }
-                    item(key = "top-s") { Spacer(Modifier.height(40.dp)) }
-                }
-                if (hits.size > 1) {
-                    item(key = "st-h") { SectionHeader("Stations", Modifier.padding(horizontal = PagePad)) }
-                    cardGrid(hits.drop(1), key = { "s-${it.second.id}" }) { (h, s) -> StationCard(s, reason(h.reason)) }
-                    item(key = "st-s") { Spacer(Modifier.height(40.dp)) }
-                }
-                if (hits.isEmpty() && tracks.isNotEmpty()) {
-                    item(key = "lib-h") {
-                        Column(Modifier.padding(horizontal = PagePad)) {
-                            SectionHeader("Tracks in your library")
-                            Text("No station plays these yet: add a playlist that has them.", fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.padding(bottom = 12.dp))
-                        }
-                    }
-                    items(songs.take(20), key = { "l-${it.id}" }) { SongRow(it, rows) }
-                    item(key = "lib-s") { Spacer(Modifier.height(40.dp)) }
-                }
-                if (artists.isNotEmpty()) {
-                    item(key = "artists") {
-                        Column(Modifier.padding(horizontal = PagePad)) {
-                            SectionHeader("Artists")
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                artists.take(20).forEach { a ->
-                                    Text(
-                                        a.name,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Ow.Raised)
-                                            .clickable(role = Role.Button) { nav.push(Route.Artist(a.id)) }
-                                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    )
+            if (!searching) {
+                recentSearches(
+                    recentTexts,
+                    onSearch = { search(input.type(it)) },
+                    onForget = { text -> recent { forget(it, text) } },
+                    onForgetAll = { recent { forgetAll(it) } },
+                )
+                item(key = "genres") { BrowseGenres() }
+            } else {
+                item(key = "filters") { TabLine(FILTERS, input.filter, { input = input.show(it) }, Modifier.padding(bottom = 8.dp)) }
+                when (val filter = input.filter) {
+                    null -> if (ready && !fromStations.failed && !fromLibrary.failed && counts.values.all { it == 0 }) {
+                        item(key = "none") { Empty("No results for “$query”", body = "Try a genre, a playlist name or an artist.") }
+                    } else {
+                        // Without any answer its empty place would only push the errors under the keyboard.
+                        if (!fromStations.failed || !fromLibrary.failed) {
+                            item(key = "top") {
+                                Column(Modifier.padding(horizontal = PagePad).padding(bottom = 32.dp)) {
+                                    SectionHeader("Top result")
+                                    if (ready) TopCard(top, rows, used) else TopPlace()
                                 }
+                            }
+                        }
+                        item(key = "stations") {
+                            Column(Modifier.padding(bottom = 32.dp)) {
+                                SectionHeader(Kind.Stations.label, Modifier.padding(horizontal = PagePad))
+                                if (stations.isNotEmpty()) StationTiles(stations.take(FEW), used) else NoStationTiles(fromStations)
+                            }
+                        }
+                        header(Kind.Songs)
+                        if (songs.isNotEmpty()) {
+                            songRows(songs.take(FEW), rows, used)
+                        } else if (fromLibrary.waits) {
+                            songPlaces()
+                        } else {
+                            item(key = "no-songs") { Instead(fromLibrary) { NoMatch("songs") } }
+                        }
+                        gap("songs")
+                        if (artists.isNotEmpty()) {
+                            header(Kind.Artists)
+                            artistCards(artists.take(FEW), used)
+                            gap("artists")
+                        }
+                        if (releases.isNotEmpty()) {
+                            header(Kind.Releases)
+                            releaseCards(releases.take(FEW), used)
+                        }
+                    }
+                    else -> {
+                        header(filter)
+                        val part = if (filter == Kind.Stations) fromStations else fromLibrary
+                        when {
+                            counts.getValue(filter) > 0 -> when (filter) {
+                                Kind.Stations -> cardGrid(stations, key = { "station-${it.stationId}" }) { StationHitCard(it, used) }
+                                Kind.Songs -> songRows(songs, rows, used)
+                                Kind.Artists -> artistCards(artists, used)
+                                Kind.Releases -> releaseCards(releases, used)
+                            }
+                            part.waits && filter == Kind.Songs -> songPlaces()
+                            part.waits -> cardGrid((1..FEW).toList(), key = { "card-place-$it" }) { CardPlace() }
+                            else -> item(key = "none") {
+                                Instead(part) { Empty("No ${filter.label.lowercase()} match “$query”") }
                             }
                         }
                     }
                 }
             }
+            item(key = "end") { Spacer(Modifier.height(32.dp)) }
         }
-        item(key = "end") { Spacer(Modifier.height(32.dp)) }
+        Announcement(said)
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.browseGenres() {
-    item(key = "genres") { BrowseGenres() }
+private fun LazyListScope.header(kind: Kind) =
+    item(key = "h-${kind.name}") { SectionHeader(kind.label, Modifier.padding(horizontal = PagePad)) }
+
+private fun LazyListScope.gap(name: String) = item(key = "gap-$name") { Spacer(Modifier.height(32.dp)) }
+
+private fun LazyListScope.songRows(songs: List<Song>, rows: SongRows, used: () -> Unit) =
+    items(songs, key = { "song-${it.id}" }) { SongRow(it, rows, withRelease = true, kind = "song", onUse = used) }
+
+private fun LazyListScope.songPlaces() = items(FEW, key = { "song-place-$it" }) { SongPlace() }
+
+private fun LazyListScope.artistCards(artists: List<Artist>, used: () -> Unit) =
+    cardGrid(artists, key = { "artist-${it.id}" }) { ArtistCard(it, used) }
+
+private fun LazyListScope.releaseCards(releases: List<ReleaseHit>, used: () -> Unit) =
+    cardGrid(releases, key = { "release-${it.id}" }) { ReleaseCard(it, used) }
+
+/** What this user searched for on this device. */
+private fun LazyListScope.recentSearches(texts: List<String>, onSearch: (String) -> Unit, onForget: (String) -> Unit, onForgetAll: () -> Unit) {
+    if (texts.isEmpty()) return
+    item(key = "recent") {
+        SectionHeader("Recent searches", Modifier.padding(horizontal = PagePad)) {
+            OwButton("Clear all", onForgetAll, Modifier.semantics { contentDescription = "Clear all recent searches" }, variant = Variant.Ghost, small = true)
+        }
+    }
+    items(texts, key = { "recent-$it" }) { text ->
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(role = Role.Button, onClickLabel = "search again") { onSearch(text) }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(Icons.Default.History, contentDescription = null, tint = Ow.Muted, modifier = Modifier.size(18.dp))
+                Text(text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OwIconButton(Icons.Default.Close, "Remove “$text” from recent searches", { onForget(text) }, size = 48.dp, iconSize = 16.dp)
+        }
+    }
+    gap("recent")
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowseGenres() {
     val nav = LocalNavigator.current
@@ -211,41 +363,5 @@ private fun BrowseGenres() {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TopResult(station: Station, reason: String) {
-    val app = LocalAppData.current
-    val nav = LocalNavigator.current
-    val player = LocalPlayer.current
-    val active = player.isActive(station.id)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(Ow.Card)
-            .clickable { nav.push(Route.Station(station.id)) }
-            .padding(20.dp),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Art(app.stationCover(station.id), station.name, Modifier.size(96.dp).shadow(8.dp, RoundedCornerShape(6.dp)))
-            Column {
-                Text(station.name, fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(
-                    reason,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 8.dp).clip(CircleShape).background(Ow.Base).padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-        }
-        PlayButton(
-            playing = active && player.state.isPlaying,
-            label = "Play ${station.name}",
-            onClick = { player.playOrToggle(station.id, station.name) },
-            size = 48.dp,
-            modifier = Modifier.align(Alignment.BottomEnd),
-        )
     }
 }

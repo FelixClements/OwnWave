@@ -24,6 +24,7 @@ sealed interface Route {
     data class Playlist(val id: String) : Route
     data class Genre(val id: String) : Route
     data class Artist(val id: String) : Route
+    data class Release(val id: String) : Route
 
     /** A tab of the library, and the text that filters all tracks: where a list plays from. */
     data class LibraryList(val tab: LibraryTab, val filter: String = "") : Route
@@ -42,6 +43,7 @@ sealed interface Route {
         is Playlist -> "playlist/$id"
         is Genre -> "genre/$id"
         is Artist -> "artist/$id"
+        is Release -> "release/$id"
         is LibraryList -> "library/${tab.name}/$filter"
         is SearchFor -> "search/$query"
     }
@@ -52,6 +54,7 @@ sealed interface Route {
             s.startsWith("playlist/") -> Playlist(s.removePrefix("playlist/"))
             s.startsWith("genre/") -> Genre(s.removePrefix("genre/"))
             s.startsWith("artist/") -> Artist(s.removePrefix("artist/"))
+            s.startsWith("release/") -> Release(s.removePrefix("release/"))
             s.startsWith("library/") -> s.removePrefix("library/").split('/', limit = 2).let { (tab, filter) ->
                 LibraryTab.entries.find { it.name == tab }?.let { LibraryList(it, filter) } ?: Library
             }
@@ -73,6 +76,7 @@ enum class LibraryTab { Tracks, Liked, History, Banned }
 fun Source.route(): Route? = when (type) {
     Source.STATION -> id?.let(Route::Station)
     Source.ARTIST -> id?.let(Route::Artist)
+    Source.RELEASE -> id?.let(Route::Release)
     Source.PLAYLIST -> id?.let(Route::Playlist)
     Source.LIKED -> Route.LibraryList(LibraryTab.Liked)
     Source.LIBRARY -> if (recent) Route.LibraryList(LibraryTab.History) else Route.LibraryList(LibraryTab.Tracks, query)
