@@ -58,3 +58,12 @@ func TestKeyIgnoresCaseAccentsAndSpacesOnly(t *testing.T) {
 		require.Equal(t, want, Key(name), name)
 	}
 }
+
+// Plain ASCII takes a short cut in Key; the rule is the same as for a name
+// with an accent.
+func TestKeyOfASCIINames(t *testing.T) {
+	for c := byte(0); c < 0x80; c++ {
+		name := " A" + string(c) + string(c) + "z"
+		require.Equal(t, Key(name)+"e", Key(name+"é"), "%q", name)
+	}
+}

@@ -6,17 +6,18 @@ package library
 
 import (
 	"context"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"ownwave/api/internal/artists"
+	"ownwave/api/internal/search"
 )
 
 // Service reads the library tables.
 type Service struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	texts textCache
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
@@ -38,6 +39,8 @@ type Track struct {
 	// ReleaseID is the release of this file, which for a song with several
 	// copies need not be the only one it is on.
 	ReleaseID *string `json:"release_id,omitempty"`
+	// MatchRank is how well a song answers a search; nil elsewhere.
+	MatchRank *int `json:"match_rank,omitempty"`
 	Taste
 	// Artists are the credited artists in Artist.
 	Artists []artists.Ref `json:"artists,omitempty"`
@@ -46,12 +49,6 @@ type Track struct {
 type Album struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
-}
-
-type SearchResults struct {
-	Tracks  []Track  `json:"tracks"`
-	Albums  []Album  `json:"albums"`
-	Artists []Artist `json:"artists"`
 }
 
 func (s *Service) GetTrackByID(ctx context.Context, id string) (Track, error) {
@@ -105,14 +102,13 @@ func attach(ctx context.Context, q artists.Querier, userID string, tracks []Trac
 	return AttachTaste(ctx, q, userID, tracks, func(t *Track) (string, *Taste) { return t.ID, &t.Taste })
 }
 
-func (s *Service) ListTracks(ctx context.Context, userID string, limit, offset int, q string) ([]Track, error) {
-	args := []any{limit, offset}
-	where := ""
-	if q != "" {
-		where = `WHERE t.title ILIKE $3 OR a.name ILIKE $3 OR al.title ILIKE $3`
-		args = append(args, "%"+q+"%")
+// ListTracks is a page of the library: every file by title, or with a text
+// to filter by the songs that match it, best first (see Search).
+func (s *Service) ListTracks(ctx context.Context, userID string, limit, offset int, text string) ([]Track, error) {
+	if q := search.Parse(text); !q.Empty() {
+		return s.filterTracks(ctx, userID, limit, offset, q)
 	}
-	return QueryTracks(ctx, s.pool, userID, where+` ORDER BY t.title, t.id LIMIT $1 OFFSET $2`, args...)
+	return QueryTracks(ctx, s.pool, userID, `ORDER BY t.title, t.id LIMIT $1 OFFSET $2`, limit, offset)
 }
 
 func (s *Service) ListAlbums(ctx context.Context) ([]Album, error) {
@@ -134,50 +130,6 @@ func (s *Service) ListAlbums(ctx context.Context) ([]Album, error) {
 		albums = append(albums, a)
 	}
 	return albums, rows.Err()
-}
-
-func (s *Service) Search(ctx context.Context, userID, query string) (SearchResults, error) {
-	results := SearchResults{
-		Tracks:  make([]Track, 0),
-		Albums:  make([]Album, 0),
-		Artists: make([]Artist, 0),
-	}
-	tsquery := strings.TrimSpace(query)
-	if tsquery == "" {
-		return results, nil
-	}
-
-	var err error
-	if results.Artists, err = s.searchArtists(ctx, tsquery); err != nil {
-		return results, err
-	}
-
-	albumRows, err := s.pool.Query(ctx, `
-		SELECT id::text, title
-		FROM albums
-		WHERE to_tsvector('simple', title) @@ plainto_tsquery('simple', $1)
-		LIMIT 20
-	`, tsquery)
-	if err != nil {
-		return results, err
-	}
-	defer albumRows.Close()
-	for albumRows.Next() {
-		var a Album
-		if err := albumRows.Scan(&a.ID, &a.Title); err != nil {
-			return results, err
-		}
-		results.Albums = append(results.Albums, a)
-	}
-	if err := albumRows.Err(); err != nil {
-		return results, err
-	}
-
-	results.Tracks, err = QueryTracks(ctx, s.pool, userID, `
-		WHERE to_tsvector('simple', coalesce(t.title, '') || ' ' || coalesce(a.name, '') || ' ' || coalesce(al.title, '')) @@ plainto_tsquery('simple', $1)
-		LIMIT 20
-	`, tsquery)
-	return results, err
 }
 
 func (s *Service) CountTracks(ctx context.Context) (int, error) {

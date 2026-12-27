@@ -173,7 +173,8 @@ func TestArtistListAndSearch(t *testing.T) {
 		"ki/ki":      {"KI/KI"},
 		"earth fire": {"Earth, Wind & Fire"},
 		"!!!":        {"!!!"},
-		"0%":         {"100% Pure"},
+		"100%":       {"100% Pure"},
+		"0%":         nil, // not the start of a word, and % is no pattern
 		"unknown":    nil,
 		" ":          nil,
 	} {

@@ -99,3 +99,7 @@ belong to several playlists.
   only fit by audio. Removing one is one click for an admin.
 - Deleting copies to save disk space is a separate decision; `copy_of` is what
   such a report would use.
+- Since issue #179, a search and the library filter list a song once, by its
+  best copy. The names of all its copies count for finding it, so a release
+  that only another copy is on finds the song too. The unfiltered library
+  still lists every file.

@@ -381,7 +381,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Library tracks by title */
+        /**
+         * Library tracks by title, or those that match a text
+         * @description Without `q`: every file, by title. With `q`: the songs `/api/search`
+         *     finds for it, all of them and in pages, best match first; a song with
+         *     several copies is listed once. Likes do not count for the order here,
+         *     so liking a song does not move songs to another page. A `q` of spaces
+         *     only counts as left out.
+         */
         get: operations["listTracks"];
         put?: never;
         post?: never;
@@ -577,10 +584,22 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Search tracks, albums and artists
-         * @description Artists are credited artists whose name contains every word of the
-         *     query, whatever its case and accents: best match first, then most
-         *     songs. At most 20 of each kind.
+         * Search songs, artists, releases and albums
+         * @description Finds songs by title, artists and release, artists by name, releases
+         *     by title and album artist, and albums by title. At most 20 of each,
+         *     best match first.
+         *
+         *     Every word of the query must start a word in one of those texts, so
+         *     "daft one more" finds One More Time by Daft Punk. Case, accents and
+         *     punctuation do not matter: "acdc" finds AC/DC. When few songs match,
+         *     words of 4 letters or more may have a typo, two from 8 letters.
+         *
+         *     The order is by `match_rank`; among equals, songs the user liked go
+         *     first. Songs the user banned are found too. A song with several
+         *     copies is listed once, as its best copy, also when only another copy
+         *     is on the release that was searched for.
+         *
+         *     Of a query, 200 characters and 16 different words count.
          */
         get: operations["search"];
         put?: never;
@@ -1583,6 +1602,8 @@ export interface components {
             liked?: boolean;
             /** @description In lists: the user banned the song, through any of its copies; left out in a station's queue, which has no banned songs */
             banned?: boolean;
+            /** @description In answers to a search: how well it matches, lower is better, and comparable between songs, artists and releases. 0: the name is the text. 1: the name starts with it. 2: the text stands further on, or in what goes with the name such as a song's artist. 3: every word starts a word somewhere. 4: the same with a typo */
+            match_rank?: number;
         };
         QueueTrack: components["schemas"]["Track"] & {
             position: number;
@@ -1668,6 +1689,8 @@ export interface components {
             name: string;
             /** @description Songs that credit the artist, copies counted once */
             song_count?: number;
+            /** @description In answers to a search: how well it matches, as on Track */
+            match_rank?: number;
         };
         /** @description An artist a song credits; GET /api/artists/{id} is their page */
         CreditedArtist: {
@@ -1695,6 +1718,17 @@ export interface components {
             title?: string;
             /** @description By disc, then track number; each song by its best copy */
             songs: components["schemas"]["Track"][];
+        };
+        /** @description A release that answers a search; GET /api/releases/{id} is its page */
+        ReleaseHit: {
+            id: string;
+            title: string;
+            /** @description Left out when the files name none */
+            album_artist?: string;
+            /** @description Songs on the release, several files of one song counted once */
+            song_count: number;
+            /** @description How well it matches, as on Track */
+            match_rank: number;
         };
         ReleasePage: {
             id: string;
@@ -2795,7 +2829,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
-                /** @description Title, artist or album contains */
+                /** @description Text to find in title, artists and release, as in /api/search */
                 q?: string;
             };
             header?: never;
@@ -3023,6 +3057,7 @@ export interface operations {
                         tracks?: components["schemas"]["Track"][];
                         albums?: components["schemas"]["Album"][];
                         artists?: components["schemas"]["Artist"][];
+                        releases?: components["schemas"]["ReleaseHit"][];
                     };
                 };
             };

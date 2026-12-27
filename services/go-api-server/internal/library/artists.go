@@ -3,12 +3,8 @@ package library
 import (
 	"context"
 	"errors"
-	"strings"
-	"unicode"
 
 	"github.com/jackc/pgx/v5"
-
-	"ownwave/api/internal/artists"
 )
 
 // ErrNotFound is returned for an artist that does not exist.
@@ -20,6 +16,8 @@ type Artist struct {
 	Name string `json:"name"`
 	// SongCount counts the songs that credit the artist, copies once.
 	SongCount int `json:"song_count"`
+	// MatchRank is how well the artist answers a search; nil elsewhere.
+	MatchRank *int `json:"match_rank,omitempty"`
 }
 
 // Release is an artist's songs on one release, or those without a release:
@@ -58,40 +56,6 @@ func (s *Service) queryArtists(ctx context.Context, sql string, args ...any) ([]
 // ListArtists returns every artist with songs, by name.
 func (s *Service) ListArtists(ctx context.Context) ([]Artist, error) {
 	return s.queryArtists(ctx, artistsSQL+` ORDER BY a.name_key`)
-}
-
-// searchArtists finds up to 20 artists whose name contains every word of the
-// query, whatever its case and accents: the whole name first, then names
-// that start with the query, then names with a word that does, and among
-// those the artists with the most songs first.
-func (s *Service) searchArtists(ctx context.Context, query string) ([]Artist, error) {
-	key := artists.Key(query)
-	return s.queryArtists(ctx, artistsSQL+`
-		WHERE NOT EXISTS (SELECT 1 FROM unnest($1::text[]) w WHERE strpos(a.name_key, w) = 0)
-		ORDER BY CASE WHEN a.name_key = $2 THEN 0
-		              WHEN starts_with(a.name_key, $2) THEN 1
-		              WHEN strpos(a.name_key, ' ' || $2) > 0 THEN 2
-		              ELSE 3 END,
-		         n.songs DESC, a.name_key
-		LIMIT 20
-	`, searchWords(key), key)
-}
-
-// searchWords splits a search into words without the punctuation around
-// them, so "carl cox!" finds Carl Cox. A search of punctuation only keeps
-// it: !!! is an artist.
-func searchWords(key string) []string {
-	var words []string
-	for _, w := range strings.Fields(key) {
-		w = strings.TrimFunc(w, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-		if w != "" {
-			words = append(words, w)
-		}
-	}
-	if len(words) == 0 {
-		return strings.Fields(key)
-	}
-	return words
 }
 
 // GetArtist returns an artist; ErrNotFound for an unknown id.
