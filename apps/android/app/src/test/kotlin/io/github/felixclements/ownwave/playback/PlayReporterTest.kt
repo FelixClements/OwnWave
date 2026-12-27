@@ -47,4 +47,14 @@ class PlayReporterTest {
         val track = MediaIds.track("t", "s")
         assertNotEquals(playKey(track, 3), playKey(track, 53))
     }
+
+    @Test fun `a song that is queued twice counts twice, wherever it is in the queue`() {
+        for (source in listOf(Source.Liked, Source.station("s"))) {
+            val (one, two) = listOf("k1", "k2").map { MediaIds.track(Song("t", "T", key = it), source) }
+            assertEquals(playKey(one, 3), playKey(one, 53))
+            assertNotEquals(playKey(one, 3), playKey(two, 3))
+        }
+        val list = Song("t", "T")
+        assertNotEquals(playKey(MediaIds.track(list, Source.Liked), 3), playKey(MediaIds.track(list.copy(round = 1), Source.Liked), 3))
+    }
 }

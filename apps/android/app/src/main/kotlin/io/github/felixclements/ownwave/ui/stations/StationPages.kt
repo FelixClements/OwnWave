@@ -55,6 +55,9 @@ import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.data.StationPreviews
 import io.github.felixclements.ownwave.data.apiBody
 import io.github.felixclements.ownwave.data.apiCall
+import io.github.felixclements.ownwave.data.toSong
+import io.github.felixclements.ownwave.playback.Song
+import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.Art
@@ -73,24 +76,26 @@ import io.github.felixclements.ownwave.ui.common.PagePad
 import io.github.felixclements.ownwave.ui.common.PageTitle
 import io.github.felixclements.ownwave.ui.common.PlayButton
 import io.github.felixclements.ownwave.ui.common.SimilarIcon
+import io.github.felixclements.ownwave.ui.common.SongMenu
+import io.github.felixclements.ownwave.ui.common.SongMenuTarget
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.TabItem
 import io.github.felixclements.ownwave.ui.common.Tabs
 import io.github.felixclements.ownwave.ui.common.TopSpacer
-import io.github.felixclements.ownwave.ui.common.TrackItem
 import io.github.felixclements.ownwave.ui.common.TrackListRow
 import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.common.aspectSquare
 import io.github.felixclements.ownwave.ui.common.cardGrid
+import io.github.felixclements.ownwave.ui.common.onHold
 import io.github.felixclements.ownwave.ui.common.rememberArtColor
 import io.github.felixclements.ownwave.ui.common.rememberArtist
 import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberPlaylists
 import io.github.felixclements.ownwave.ui.common.rememberQuery
+import io.github.felixclements.ownwave.ui.common.rememberSongMenu
 import io.github.felixclements.ownwave.ui.common.rememberStationGenreLabel
 import io.github.felixclements.ownwave.ui.common.rememberStations
 import io.github.felixclements.ownwave.ui.common.toColor
-import io.github.felixclements.ownwave.ui.common.toItem
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.theme.Ow
@@ -248,7 +253,6 @@ fun StationScreen(id: String, session: Session) {
     val color = rememberArtColor(app.stationCover(id), station.data?.name ?: id)
     val save = rememberMutation()
     val del = rememberMutation()
-    val hide = rememberMutation()
     val restore = rememberMutation()
     var editing by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
@@ -265,14 +269,17 @@ fun StationScreen(id: String, session: Session) {
     val genreStation = s.kind == Station.Kind.GENRE
     val canChange = !s.shared || session.isAdmin
     val names = if (s.allPlaylists) emptyList() else s.playlistIds.mapNotNull { pid -> playlists.find { it.id == pid } }
-    val tracks: List<TrackItem> = if (active) {
-        listOfNotNull(player.state.current?.toItem()) + player.state.upNext.mapNotNull { it.toItem() }
+    // Each with what it plays from: the user can have queued songs from elsewhere.
+    val from = Source.station(s.id).copy(name = s.name)
+    val tracks: List<Pair<Song, Source>> = if (active) {
+        (listOfNotNull(player.state.current) + player.state.queued + player.state.upNext).mapNotNull { t -> t.toSong()?.let { it to (t.from ?: from) } }
     } else {
-        preview.data.orEmpty().map { it.toItem() }
+        preview.data.orEmpty().map { it.toSong() to from }
     }
-    val shown = minOf(tracks.size, PREVIEW_TRACKS)
+    val queued = if (active) player.state.queued.size + (if (player.state.isQueued) 1 else 0) else 0
+    val shown = minOf(tracks.size - queued, PREVIEW_TRACKS)
     // A small station's list can hold the playing track again further down.
-    val playingAt = tracks.indexOfFirst { it.id == player.state.current?.trackId }
+    val playingAt = tracks.indexOfFirst { it.first.id == player.state.current?.trackId }
     val hiddenList = hidden.data.orEmpty()
     fun change(body: StationRequest) =
         save.run<Station?> { apiCall { apis.stations.updateStation(UUID.fromString(s.id), body) }.onSuccess { it?.let(::stationSaved) } }
@@ -372,7 +379,7 @@ fun StationScreen(id: String, session: Session) {
         }
         item(key = "head") {
             Column(Modifier.padding(horizontal = PagePad)) {
-                ErrorText(del.error ?: save.error ?: hide.error)
+                ErrorText(del.error ?: save.error)
                 Text(
                     buildAnnotatedString {
                         append(if (active) "Now playing and up next" else "Coming up when you press play (shuffled each time)")
@@ -406,10 +413,8 @@ fun StationScreen(id: String, session: Session) {
                 }
             }
         } else {
-            itemsIndexed(tracks.take(PREVIEW_TRACKS), key = { i, t -> "${t.id}-$i" }) { i, t ->
-                TrackListRow(t, i + 1, current = i == playingAt, onHide = { tr ->
-                    if (active) player.hide(s.id, tr.id) else hide.run<Unit?> { apiCall { apis.stations.hideTrack(UUID.fromString(s.id), io.github.felixclements.ownwave.api.models.HideTrackRequest(trackId = tr.id)) } }
-                })
+            itemsIndexed(tracks.take(PREVIEW_TRACKS), key = { i, (t) -> "${t.id}-$i" }) { i, (t, source) ->
+                TrackListRow(t, source, i + 1, current = i == playingAt)
             }
         }
         if (hiddenList.isNotEmpty()) {
@@ -429,12 +434,14 @@ fun StationScreen(id: String, session: Session) {
             }
             if (showHidden) {
                 itemsIndexed(hiddenList, key = { _, t -> "h-${t.trackId}" }) { _, t ->
+                    val menu = rememberSongMenu()
+                    val target = SongMenuTarget(t.title, Song(t.trackId, t.title, t.artist, artists = t.artists.orEmpty()), from, hidden = true)
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = PagePad, vertical = 6.dp),
+                        Modifier.fillMaxWidth().padding(start = PagePad, end = PagePad - 8.dp).padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f).onHold { menu.open = target }) {
                             Text(t.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             ArtistLinks(t.artists, t.artist)
                         }
@@ -445,6 +452,7 @@ fun StationScreen(id: String, session: Session) {
                             enabled = !restore.pending,
                             loading = restore.pending && restore.tag == t.trackId,
                         )
+                        SongMenu(target, state = menu)
                     }
                 }
                 item(key = "hidden-err") { ErrorText(restore.error, Modifier.padding(horizontal = PagePad)) }

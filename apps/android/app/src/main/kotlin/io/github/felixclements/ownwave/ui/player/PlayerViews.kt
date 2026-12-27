@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,6 +35,9 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -55,10 +58,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.felixclements.ownwave.playback.Repeat
 import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.common.Art
@@ -66,6 +72,8 @@ import io.github.felixclements.ownwave.ui.common.ArtistLinks
 import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.OwIconButton
+import io.github.felixclements.ownwave.ui.common.SongMenu
+import io.github.felixclements.ownwave.ui.common.SongMenuTarget
 import io.github.felixclements.ownwave.ui.common.rememberArtColor
 import io.github.felixclements.ownwave.ui.common.rememberStations
 import io.github.felixclements.ownwave.ui.route
@@ -73,7 +81,7 @@ import io.github.felixclements.ownwave.ui.theme.Ow
 
 /** The track's cover over HTTP when it has an id, else whatever the player has. */
 @Composable
-private fun TrackUi.cover(): String? = trackId?.let { LocalAppData.current.trackCover(it) } ?: artworkUri?.toString()
+internal fun TrackUi.cover(): String? = trackId?.let { LocalAppData.current.trackCover(it) } ?: artworkUri?.toString()
 
 /** Phone mini player above the bottom nav. Tapping it opens [NowPlaying]. */
 @Composable
@@ -144,11 +152,10 @@ private fun playingFrom(source: Source?) = when (source?.type) {
     else -> "PLAYING FROM STATION"
 }
 
-/** The station or list that plays, which opens its page. */
+/** What the song plays from, which opens its page. For a queued song that is what it was queued from. */
 @Composable
-private fun PlayingFrom(state: PlayerUiState, onClose: () -> Unit, modifier: Modifier) {
+private fun PlayingFrom(state: PlayerUiState, names: Map<String, String>, onClose: () -> Unit, modifier: Modifier) {
     val nav = LocalNavigator.current
-    val stations = rememberStations().data.orEmpty()
     val source = state.source
     val page = source?.route()
     Column(
@@ -162,9 +169,15 @@ private fun PlayingFrom(state: PlayerUiState, onClose: () -> Unit, modifier: Mod
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(playingFrom(source), fontSize = 11.sp, letterSpacing = 1.6.sp, color = Ow.Ink.copy(alpha = 0.7f))
         Text(
-            stations.firstOrNull { it.id == state.stationId }?.name ?: source?.name.orEmpty(),
+            if (state.isQueued) "YOU QUEUED THIS FROM" else playingFrom(source),
+            fontSize = 11.sp,
+            letterSpacing = 1.6.sp,
+            color = Ow.Ink.copy(alpha = 0.7f),
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            source.shownName(names),
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -176,14 +189,27 @@ private fun PlayingFrom(state: PlayerUiState, onClose: () -> Unit, modifier: Mod
 /** Full-screen now playing with the up-next queue, coloured from the artwork. */
 @Composable
 fun NowPlaying(onClose: () -> Unit) {
+    var said by remember { mutableStateOf("") }
+    // What TalkBack says is not in the page, where it would go with the last queued song.
+    Box(Modifier.fillMaxSize()) {
+        NowPlayingPage({ said = it }, onClose)
+        Announcement(said)
+    }
+}
+
+@Composable
+private fun NowPlayingPage(say: (String) -> Unit, onClose: () -> Unit) {
     val player = LocalPlayer.current
     val state = player.state
     val track = state.current ?: return
     val color = rememberArtColor(track.cover(), track.album ?: track.title)
+    val names = rememberStations().data.orEmpty().associate { it.id to it.name }
+    val list = rememberLazyListState()
     BackHandler(onBack = onClose)
 
     LazyColumn(
-        Modifier
+        state = list,
+        modifier = Modifier
             .fillMaxSize()
             .background(Ow.Base)
             .background(Brush.verticalGradient(0f to color, 0.45f to color.copy(alpha = 0.4f), 0.9f to Ow.Base))
@@ -195,8 +221,8 @@ fun NowPlaying(onClose: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 OwIconButton(Icons.Default.ExpandMore, "Close now playing", onClose, tint = Ow.Ink, iconSize = 28.dp)
-                PlayingFrom(state, onClose, Modifier.weight(1f))
-                Spacer(Modifier.width(40.dp))
+                PlayingFrom(state, names, onClose, Modifier.weight(1f))
+                SongMenu(SongMenuTarget(track.title, track.toSong(), state.source), tint = Ow.Ink, onNavigate = onClose)
             }
         }
         item {
@@ -218,7 +244,7 @@ fun NowPlaying(onClose: () -> Unit) {
                         )
                     }
                     val trackId = track.trackId
-                    val stationId = state.stationId
+                    val stationId = state.source?.takeIf { it.isStation }?.id
                     if (trackId != null && stationId != null) {
                         OwIconButton(Icons.Default.VisibilityOff, "Not in this station: ${track.title}", { player.hide(stationId, trackId) })
                     }
@@ -229,10 +255,24 @@ fun NowPlaying(onClose: () -> Unit) {
                 }
                 SeekBar(player, Modifier.padding(top = 16.dp))
                 Row(
-                    Modifier.padding(top = 16.dp, bottom = 40.dp),
-                    horizontalArrangement = Arrangement.spacedBy(32.dp),
+                    Modifier.padding(top = 16.dp, bottom = 40.dp).widthIn(max = 400.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // A station has its own order. The place stays, so Play is in the middle.
+                    if (state.playing?.isStation == false) {
+                        OwIconButton(
+                            Icons.Default.Shuffle,
+                            "Shuffle",
+                            player::toggleShuffle,
+                            Modifier.semantics { stateDescription = if (state.shuffled) "On" else "Off" },
+                            active = state.shuffled,
+                            size = 48.dp,
+                            iconSize = 24.dp,
+                        )
+                    } else {
+                        Spacer(Modifier.size(48.dp))
+                    }
                     OwIconButton(Icons.Default.SkipPrevious, "Previous", player::previous, tint = Ow.Ink, size = 48.dp, iconSize = 32.dp)
                     Box(
                         Modifier
@@ -246,40 +286,27 @@ fun NowPlaying(onClose: () -> Unit) {
                         Icon(if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(32.dp))
                     }
                     OwIconButton(Icons.Default.SkipNext, "Next", player::next, tint = Ow.Ink, size = 48.dp, iconSize = 32.dp)
+                    // "All" is for lists, so a station shows it as off.
+                    val repeat = if (state.repeat == Repeat.ALL && state.stationId != null) Repeat.OFF else state.repeat
+                    OwIconButton(
+                        if (repeat == Repeat.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                        "Repeat",
+                        player::nextRepeat,
+                        Modifier.semantics {
+                            stateDescription = when (repeat) {
+                                Repeat.OFF -> "Off"
+                                Repeat.ALL -> "All songs"
+                                Repeat.ONE -> "This song"
+                            }
+                        },
+                        active = repeat != Repeat.OFF,
+                        size = 48.dp,
+                        iconSize = 24.dp,
+                    )
                 }
             }
         }
-        item {
-            Column(
-                Modifier
-                    .padding(horizontal = 24.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black.copy(alpha = 0.25f))
-                    .padding(16.dp),
-            ) {
-                Text("Up next", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(bottom = 12.dp))
-                val none = if (state.stationId != null) "More tracks load as you listen." else "Nothing: this is the last song."
-                if (state.upNext.isEmpty()) Text(none, fontSize = 14.sp, color = Ow.Muted)
-            }
-        }
-        itemsIndexed(state.upNext.take(30), key = { i, t -> "${t.mediaId}-$i" }) { _, u ->
-            Row(
-                Modifier
-                    .padding(horizontal = 24.dp)
-                    .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.25f))
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Art(u.cover(), u.album ?: u.title, Modifier.size(40.dp))
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(u.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    ArtistLinks(u.artists, u.artist, fontSize = 12.sp, onNavigate = onClose)
-                }
-                Text(Format.duration(u.durationMs?.let { it / 1000.0 }), fontSize = 12.sp, color = Ow.Muted)
-            }
-        }
+        upNext(state, list, state.playing.shownName(names), player, say, onClose)
         item { Spacer(Modifier.navigationBarsPadding().height(40.dp)) }
     }
 }

@@ -2,6 +2,7 @@ package io.github.felixclements.ownwave.playback
 
 import android.os.Bundle
 import io.github.felixclements.ownwave.api.models.CreditedArtist
+import io.github.felixclements.ownwave.data.QueueJson
 import io.github.felixclements.ownwave.data.SongArtists
 
 /**
@@ -12,13 +13,23 @@ import io.github.felixclements.ownwave.data.SongArtists
 object ItemExtras {
     private const val ARTISTS = "io.github.felixclements.ownwave.ARTISTS"
     private const val SIMILAR = "io.github.felixclements.ownwave.SIMILAR"
+    private const val LIKED = "io.github.felixclements.ownwave.LIKED"
+    private const val FROM = "io.github.felixclements.ownwave.FROM"
 
-    fun of(artists: List<CreditedArtist>?, similar: Boolean) = Bundle().apply {
+    /** [from] is for a song the user queued: what they queued it from. */
+    fun of(artists: List<CreditedArtist>?, similar: Boolean, liked: Boolean = false, from: Source? = null) = Bundle().apply {
         SongArtists.encode(artists)?.let { putString(ARTISTS, it) }
         if (similar) putBoolean(SIMILAR, true)
+        if (liked) putBoolean(LIKED, true)
+        if (from != null) putString(FROM, QueueJson.encode(from))
     }
 
     fun artists(extras: Bundle?): List<CreditedArtist> = SongArtists.decode(extras?.getString(ARTISTS))
+
+    /** What the server said when the song was loaded. The user may have changed it since. */
+    fun liked(extras: Bundle?): Boolean = extras?.getBoolean(LIKED) ?: false
+
+    fun from(extras: Bundle?): Source? = QueueJson.decodeSource(extras?.getString(FROM))
 
     fun similar(extras: Bundle?): Boolean = extras?.getBoolean(SIMILAR) ?: false
 }

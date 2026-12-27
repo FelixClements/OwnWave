@@ -26,15 +26,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +60,7 @@ import io.github.felixclements.ownwave.data.apiBody
 import io.github.felixclements.ownwave.data.apiCall
 import io.github.felixclements.ownwave.data.toSong
 import io.github.felixclements.ownwave.data.toSongs
+import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.SongList
 import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
@@ -78,12 +75,15 @@ import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.HeroHeader
 import io.github.felixclements.ownwave.ui.common.ListButtons
 import io.github.felixclements.ownwave.ui.common.LocalAppData
+import io.github.felixclements.ownwave.ui.common.MenuEntry
 import io.github.felixclements.ownwave.ui.common.Mutation
 import io.github.felixclements.ownwave.ui.common.OwButton
 import io.github.felixclements.ownwave.ui.common.OwDialog
 import io.github.felixclements.ownwave.ui.common.OwIconButton
 import io.github.felixclements.ownwave.ui.common.OwTextField
 import io.github.felixclements.ownwave.ui.common.PagePad
+import io.github.felixclements.ownwave.ui.common.SongMenu
+import io.github.felixclements.ownwave.ui.common.SongMenuTarget
 import io.github.felixclements.ownwave.ui.common.SongRows
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.TabItem
@@ -92,9 +92,11 @@ import io.github.felixclements.ownwave.ui.common.TopSpacer
 import io.github.felixclements.ownwave.ui.common.TrackRow
 import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.common.aspectSquare
+import io.github.felixclements.ownwave.ui.common.onHold
 import io.github.felixclements.ownwave.ui.common.rememberArtColor
 import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberQuery
+import io.github.felixclements.ownwave.ui.common.rememberSongMenu
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
@@ -115,6 +117,7 @@ private enum class ItemTab { Matched, Picks, Missing, Hidden }
 fun PlaylistScreen(id: String, session: Session) {
     val app = LocalAppData.current
     val nav = LocalNavigator.current
+    val player = LocalPlayer.current
     val uri = LocalUriHandler.current
     val uuid = remember(id) { runCatching { UUID.fromString(id) }.getOrNull() }
     val all = rememberQuery("playlist:$id", enabled = uuid != null) { apiBody { apis.playlists.getPlaylist(uuid!!) } }
@@ -124,6 +127,9 @@ fun PlaylistScreen(id: String, session: Session) {
     var deleting by rememberSaveable { mutableStateOf(false) }
     val sync = rememberMutation()
     val remove = rememberMutation()
+    val fix = rememberMutation()
+    // Its button is in a menu that is closed by then, maybe far down the list.
+    LaunchedEffect(fix.error) { fix.error?.let(player::say) }
     val loaded = all.data?.playlist
     val color = rememberArtColor(loaded?.let { app.playlistArt(it) }, loaded?.name ?: id)
 
@@ -206,7 +212,7 @@ fun PlaylistScreen(id: String, session: Session) {
             }
         }
         if (tab == ItemTab.Picks) {
-            item(key = "picks") { Picks(p.id, canRemove = isAdmin) }
+            item(key = "picks") { Picks(p.id, list.source, canRemove = isAdmin) }
         } else if (items.isEmpty()) {
             item(key = "empty") {
                 when (tab) {
@@ -217,7 +223,7 @@ fun PlaylistScreen(id: String, session: Session) {
             }
         } else {
             itemsIndexed(items, key = { _, it -> it.spotifyTrackId }) { i, it ->
-                ItemRow(it, i + 1, p.lastSyncedAt, rows.takeIf { tab == ItemTab.Matched }, actions = if (isAdmin) ({ ItemActions(it, p.id) { picking = it } }) else null)
+                ItemRow(it, i + 1, p.lastSyncedAt, rows.takeIf { tab == ItemTab.Matched }, list.source, extra = if (isAdmin) fixes(it, p.id, fix) { picking = it } else emptyList())
             }
         }
         item(key = "end") { Spacer(Modifier.height(32.dp)) }
@@ -246,7 +252,7 @@ fun PlaylistScreen(id: String, session: Session) {
 
 /** With [rows], a tap plays the playlist from here. */
 @Composable
-private fun ItemRow(item: PlaylistItem, index: Int, lastSync: OffsetDateTime?, rows: SongRows?, actions: (@Composable () -> Unit)?) {
+private fun ItemRow(item: PlaylistItem, index: Int, lastSync: OffsetDateTime?, rows: SongRows?, from: Source, extra: List<MenuEntry>) {
     val app = LocalAppData.current
     val now = OffsetDateTime.now()
     val isNew = Duration.between(item.firstSeenAt, now).toDays() < NEW_DAYS
@@ -289,65 +295,36 @@ private fun ItemRow(item: PlaylistItem, index: Int, lastSync: OffsetDateTime?, r
         banned = song != null && LocalPlayer.current.banned(song.id, song.banned),
         onClick = if (rows != null && song != null) ({ rows.press(song.row) }) else null,
         clickLabel = song?.let { rows?.label(it) }.orEmpty(),
+        menu = SongMenuTarget(item.title, song, from, extra = extra),
     ) {
         item.durationMs?.let { Text(Format.duration(it.toDouble() / 1000), fontSize = 13.sp, color = Ow.Muted) }
-        actions?.invoke()
     }
 }
 
 /** Admin fixes on a playlist track. Matches are shared by every playlist with the track; hiding is per playlist. */
-@Composable
-private fun ItemActions(item: PlaylistItem, playlistId: String, onPick: () -> Unit) {
-    val act = rememberMutation()
-    var menu by remember { mutableStateOf(false) }
+private fun fixes(item: PlaylistItem, playlistId: String, act: Mutation, onPick: () -> Unit): List<MenuEntry> = buildList {
     val pid = UUID.fromString(playlistId)
     fun hide(hidden: Boolean) = act.run<Unit?> { apiCall { apis.admin.setPlaylistItemHidden(pid, item.spotifyTrackId, SetPlaylistItemHiddenRequest(hidden = hidden)) } }
     if (item.hidden) {
-        OwIconButton(Icons.Default.Visibility, "Show ${item.title} again", { hide(false) }, enabled = !act.pending, size = 36.dp, iconSize = 18.dp)
-        return
+        add(MenuEntry("Show in this playlist's stations again", Icons.Default.Visibility) { hide(false) })
+        return@buildList
     }
-    Box {
-        OwIconButton(Icons.Default.MoreVert, "Fix ${item.title}", { menu = true }, enabled = !act.pending, size = 36.dp, iconSize = 18.dp)
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Ow.Raised) {
-            DropdownMenuItem(
-                text = { Text(if (item.trackId != null) "Change the file" else "Pick the file") },
-                leadingIcon = { Icon(Icons.Default.Link, null) },
-                onClick = {
-                    menu = false
-                    onPick()
-                },
-            )
-            if (item.trackId != null) {
-                DropdownMenuItem(
-                    text = { Text("Wrong match: not in library") },
-                    leadingIcon = { Icon(Icons.Default.LinkOff, null) },
-                    onClick = {
-                        menu = false
-                        act.run<Unit?> { apiCall { apis.admin.setPlaylistMatch(pid, item.spotifyTrackId, SetPlaylistMatchRequest(trackId = null)) } }
-                    },
-                )
-            }
-            if (item.manual) {
-                DropdownMenuItem(
-                    text = { Text("Match automatically again") },
-                    leadingIcon = { Icon(Icons.Default.Restore, null) },
-                    onClick = {
-                        menu = false
-                        act.run<Unit?> { apiCall { apis.admin.resetPlaylistMatch(pid, item.spotifyTrackId) } }
-                    },
-                )
-            }
-            DropdownMenuItem(
-                text = { Text("Hide from this playlist's stations") },
-                leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
-                onClick = {
-                    menu = false
-                    hide(true)
-                },
-            )
-        }
+    add(MenuEntry(if (item.trackId != null) "Change the file" else "Pick the file", Icons.Default.Link, onPick))
+    if (item.trackId != null) {
+        add(
+            MenuEntry("Wrong match: not in library", Icons.Default.LinkOff) {
+                act.run<Unit?> { apiCall { apis.admin.setPlaylistMatch(pid, item.spotifyTrackId, SetPlaylistMatchRequest(trackId = null)) } }
+            },
+        )
     }
-    act.error?.let { ErrorText(it) }
+    if (item.manual) {
+        add(
+            MenuEntry("Match automatically again", Icons.Default.Restore) {
+                act.run<Unit?> { apiCall { apis.admin.resetPlaylistMatch(pid, item.spotifyTrackId) } }
+            },
+        )
+    }
+    add(MenuEntry("Hide from this playlist's stations", Icons.Default.VisibilityOff) { hide(true) })
 }
 
 /** Search the library and pick the local file a playlist track plays. */
@@ -423,7 +400,7 @@ private fun MatchPicker(item: PlaylistItem, playlistId: String, onClose: () -> U
 }
 
 @Composable
-private fun Picks(playlistId: String, canRemove: Boolean) {
+private fun Picks(playlistId: String, from: Source, canRemove: Boolean) {
     val picks = rememberQuery("picks:$playlistId") { apiBody { apis.playlists.listPlaylistPicks(UUID.fromString(playlistId)) }.map { it.picks } }
     val remove = rememberMutation()
     when {
@@ -439,9 +416,10 @@ private fun Picks(playlistId: String, canRemove: Boolean) {
                     modifier = Modifier.padding(horizontal = PagePad).padding(bottom = 12.dp),
                 )
                 list.forEachIndexed { i, pick ->
-                    PickRow(pick, i + 1, removing = remove.pending, onRemove = if (canRemove) {
-                        { remove.run<Unit?> { apiCall { apis.admin.removePlaylistPick(UUID.fromString(playlistId), pick.trackId) } } }
-                    } else null)
+                    val entry = MenuEntry("Remove from this playlist's picks", Icons.Default.Close) {
+                        remove.run<Unit?> { apiCall { apis.admin.removePlaylistPick(UUID.fromString(playlistId), pick.trackId) } }
+                    }
+                    PickRow(pick, i + 1, from, extra = if (canRemove) listOf(entry) else emptyList())
                 }
             } else if (picks.error == null) {
                 Empty("No picks yet", body = "Picks follow the playlist's matched tracks once those are analysed.")
@@ -451,21 +429,24 @@ private fun Picks(playlistId: String, canRemove: Boolean) {
 }
 
 @Composable
-private fun PickRow(pick: PlaylistPick, index: Int, removing: Boolean, onRemove: (() -> Unit)?) {
+private fun PickRow(pick: PlaylistPick, index: Int, from: Source, extra: List<MenuEntry>) {
     val app = LocalAppData.current
+    val menu = rememberSongMenu()
+    val song = Song(pick.trackId, pick.title, pick.artist, durationMs = pick.durationSeconds?.let { (it * 1000).toLong() }, artists = pick.artists.orEmpty())
+    val target = SongMenuTarget(pick.title, song, from, extra = extra)
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = PagePad - 4.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(start = PagePad - 4.dp, end = 8.dp).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("$index", fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.width(32.dp))
-        Art(app.trackCover(pick.trackId), pick.title, Modifier.size(40.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(pick.title, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ArtistLinks(pick.artists, pick.artist)
+        Row(Modifier.weight(1f).onHold { menu.open = target }, verticalAlignment = Alignment.CenterVertically) {
+            Text("$index", fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.width(32.dp))
+            Art(app.trackCover(pick.trackId), pick.title, Modifier.size(40.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(pick.title, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ArtistLinks(pick.artists, pick.artist)
+            }
         }
         pick.durationSeconds?.let { Text(Format.duration(it), fontSize = 13.sp, color = Ow.Muted) }
-        if (onRemove != null) {
-            OwIconButton(Icons.Default.Close, "Remove ${pick.title} from this playlist's picks", onRemove, enabled = !removing, size = 36.dp, iconSize = 18.dp)
-        }
+        SongMenu(target, state = menu)
     }
 }

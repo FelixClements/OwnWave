@@ -1,134 +1,74 @@
 package io.github.felixclements.ownwave.ui.common
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.felixclements.ownwave.api.models.CreditedArtist
-import io.github.felixclements.ownwave.api.models.QueueTrack
-import io.github.felixclements.ownwave.api.models.Track
 import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.SongList
+import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.player.PlayerHandle
-import io.github.felixclements.ownwave.ui.player.TrackUi
 import io.github.felixclements.ownwave.ui.player.playingRow
 import io.github.felixclements.ownwave.ui.theme.Ow
 
-/** One song in a list, whatever endpoint it came from. */
-data class TrackItem(
-    val id: String,
-    val title: String,
-    val artist: String?,
-    val album: String?,
-    val durationSeconds: Double? = null,
-    val liked: Boolean = false,
-    /** The credited artists; null or empty when not known: then [artist] is shown. */
-    val artists: List<CreditedArtist>? = null,
-    /** A similar song of an artist station. */
-    val similar: Boolean = false,
-)
-
-fun QueueTrack.toItem() = TrackItem(id, title, artist, album, durationSeconds, liked, artists, similar == true)
-
-fun Track.toItem() = TrackItem(id, title, artist, album, durationSeconds, artists = artists)
-
-fun TrackUi.toItem(): TrackItem? =
-    trackId?.let { TrackItem(it, title, artist, album, durationMs?.let { ms -> ms / 1000.0 }, artists = artists, similar = similar) }
-
 /**
  * A row of the web's TrackList: number (or the equalizer while it plays), cover, title and artist,
- * a star on a similar song, then like and a menu with "Not in this station" (when [onHide] is set) and "Never play".
+ * a star on a similar song, then like and the song's menu.
  */
 @Composable
 fun TrackListRow(
-    track: TrackItem,
+    song: Song,
+    from: Source,
     index: Int?,
     modifier: Modifier = Modifier,
-    current: Boolean = LocalPlayer.current.state.current?.trackId == track.id,
-    showActions: Boolean = true,
-    onHide: ((TrackItem) -> Unit)? = null,
+    current: Boolean = LocalPlayer.current.state.current?.trackId == song.id,
 ) {
     val app = LocalAppData.current
     val player = LocalPlayer.current
     TrackRow(
-        title = track.title,
-        subtitle = { ArtistLinks(track.artists, track.artist, Modifier.padding(it)) },
-        cover = { Art(app.trackCover(track.id), track.album?.takeIf { it.isNotBlank() } ?: track.title, Modifier.size(40.dp)) },
+        title = song.title,
+        subtitle = { ArtistLinks(song.artists, song.artist, Modifier.padding(it)) },
+        cover = { Art(app.trackCover(song.id), song.album?.takeIf { it.isNotBlank() } ?: song.title, Modifier.size(40.dp)) },
         modifier = modifier,
         index = index,
         current = current,
         playing = current && player.state.isPlaying,
+        menu = SongMenuTarget(song.title, song, from),
     ) {
-        if (track.similar) {
+        if (song.similar) {
             Icon(SimilarIcon, "Similar song", tint = Ow.Muted, modifier = Modifier.padding(end = 4.dp).size(14.dp))
         }
-        if (showActions) {
-            val liked = player.liked(track.id, track.liked)
-            OwIconButton(
-                if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                if (liked) "Unlike ${track.title}" else "Like ${track.title}",
-                { player.toggleLike(track.id, track.liked) },
-                active = liked,
-                size = 36.dp,
-                iconSize = 18.dp,
-            )
-            var menu by remember { mutableStateOf(false) }
-            Box {
-                OwIconButton(Icons.Default.MoreVert, "More for ${track.title}", { menu = true }, size = 36.dp, iconSize = 18.dp)
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Ow.Raised) {
-                    if (onHide != null) {
-                        DropdownMenuItem(
-                            text = { Text("Not in this station") },
-                            leadingIcon = { Icon(Icons.Default.VisibilityOff, null) },
-                            onClick = {
-                                menu = false
-                                onHide(track)
-                            },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Never play") },
-                        leadingIcon = { Icon(Icons.Default.Block, null) },
-                        onClick = {
-                            menu = false
-                            player.ban(track.id)
-                        },
-                    )
-                }
-            }
-        }
+        val liked = player.liked(song.id, song.liked)
+        OwIconButton(
+            if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+            if (liked) "Unlike ${song.title}" else "Like ${song.title}",
+            { player.toggleLike(song.id, song.liked) },
+            active = liked,
+            size = 36.dp,
+            iconSize = 18.dp,
+        )
     }
 }
 
 /** What a page needs to play its list, and to show which row plays. */
 class SongRows(private val player: PlayerHandle, val list: SongList, private val only: Boolean, private val current: String?) {
     /** The row itself plays, and not the same song from somewhere else. */
-    private fun plays(row: String) = row == current && player.isActive(list.source)
+    private fun plays(row: String) = row == current && player.isActive(list.source) && !player.state.isQueued
 
     fun isCurrent(row: String) = row == current
 
@@ -167,6 +107,8 @@ fun SongRow(
     withCover: Boolean = true,
     /** Follows the artists. */
     album: String? = null,
+    /** What its menu queues it from. */
+    from: Source? = rows?.list?.source,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val app = LocalAppData.current
@@ -182,6 +124,7 @@ fun SongRow(
         banned = rows != null && LocalPlayer.current.banned(song.id, song.banned),
         onClick = rows?.let { { it.press(song.row) } },
         clickLabel = rows?.label(song).orEmpty(),
+        menu = SongMenuTarget(song.title, song, from),
         trailing = trailing,
     )
 }

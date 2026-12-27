@@ -27,7 +27,7 @@ internal object ControllerAccess {
         systemTrusted || carHost || packageName == ownPackage || packageName in CAR_PACKAGES
 
     /**
-     * Who may start a list or say that a song was banned: the app's own pages. Everyone else that is
+     * Who may start a list, change the queue or say that a song was banned: the app's own pages. Everyone else that is
      * trusted (car hosts, the system, notification listeners) has stations and the controls.
      *
      * @param nameVerified Media3 checked that the controller's process has that package.
@@ -51,6 +51,14 @@ internal object ControllerAccess {
         Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
         Player.COMMAND_GET_METADATA,
     )
+
+    /**
+     * What a trusted controller does not get of the player. Nobody may set the player's own shuffle and
+     * repeat: it holds only a part of a list, so the app has commands for these ([Commands.SHUFFLE]). Only
+     * the app itself changes the queue. The others can still start a station.
+     */
+    fun refusedCommands(ownApp: Boolean): List<Int> =
+        listOf(Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE) + if (ownApp) emptyList() else listOf(Player.COMMAND_CHANGE_MEDIA_ITEMS)
 
     /** [TRANSPORT_COMMANDS] as Media3 player commands (needs the Android runtime). */
     @OptIn(UnstableApi::class)

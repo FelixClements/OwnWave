@@ -130,7 +130,14 @@ fun SignedInApp(session: Session) {
     val position = vm.positionMs.collectAsStateWithLifecycle()
     val loading = vm.loading.collectAsStateWithLifecycle()
     val player = remember(vm, appData) { PlayerHandle(vm, playerState, position, loading, appData, scope) { nowPlaying = true } }
-    LaunchedEffect(vm) { vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }
+    LaunchedEffect(vm) {
+        // Only the last one: queueing five songs should not show five after each other.
+        var toast: Toast? = null
+        vm.messages.collect {
+            toast?.cancel()
+            toast = Toast.makeText(context, it.text, if (it.brief) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).apply { show() }
+        }
+    }
     val nav = rememberNavigator()
     // Each open page keeps its scroll position, search text and tabs, so back returns to where the user was.
     val pageStates = rememberSaveableStateHolder()

@@ -10,6 +10,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -70,9 +73,12 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -624,6 +630,8 @@ fun Modifier.aspectSquare() = aspectRatio(1f)
  * With [onClick] the row is a button that says [clickLabel]. It lies under the text, so the artist
  * links and the buttons of the row stay on their own, for a finger and for TalkBack. [subtitle] gets
  * the padding that makes its links reach down to the edge of the row, to be easier to hit.
+ *
+ * With a [menu] the row ends with its button, and a long press opens it.
  */
 @Composable
 fun TrackRow(
@@ -638,8 +646,11 @@ fun TrackRow(
     banned: Boolean = false,
     onClick: (() -> Unit)? = null,
     clickLabel: String = "Play $title",
+    menu: SongMenuTarget? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    val opened = rememberSongMenu()
+    val hold = menu?.takeUnless { it.isEmpty }
     val pad = if (onClick != null) 12.dp else 8.dp
     Row(
         modifier
@@ -647,17 +658,24 @@ fun TrackRow(
             .padding(horizontal = 4.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(if (current) Ow.Raised.copy(alpha = 0.5f) else Color.Transparent)
-            .padding(end = 12.dp),
+            .padding(end = if (hold != null) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f)) {
             if (onClick != null) {
                 Box(
-                    Modifier.matchParentSize().clickable(role = Role.Button, onClick = onClick).semantics {
+                    Modifier.matchParentSize().combinedClickable(
+                        role = Role.Button,
+                        onLongClickLabel = "open the menu",
+                        onLongClick = hold?.let { { opened.open = it } },
+                        onClick = onClick,
+                    ).semantics {
                         contentDescription = clickLabel
                         if (current) stateDescription = if (playing) "Playing" else "Paused"
                     },
                 )
+            } else if (hold != null) {
+                Box(Modifier.matchParentSize().onHold { opened.open = hold })
             }
             Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (index != null) {
@@ -691,6 +709,22 @@ fun TrackRow(
             }
         }
         trailing?.invoke(this)
+        if (hold != null) SongMenu(hold, state = opened)
+    }
+}
+
+/** A long press on something that does nothing when it is tapped. TalkBack has the menu's button. */
+@Composable
+fun Modifier.onHold(action: () -> Unit): Modifier {
+    val haptic = LocalHapticFeedback.current
+    val held by rememberUpdatedState(action)
+    return pointerInput(Unit) {
+        detectTapGestures(
+            onLongPress = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                held()
+            },
+        )
     }
 }
 

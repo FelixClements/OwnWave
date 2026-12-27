@@ -55,7 +55,19 @@ data class Song(
     val similar: Boolean = false,
     /** Tells the rows of a list apart: a song can be in a list twice. Never has a `|`. */
     val row: String = id,
+    /** Which time the list plays, when it repeats. */
+    val round: Int = 0,
+    /** Set for a song the user queued, a new one each time: the same song can be queued twice. */
+    val key: String? = null,
 )
+
+/** A song the user queued, and what they queued it from. It counts as played from there. */
+data class Queued(val song: Song, val from: Source) {
+    val key: String get() = song.key.orEmpty()
+}
+
+/** What happens after the last song of a list ([ALL]), or after each song ([ONE]). */
+enum class Repeat { OFF, ALL, ONE }
 
 /** Rows of a list, the first of them at place [at] of it. The rows after them are read from [next] on. */
 data class SongPage(val songs: List<Song>, val at: Int, val next: Int, val more: Boolean)
