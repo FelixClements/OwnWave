@@ -173,8 +173,10 @@ fun LibraryScreen(openTab: LibraryTab = LibraryTab.Tracks, openFilter: String = 
                     ListButtons(list, "liked songs", Modifier.padding(horizontal = PagePad).padding(bottom = 16.dp), primary = true)
                 }
             }
-            items(list.songs, key = { "s-${it.row}" }) { song ->
-                SongRow(song, rows) {
+            // One that was allowed again from its menu goes, as with the button.
+            val songsShown = if (tab == LibraryTab.Banned) list.songs.filter { player.banned(it.id, true) } else list.songs
+            items(songsShown, key = { "s-${it.row}" }) { song ->
+                SongRow(song, rows, from = list.source) {
                     when (tab) {
                         LibraryTab.Tracks -> Text(Format.duration(song.durationMs?.let { it / 1000.0 }), fontSize = 13.sp, color = Ow.Muted)
                         LibraryTab.History -> Text(playedAt(song), fontSize = 13.sp, color = Ow.Muted)

@@ -1,6 +1,6 @@
 # 0010: The playback queue has a source: a station or a list
 
-Status: accepted, 2026-12-27. Built in the web player (issues #180 and #181). The Android app follows the same rules: it plays lists (issue #183), and gets queued songs, shuffle and repeat with #184.
+Status: accepted, 2026-12-27. Built in the web player (issues #180 and #181) and, by the same rules, in the Android app (issues #183 and #184).
 
 ## Context
 
@@ -159,6 +159,35 @@ a screen and can be killed at any time.
 - **Next on the last song** does nothing. The song plays to its end, and then the
   list goes back to its first song.
 - **An older app** that finds a saved list has nothing to resume.
+- **Queued songs** are kept in the service, apart from the player's line of
+  songs, which follows them. Each has a key of its own, so taking one out, moving
+  it or playing it always means that one, also when a song is queued twice. One
+  that was skipped to but never made a sound goes back to the front when
+  something else is started.
+- **What is saved for the queue** is a file of its own: the queued songs and
+  repeat, written only when they change. Shuffle is part of the source: its seed,
+  and the row and place it was switched on at. A queued song that is saved as
+  playing is not also saved as waiting.
+  When the last queued song ends an otherwise empty player, that song stays saved,
+  from its start: a headset that starts the app needs something to play.
+- **When the app is opened** with an empty player, it shows what is saved,
+  paused. Nothing is streamed until Play. Bans are checked once then.
+- **Shuffle switched on** shows at once, but the old order goes on until the list
+  is read. If that fails it is off again, and the app says so.
+- **"Repeat all"** puts one more round behind the list, because the player holds
+  only a part of it. A shuffled round does not start with the song that just
+  played. **"Repeat one"** is the player's own: it plays the song it has loaded.
+  A song that ends within half a second counts as one that cannot be played.
+- **The next song** waits 3 seconds after a change to the queue before it loads,
+  also on a station, unless it was loaded already.
+- **Notification, Bluetooth and Android Auto** show the changed queue and skip in
+  it. They cannot switch shuffle or repeat, and cannot change the queue: that is
+  for the app's own pages, where the user sees what it does. A controller that
+  tries is refused.
+- **A station with songs that cannot be played** stops after 3 in a row, like a
+  list. One that has nothing left and gets no answer pauses, and Play asks again.
+- **A player that stops by itself** says so in the open app. Without the app on
+  the screen Android shows no such text, only the paused notification.
 
 ## Consequences
 

@@ -170,4 +170,69 @@ class ListQueueTest {
         assertTrue(ListQueue(Source.artist("a", "A"), from = 10).apply { read(page(songs(0..19))) }.fromTop)
         assertNull(queue(song("a")).placeOf("b"))
     }
+
+    // --- Shuffle that is switched while the list plays ------------------------------------------
+
+    @Test fun `shuffled after a row, what comes before it stays, and each song is there once`() {
+        val list = queue(*songs(0..99).toTypedArray()).shuffled(5, "t40")
+        assertEquals(songs(0..40), list.songs.take(41))
+        assertNotEquals(songs(41..99), list.songs.drop(41))
+        assertEquals(songs(41..99).toSet(), list.songs.drop(41).toSet())
+        assertEquals(ListQueue.Mark("t40", 40), list.mixed)
+        assertEquals(songs(0..99), list.inOrder().songs)
+        assertNull(list.inOrder().seed)
+    }
+
+    @Test fun `the seed and the row give the same order back, also when the list changed`() {
+        val before = queue(*songs(0..99).toTypedArray()).shuffled(5, "t40")
+        fun again(songs: List<Song>, mark: ListQueue.Mark? = before.mixed) =
+            ListQueue(Source.Liked, seed = 5, mixed = mark).apply { read(page(songs)) }
+        assertEquals(before.songs, again(songs(0..99)).songs)
+        // Three new ones before it, and one after it that is gone.
+        val changed = again(songs(200..202) + songs(0..99).filter { it.id != "t60" })
+        assertEquals(before.rows.drop(41).filter { it != "t60" }, changed.after("t40", 200).map { it.row })
+        // The row itself is gone: the song that is in its place now still comes.
+        val without = again(songs(0..99).filter { it.id != "t40" })
+        without.keep(song("t40"), 40)
+        assertEquals(before.rows.drop(41), without.after("t40", 200).map { it.row })
+        // Shuffled before the first song played: all of it.
+        assertEquals(songs(0..99).toSet(), again(songs(0..99), ListQueue.Mark("", -1)).songs.toSet())
+        assertNotEquals(songs(0..1), again(songs(0..99), ListQueue.Mark("", -1)).songs.take(2))
+    }
+
+    @Test fun `starting over it goes back to its first song and mixes the rest`() {
+        val list = queue(*songs(0..99).toTypedArray()).shuffled(5, "t40")
+        list.restart()
+        assertEquals("t0", list.rows.first())
+        assertNotEquals(songs(1..40), list.songs.drop(1).take(40))
+        assertEquals(songs(0..99).toSet(), list.songs.toSet())
+    }
+
+    @Test fun `each round of a shuffled list has an order of its own, and one that is not stays as it is`() {
+        val list = queue(*songs(0..99).toTypedArray(), seed = 5)
+        assertNotEquals(list.songs, list.again(6).songs)
+        assertEquals(list.songs.toSet(), list.again(6).songs.toSet())
+        val ordered = queue(*songs(0..9).toTypedArray()).apply { keep(song("gone"), 3) }
+        assertEquals(songs(0..9), ordered.again(null).songs)
+        assertTrue("gone" in ordered.rows)
+    }
+
+    // --- Where the list goes on after a queued song ---------------------------------------------
+
+    @Test fun `without a row it begins at its first song`() {
+        val list = queue(*songs(0..9).toTypedArray())
+        assertEquals(songs(0..2), list.after(null, 3))
+        assertEquals(emptyList<Song>(), list.after("gone", 3))
+    }
+
+    @Test fun `finds the row before one that is gone`() {
+        val list = queue(song("a", "1"), song("b", "2"), song("a", "3"), song("a", "4"), song("c", "5"))
+        assertEquals("4", list.rowAt("4", 0))
+        assertEquals("2", list.rowBefore("4", "a"))
+        assertNull(list.rowBefore("1", "a"))
+        list.remove("a")
+        assertEquals("2", list.rowAt("4", 3))
+        assertNull(list.rowAt("1", 0))
+        assertEquals("5", list.rowAt("9", 9))
+    }
 }

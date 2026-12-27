@@ -5,6 +5,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import io.github.felixclements.ownwave.auth.AccountRepository
 import io.github.felixclements.ownwave.auth.AuthInterceptor
 import io.github.felixclements.ownwave.auth.DeviceRepository
+import io.github.felixclements.ownwave.auth.SessionState
 import io.github.felixclements.ownwave.auth.SessionStore
 import io.github.felixclements.ownwave.auth.TokenCipher
 import io.github.felixclements.ownwave.auth.Session
@@ -24,6 +25,7 @@ import java.io.File
 private val Context.sessionDataStore by preferencesDataStore(name = "session")
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
 private val Context.resumeDataStore by preferencesDataStore(name = "resume")
+private val Context.queueDataStore by preferencesDataStore(name = "queue")
 
 /** The app's long-lived objects, built once in [OwnWaveApp]. */
 class AppContainer(context: Context) {
@@ -31,7 +33,7 @@ class AppContainer(context: Context) {
 
     val sessionStore = SessionStore(context.sessionDataStore, TokenCipher(), appScope)
     val settingsStore = SettingsStore(context.settingsDataStore, appScope)
-    val resumeStore = ResumeStore(context.resumeDataStore)
+    val resumeStore = ResumeStore(context.resumeDataStore, context.queueDataStore)
 
     /**
      * Shared by Retrofit, Coil, ExoPlayer and the artwork provider.
@@ -55,6 +57,11 @@ class AppContainer(context: Context) {
     val deviceRepository = DeviceRepository(apis)
     val stationRepository = StationRepository(apis)
     val playbackRepository = PlaybackRepository(apis)
+
+    init {
+        // What was queued belongs to the user who queued it. The player may not run to remove it.
+        appScope.launch { sessionStore.state.collect { if (it is SessionState.SignedOut) resumeStore.clear() } }
+    }
 
     /** Set by the player: its last report has to go out while the token still works. */
     var beforeSignOut: suspend (Session) -> Unit = {}

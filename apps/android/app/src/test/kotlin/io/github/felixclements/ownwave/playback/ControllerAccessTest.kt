@@ -1,6 +1,7 @@
 package io.github.felixclements.ownwave.playback
 
 import androidx.media3.common.Player
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -49,5 +50,18 @@ class ControllerAccessTest {
         )) {
             assertFalse("should not allow $denied", denied in commands)
         }
+    }
+
+    @Test fun `only this app itself may change the queue, and nobody the player's own shuffle and repeat`() {
+        for (own in listOf(true, false)) {
+            val refused = ControllerAccess.refusedCommands(own)
+            assertTrue(Player.COMMAND_SET_SHUFFLE_MODE in refused)
+            assertTrue(Player.COMMAND_SET_REPEAT_MODE in refused)
+            assertEquals(!own, Player.COMMAND_CHANGE_MEDIA_ITEMS in refused)
+            // They still start a station and see the queue.
+            assertFalse(Player.COMMAND_SET_MEDIA_ITEM in refused)
+            assertFalse(Player.COMMAND_GET_TIMELINE in refused)
+        }
+        for (denied in listOf(Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE)) assertFalse(denied in ControllerAccess.TRANSPORT_COMMANDS)
     }
 }

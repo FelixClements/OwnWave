@@ -6,6 +6,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import io.github.felixclements.ownwave.api.models.FeedbackRequest
 import io.github.felixclements.ownwave.data.apiCall
 import io.github.felixclements.ownwave.playback.ListStart
+import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.SongList
 import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.common.AppData
@@ -14,8 +15,8 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * What pages need from the player (the web's `usePlayer()`): what plays, play a station or a list, and
- * like, ban or hide any track, not only the current one.
+ * What pages need from the player (the web's `usePlayer()`): what plays, play a station or a list,
+ * change the queue, and like, ban or hide any track, not only the current one.
  */
 class PlayerHandle(
     private val vm: PlayerViewModel,
@@ -49,7 +50,7 @@ class PlayerHandle(
         if (!isPlaying(stationId)) playOrToggle(stationId, name)
     }
 
-    fun isActive(source: Source) = source.samePage(state.source)
+    fun isActive(source: Source) = source.samePage(state.playing)
 
     /** Plays a list from the row [from], or from its first song, or [shuffle]s all of it. */
     fun playList(list: SongList, from: String? = null, shuffle: Boolean = false) = vm.playList(ListStart(list, from, shuffle))
@@ -62,6 +63,19 @@ class PlayerHandle(
     fun previous() = vm.previous()
     fun seekTo(ms: Long) = vm.seekTo(ms)
 
+    /** Queues a song [from] this list or station, behind the others or as the next one. */
+    fun enqueue(song: Song, from: Source, first: Boolean = false) =
+        vm.enqueue(song.copy(liked = liked(song.id, song.liked), banned = banned(song.id, song.banned)), from, first)
+
+    fun dequeue(key: String) = vm.dequeue(key)
+    fun move(key: String, before: String?) = vm.move(key, before)
+    fun clearQueue() = vm.clearQueue()
+    fun toggleShuffle() = vm.shuffle(!state.shuffled)
+    fun nextRepeat() = vm.repeat(nextRepeat(state.repeat, station = state.stationId != null))
+
+    /** Tells the user what went wrong, whatever page they are on. */
+    fun say(text: String) = vm.say(text)
+
     private fun currentTrackId() = state.current?.trackId
 
     fun liked(trackId: String, fallback: Boolean = false): Boolean =
@@ -69,6 +83,7 @@ class PlayerHandle(
 
     fun toggleLike(trackId: String, fallback: Boolean = false) {
         if (trackId == currentTrackId()) {
+            likes[trackId] = !state.liked
             vm.toggleLike()
             return
         }
@@ -78,6 +93,7 @@ class PlayerHandle(
             val body = FeedbackRequest(FeedbackRequest.Feedback.LIKE)
             val id = UUID.fromString(trackId)
             apiCall { if (now) app.apis.playback.recordFeedback(id, body) else app.apis.feedback.deleteFeedback(id, body) }
+                .onSuccess { vm.likeChanged(trackId, now) }
                 .onFailure { likes[trackId] = !now }
         }
     }
@@ -89,7 +105,10 @@ class PlayerHandle(
             return Result.success(Unit)
         }
         return apiCall { app.apis.feedback.deleteFeedback(UUID.fromString(trackId), FeedbackRequest(FeedbackRequest.Feedback.LIKE)) }
-            .onSuccess { likes[trackId] = false }
+            .onSuccess {
+                likes[trackId] = false
+                vm.likeChanged(trackId, false)
+            }
     }
 
     /** Whether lists leave the track out. */
@@ -101,6 +120,14 @@ class PlayerHandle(
             bans[trackId] = false
             vm.banChanged(trackId, false)
         }
+
+    /** [allow], from a menu. */
+    fun allowAgain(trackId: String) {
+        scope.launch {
+            allow(trackId).onFailure { say(it.message ?: "Could not allow the song again.") }
+            app.invalidate()
+        }
+    }
 
     /** Never play the track again, on any station. Skips it when it plays. */
     fun ban(trackId: String, onDone: () -> Unit = {}) {
@@ -121,9 +148,9 @@ class PlayerHandle(
         }
     }
 
-    /** "Not in this station". Skips the track when it plays here. */
+    /** "Not in this station". Skips the track when it plays from there, also when the user queued it. */
     fun hide(stationId: String, trackId: String) {
-        if (trackId == currentTrackId() && isActive(stationId)) {
+        if (trackId == currentTrackId() && state.source?.let { it.isStation && it.id == stationId } == true) {
             vm.hide()
             return
         }
@@ -133,7 +160,7 @@ class PlayerHandle(
                     UUID.fromString(stationId),
                     io.github.felixclements.ownwave.api.models.HideTrackRequest(trackId = trackId),
                 )
-            }
+            }.onSuccess { vm.hidden(stationId, trackId) }.onFailure { say(it.message ?: "Could not take the song off the station.") }
             app.invalidate()
         }
     }

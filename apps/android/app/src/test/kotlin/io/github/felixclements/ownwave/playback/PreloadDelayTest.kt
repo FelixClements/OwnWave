@@ -30,4 +30,15 @@ class PreloadDelayTest {
         delay.current(null)
         assertEquals(0L, delay.waitMs("b"))
     }
+
+    @Test fun `changes to the queue that follow each other quickly make the next song wait once more`() {
+        delay.current(null) // a song of a station
+        delay.current("a") // and now the queue changed
+        assertEquals(3_000L, delay.waitMs("b"))
+        now = 2_000
+        delay.current("a")
+        assertEquals(3_000L, delay.waitMs("c"))
+        now = 5_000
+        assertEquals(0L, delay.waitMs("c"))
+    }
 }

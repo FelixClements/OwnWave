@@ -14,15 +14,20 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionToken
 import io.github.felixclements.ownwave.api.models.CreditedArtist
+import io.github.felixclements.ownwave.data.QueueJson
 import io.github.felixclements.ownwave.playback.Commands
 import io.github.felixclements.ownwave.playback.ItemExtras
 import io.github.felixclements.ownwave.playback.ListStart
 import io.github.felixclements.ownwave.playback.ListStarts
 import io.github.felixclements.ownwave.playback.MediaIds
 import io.github.felixclements.ownwave.playback.PlaybackService
+import io.github.felixclements.ownwave.playback.Queued
+import io.github.felixclements.ownwave.playback.Repeat
+import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.Source
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -46,7 +51,14 @@ data class TrackUi(
     val artists: List<CreditedArtist> = emptyList(),
     /** A similar song of an artist station. */
     val similar: Boolean = false,
-)
+    val liked: Boolean = false,
+    /** Tells queued songs apart, see [Song.key]. */
+    val key: String? = null,
+    /** What it plays from. */
+    val from: Source? = null,
+) {
+    fun toSong(): Song? = trackId?.let { Song(it, title, artist, album, durationMs, artists, liked, similar = similar) }
+}
 
 data class PlayerUiState(
     val current: TrackUi? = null,
@@ -57,13 +69,32 @@ data class PlayerUiState(
     /** False while the stream has no known length: the first play in a new quality streams as it transcodes. */
     val seekable: Boolean = false,
     val liked: Boolean = false,
+    /** The songs the user queued, and then what the station or list goes on with. */
+    val queued: List<TrackUi> = emptyList(),
     val upNext: List<TrackUi> = emptyList(),
-    /** The station playing (or loading), from the current item's media id. */
-    val stationId: String? = null,
-    /** What the current song plays from, and its row when that is a list. */
+    /** What the current song plays from, and its row when that is a list. For a queued song: what it was queued from. */
     val source: Source? = null,
     val row: String? = null,
-)
+    /** The user queued the current song. */
+    val isQueued: Boolean = false,
+    /** The station or list that plays, also while a queued song does. */
+    val playing: Source? = null,
+    val shuffled: Boolean = false,
+    val repeat: Repeat = Repeat.OFF,
+) {
+    /** The station playing (or loading). */
+    val stationId: String? get() = playing?.takeIf { it.isStation }?.id
+}
+
+/** Repeat after a tap on its button. A station goes on by itself, so it only repeats one song. */
+fun nextRepeat(repeat: Repeat, station: Boolean): Repeat = when {
+    repeat == Repeat.ONE -> Repeat.OFF
+    repeat == Repeat.OFF && !station -> Repeat.ALL
+    else -> Repeat.ONE
+}
+
+/** What to tell the user once. A [brief] one confirms what they did. */
+data class Message(val text: String, val brief: Boolean = false)
 
 /**
  * The phone UI's view of [PlaybackService], through a MediaController. The UI never owns a player,
@@ -79,8 +110,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
 
     /** Why something did not play, or stopped, to show once. */
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val messages: SharedFlow<String> = _messages.asSharedFlow()
+    private val _messages = MutableSharedFlow<Message>(extraBufferCapacity = 4)
+    val messages: SharedFlow<Message> = _messages.asSharedFlow()
 
     /** The list that is being read before it can play. */
     private val _loading = MutableStateFlow<ListStart?>(null)
@@ -93,7 +124,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 override fun onExtrasChanged(controller: MediaController, extras: Bundle) = publish()
 
                 override fun onError(controller: MediaController, sessionError: SessionError) {
-                    _messages.tryEmit(sessionError.message)
+                    say(sessionError.message)
                 }
             },
         )
@@ -138,17 +169,56 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val result = runCatching { c.sendCustomCommand(Commands.PLAY_LIST, args).await() }.getOrNull()
             if (_loading.value === start) _loading.value = null
             // Not when something else was started meanwhile: that is no error.
-            if (result == null || result.resultCode < 0) _messages.tryEmit(result?.sessionError?.message ?: "Could not play this list.")
+            if (result == null || result.resultCode < 0) say(result?.sessionError?.message ?: "Could not play this list.")
         }
     }
 
-    /** The user banned a song on a page or allowed it again: a list leaves it out, or has it again. */
-    fun banChanged(trackId: String, banned: Boolean) {
-        val args = Bundle().apply {
-            putString(Commands.ARG_TRACK_ID, trackId)
-            putBoolean(Commands.ARG_BANNED, banned)
+    fun say(text: String, brief: Boolean = false) {
+        _messages.tryEmit(Message(text, brief))
+    }
+
+    private fun send(command: SessionCommand, args: Bundle.() -> Unit = {}) {
+        controller?.sendCustomCommand(command, Bundle().apply(args))
+    }
+
+    /** Queues a song behind the ones queued before, or as the next one. */
+    fun enqueue(song: Song, from: Source, first: Boolean) {
+        if (controller == null) return
+        send(Commands.ENQUEUE) {
+            putString(Commands.ARG_SONG, QueueJson.encode(Queued(song, from)))
+            putBoolean(Commands.ARG_ON, first)
         }
-        controller?.sendCustomCommand(Commands.BAN_CHANGED, args)
+        say(if (first) "Plays next" else "Added to queue", brief = true)
+    }
+
+    fun dequeue(key: String) = send(Commands.DEQUEUE) { putString(Commands.ARG_KEY, key) }
+
+    /** Puts a queued song before another one, or last. */
+    fun move(key: String, before: String?) = send(Commands.MOVE) {
+        putString(Commands.ARG_KEY, key)
+        putString(Commands.ARG_BEFORE, before)
+    }
+
+    fun clearQueue() = send(Commands.CLEAR_QUEUE)
+    fun shuffle(on: Boolean) = send(Commands.SHUFFLE) { putBoolean(Commands.ARG_ON, on) }
+    fun repeat(repeat: Repeat) = send(Commands.REPEAT) { putString(Commands.ARG_REPEAT, repeat.name) }
+
+    /** The user liked a song on a page, or no longer does: it may be queued. */
+    fun likeChanged(trackId: String, liked: Boolean) = send(Commands.LIKE_CHANGED) {
+        putString(Commands.ARG_TRACK_ID, trackId)
+        putBoolean(Commands.ARG_ON, liked)
+    }
+
+    /** The user took a song off a station on a page: the player leaves it out too. */
+    fun hidden(stationId: String, trackId: String) = send(Commands.HIDDEN) {
+        putString(Commands.ARG_STATION_ID, stationId)
+        putString(Commands.ARG_TRACK_ID, trackId)
+    }
+
+    /** The user banned a song on a page or allowed it again: a list leaves it out, or has it again. */
+    fun banChanged(trackId: String, banned: Boolean) = send(Commands.BAN_CHANGED) {
+        putString(Commands.ARG_TRACK_ID, trackId)
+        putBoolean(Commands.ARG_BANNED, banned)
     }
 
     fun togglePlay() {
@@ -189,24 +259,35 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val ref = item?.mediaId?.let(MediaIds::parseTrack)
         val trackId = ref?.trackId
         val extras = c.sessionExtras
-        val index = c.currentMediaItemIndex
+        val playing = Commands.source(extras)
+        // A station that loads is the current item until its songs are here.
+        val loading = item?.mediaId?.let(MediaIds::parseStation)?.let(Source::station)
+        val own = item?.mediaMetadata?.extras?.let(ItemExtras::from)
+        val source = own ?: ref?.from?.let { from -> playing?.takeIf { it.type == from.type && it.id == from.id } ?: Source(from.type, from.id) }
+        val next = c.currentMediaItemIndex + 1
+        val following = (next until c.mediaItemCount).firstOrNull { MediaIds.parseTrack(c.getMediaItemAt(it).mediaId)?.key == null } ?: c.mediaItemCount
         _positionMs.value = c.currentPosition
         _state.value = PlayerUiState(
-            current = item?.takeIf { trackId != null }?.toUi(),
+            current = item?.takeIf { trackId != null }?.toUi(source),
             isPlaying = c.isPlaying,
             buffering = c.playbackState == Player.STATE_BUFFERING,
             durationMs = c.duration.takeIf { it != C.TIME_UNSET } ?: item?.mediaMetadata?.durationMs ?: 0,
             seekable = c.isCurrentMediaItemSeekable && c.duration != C.TIME_UNSET,
             liked = trackId != null && extras.getString(Commands.EXTRA_TRACK_ID) == trackId &&
                 extras.getBoolean(Commands.EXTRA_LIKED),
-            stationId = ref?.stationId ?: item?.mediaId?.let(MediaIds::parseStation),
-            source = ref?.from?.let { from -> Commands.source(extras)?.takeIf { it.type == from.type && it.id == from.id } ?: Source(from.type, from.id) },
+            source = source,
             row = ref?.row,
-            upNext = (index + 1 until minOf(c.mediaItemCount, index + 1 + UP_NEXT_COUNT)).map { c.getMediaItemAt(it).toUi() },
+            isQueued = ref?.key != null,
+            // The extras can come a moment after the song, and then still name what played before.
+            playing = loading ?: if (ref?.key != null) playing else source,
+            shuffled = extras.getBoolean(Commands.EXTRA_SHUFFLED),
+            repeat = Repeat.entries.find { it.name == extras.getString(Commands.EXTRA_REPEAT) } ?: Repeat.OFF,
+            queued = (next until following).map { c.getMediaItemAt(it).toUi() },
+            upNext = (following until minOf(c.mediaItemCount, following + UP_NEXT_COUNT)).map { c.getMediaItemAt(it).toUi(playing) },
         )
     }
 
-    private fun MediaItem.toUi() = TrackUi(
+    private fun MediaItem.toUi(from: Source? = null) = TrackUi(
         mediaId = mediaId,
         title = mediaMetadata.title?.toString().orEmpty(),
         artist = mediaMetadata.artist?.toString(),
@@ -216,6 +297,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         durationMs = mediaMetadata.durationMs,
         artists = ItemExtras.artists(mediaMetadata.extras),
         similar = ItemExtras.similar(mediaMetadata.extras),
+        liked = ItemExtras.liked(mediaMetadata.extras),
+        key = MediaIds.parseTrack(mediaId)?.key,
+        from = ItemExtras.from(mediaMetadata.extras) ?: from,
     )
 
     override fun onCleared() {

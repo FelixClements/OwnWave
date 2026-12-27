@@ -58,4 +58,22 @@ class MediaIdsTest {
         assertNull(MediaIds.trackIdFromUri("ownwave://track/t1/x"))
         assertNull(MediaIds.trackIdFromUri("ownwave://track/"))
     }
+
+    @Test fun `a song the user queued says what it was queued from, and which entry it is`() {
+        fun ref(source: Source) = MediaIds.parseTrack(MediaIds.track(song.copy(key = "k1", round = 2), source))!!
+        assertEquals(MediaIds.TrackRef("t1", "s1", key = "k1"), ref(Source.station("s1")))
+        assertEquals(PlayedFrom("station", "s1"), ref(Source.station("s1")).from)
+        for (source in listOf(Source.Liked, Source.Recent, Source.search("a|b:c"), Source.artist("a1", "A"), Source.playlist("p1", "P"))) {
+            assertEquals(MediaIds.TrackRef("t1", null, PlayedFrom(source.type, source.id), row = null, key = "k1"), ref(source))
+        }
+    }
+
+    @Test fun `a list that repeats tells its rounds apart`() {
+        for (source in listOf(Source.Liked, Source.playlist("p1", "P"))) {
+            val again = MediaIds.parseTrack(MediaIds.track(song.copy(round = 3), source))!!
+            assertEquals(3, again.round)
+            assertNull(again.key)
+            assertEquals(MediaIds.parseTrack(MediaIds.track(song, source)), again.copy(round = 0))
+        }
+    }
 }

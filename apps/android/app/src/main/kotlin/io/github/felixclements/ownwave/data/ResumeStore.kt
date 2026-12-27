@@ -8,12 +8,16 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.felixclements.ownwave.api.models.CreditedArtist
+import io.github.felixclements.ownwave.playback.ListQueue
+import io.github.felixclements.ownwave.playback.Queued
+import io.github.felixclements.ownwave.playback.Repeat
+import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.Source
 import kotlinx.coroutines.flow.first
 
 /**
  * Where playback stopped: the station or list, the track that was playing and how far into it. One of
- * [stationId] and [list] is set.
+ * [stationId] and [list] is set, or none while a song plays that was queued in an empty player.
  */
 data class ResumePoint(
     val stationId: String?,
@@ -28,7 +32,20 @@ data class ResumePoint(
     /** A similar song of an artist station. */
     val similar: Boolean = false,
     val list: ListPoint? = null,
-)
+    /** Set when the user had queued the track: which one it is, and what they queued it from. */
+    val key: String? = null,
+    val from: Source? = null,
+    /** Of a queued track. The others get theirs with the songs of the source. */
+    val liked: Boolean = false,
+) {
+    /** What the track counts as played from. */
+    val playedFrom: Source get() = from ?: list?.source ?: Source.station(stationId.orEmpty())
+
+    fun song() = Song(
+        trackId, title.orEmpty(), artist, album, durationMs, artists, liked, similar = similar,
+        row = if (key == null) list?.row ?: trackId else trackId, key = key,
+    )
+}
 
 /**
  * Where a list was. Only what finds the place again: the songs are read from the server when it
@@ -36,29 +53,57 @@ data class ResumePoint(
  */
 data class ListPoint(
     val source: Source,
-    /** The row that was playing, and the place it had in the list. */
+    /** The row that was playing, or that the list was at while a queued song played, and the place it had: "" and -1 before the first one. */
     val row: String,
     val place: Int,
     /** The row the user picked, if any. */
     val began: String? = null,
-    /** What the order was shuffled with, see [io.github.felixclements.ownwave.playback.ListQueue]. */
+    /** What the order was shuffled with, see [ListQueue]. */
     val seed: Long? = null,
+    /** The row that played when it was shuffled, if it was not from the start. */
+    val mixed: ListQueue.Mark? = null,
 )
+
+/** The queued songs that are still to come, and repeat. */
+data class SavedQueue(val queued: List<Queued> = emptyList(), val repeat: Repeat = Repeat.OFF)
 
 /**
  * The last [ResumePoint], saved on every track change and pause, so Android Auto, Bluetooth and the
- * system media controls can resume after the app was stopped. Cleared on sign-out.
+ * system media controls can resume after the app was stopped. The [SavedQueue] is in a file of its own:
+ * each save writes a whole file, and the position is saved every few seconds. Cleared on sign-out.
  */
-class ResumeStore(private val dataStore: DataStore<Preferences>) {
+class ResumeStore(private val dataStore: DataStore<Preferences>, private val queueStore: DataStore<Preferences> = dataStore) {
+
+    /** Without the song of the [ResumePoint], if that was saved last: it plays, so it is not to come. */
+    suspend fun loadQueue(): SavedQueue {
+        val playing = load()?.key
+        val prefs = queueStore.data.first()
+        return SavedQueue(
+            queued = QueueJson.decodeList(prefs[QUEUED]).filter { it.song.key != null && it.key != playing },
+            repeat = Repeat.entries.find { it.name == prefs[REPEAT] } ?: Repeat.OFF,
+        )
+    }
+
+    suspend fun saveQueue(queue: SavedQueue) {
+        queueStore.edit {
+            it[QUEUED] = QueueJson.encode(queue.queued)
+            it[REPEAT] = queue.repeat.name
+        }
+    }
 
     suspend fun load(): ResumePoint? {
         val prefs = dataStore.data.first()
         // The station goes first: an app from before lists does not remove the list when it saves one.
         val station = prefs[STATION]
-        val list = if (station == null) loadList(prefs) ?: return null else null
+        val list = if (station == null) loadList(prefs) else null
+        val trackId = prefs[TRACK] ?: return null
+        // An app from before queued songs leaves these when it saves another song.
+        val key = prefs[QUEUED_KEY]?.takeIf { prefs[QUEUED_TRACK] == trackId }
+        val from = key?.let { QueueJson.decodeSource(prefs[QUEUED_FROM]) }
+        if (station == null && list == null && from == null) return null
         return ResumePoint(
             stationId = station,
-            trackId = prefs[TRACK] ?: return null,
+            trackId = trackId,
             title = prefs[TITLE],
             artist = prefs[ARTIST],
             album = prefs[ALBUM],
@@ -67,6 +112,9 @@ class ResumeStore(private val dataStore: DataStore<Preferences>) {
             artists = SongArtists.decode(prefs[ARTISTS]),
             similar = prefs[SIMILAR] ?: false,
             list = list,
+            key = key.takeIf { from != null },
+            from = from,
+            liked = from != null && prefs[QUEUED_LIKED] == true,
         )
     }
 
@@ -82,10 +130,12 @@ class ResumeStore(private val dataStore: DataStore<Preferences>) {
         place = prefs[LIST_PLACE] ?: 0,
         began = prefs[LIST_BEGAN],
         seed = prefs[LIST_SEED],
+        // For this seed: an app from before this leaves it when it shuffles another list.
+        mixed = prefs[LIST_MIXED]?.split(' ', limit = 3)?.takeIf { it.size == 3 && it[0] == prefs[LIST_SEED]?.toString() }
+            ?.let { (_, place, row) -> place.toIntOrNull()?.let { ListQueue.Mark(row, it) } },
     )
 
     /** An app from before lists reads the station first, and finds nothing to resume without one. */
-
     suspend fun save(point: ResumePoint) {
         dataStore.edit {
             it.setOrRemove(STATION, point.stationId)
@@ -107,11 +157,17 @@ class ResumeStore(private val dataStore: DataStore<Preferences>) {
             it.setOrRemove(LIST_PLACE, list?.place)
             it.setOrRemove(LIST_BEGAN, list?.began)
             it.setOrRemove(LIST_SEED, list?.seed)
+            it.setOrRemove(LIST_MIXED, list?.mixed?.let { mark -> "${list.seed} ${mark.place} ${mark.row}" })
+            it.setOrRemove(QUEUED_KEY, point.key)
+            it.setOrRemove(QUEUED_TRACK, point.trackId.takeIf { point.key != null })
+            it.setOrRemove(QUEUED_FROM, point.from?.let(QueueJson::encode))
+            it.setOrRemove(QUEUED_LIKED, point.liked.takeIf { point.key != null })
         }
     }
 
     suspend fun clear() {
         dataStore.edit { it.clear() }
+        queueStore.edit { it.clear() }
     }
 
     private fun <T> androidx.datastore.preferences.core.MutablePreferences.setOrRemove(key: Preferences.Key<T>, value: T?) {
@@ -137,5 +193,14 @@ class ResumeStore(private val dataStore: DataStore<Preferences>) {
         val LIST_PLACE = intPreferencesKey("list_place")
         val LIST_BEGAN = stringPreferencesKey("list_began")
         val LIST_SEED = longPreferencesKey("list_seed")
+        val LIST_MIXED = stringPreferencesKey("list_mixed")
+        val QUEUED_KEY = stringPreferencesKey("queued_key")
+        val QUEUED_TRACK = stringPreferencesKey("queued_track")
+        val QUEUED_FROM = stringPreferencesKey("queued_from")
+        val QUEUED_LIKED = booleanPreferencesKey("queued_liked")
+
+        // In the file of the queue.
+        val QUEUED = stringPreferencesKey("queued")
+        val REPEAT = stringPreferencesKey("repeat")
     }
 }
