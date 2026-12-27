@@ -39,7 +39,7 @@ function useLibraryList(source: Source, from: SongPages, once = false) {
     const rows = data?.pages.flatMap((p) => p.rows) ?? [];
     // A list that changed between two pages repeats a row.
     const songs = [...new Map(rows.map((s) => [s.key, s])).values()];
-    return { source, songs, once, rest: hasNextPage ? { offset: rows.length, load: from.load } : undefined };
+    return { source, songs, once, rest: hasNextPage ? { offset: rows.length, load: from.load, key: from.queryKey } : undefined };
   }, [source, data, hasNextPage, from, once]);
   return { pages, list };
 }
@@ -97,7 +97,7 @@ function Songs({
   action?: Action;
   playable?: boolean;
 }) {
-  const { markOf, pauses, onPlay } = useSongList(list);
+  const { markOf, pauses, onPlay, onMenu } = useSongList(list);
   const latest = useRef(action);
   latest.current = action;
   const onAction = useCallback((s: ListSong) => latest.current?.onClick(s), []);
@@ -111,6 +111,7 @@ function Songs({
           mark={markOf(s.key)}
           pauses={pauses(s.key)}
           onPlay={playable ? onPlay : undefined}
+          onMenu={onMenu}
           right={right}
           action={action?.label}
           onAction={onAction}

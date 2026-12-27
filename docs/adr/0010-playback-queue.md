@@ -1,6 +1,6 @@
 # 0010: The playback queue has a source: a station or a list
 
-Status: accepted, 2026-12-27. In the web player: playing a source (decisions 1, 4 and 8 to 12, issue #180). Queued songs, repeat and the rest of shuffle follow with issue #181. The Android app follows the same rules (issues #183 and #184).
+Status: accepted, 2026-12-27. Built in the web player (issues #180 and #181). The Android app follows the same rules (issues #183 and #184).
 
 ## Context
 
@@ -41,6 +41,32 @@ and an end.
     started, although the page grows while it plays.
 12. **What was started last plays.** Songs that load late for something that has
     been replaced are dropped, also when it is the same list again.
+13. **A queued song is not part of the source.** The source stands still while
+    it plays, and goes on where it was. The song does not come back when the
+    list starts again. Up next shows the queued songs apart, and only those can
+    be taken out and moved.
+14. **A station does not repeat a song you queued**: it leaves the song out of
+    what is to come, as if the station had played it. A list still plays all of
+    its songs, so a song queued from it plays twice.
+15. **Going back from a queued song puts it first in the queue again.** Going
+    back also leads to the queued songs that have played.
+16. **In an empty player a queued song is shown and waits for Play.** After the
+    last one the player is empty again. If a source is started before it has
+    played, it is queued behind the song that was clicked.
+17. **Shuffle belongs to the list that plays.** Switching it on mixes what is
+    still to come, with the part that is not loaded. Switching it off goes on
+    in the list's order after the current song. A list that is started in order
+    switches it off.
+18. **Repeat stays as it is set** when something else is started. "Repeat all"
+    does nothing on a station and counts again for the next list. It loads the
+    whole list before it starts again. A shuffled list gets a new order each
+    round.
+19. **"Repeat one" repeats a song that ends.** Next goes on. A song that cannot
+    be played is passed over. Each time is a listen of its own.
+20. **After a reload the player is as it was, paused.** That is kept on the
+    device for each user, and removed when the user signs out. Songs that were
+    deleted or banned since are left out.
+21. **A player that stops by itself says so**, on whatever page the user is.
 
 ## Considered options
 
@@ -55,6 +81,12 @@ and an end.
   is fine without a change to the API.
 - **Keep banned songs in a list the user starts.** "Never play" would then not
   mean never.
+- **Play a queued song from an empty player at once.** "Add to queue" would then
+  sometimes start music and sometimes not.
+- **One line of songs, with the queued ones put in.** Then shuffle, "repeat all"
+  and a refill each have to know which songs are not theirs.
+- **Move and take out the songs of the source too.** A station would refill what
+  was taken out, and a list would no longer be what its page shows.
 - **Keep the queue on the server**, so that devices share it. More to build and
   to keep in step, and nobody has asked for it.
 
@@ -71,11 +103,30 @@ and an end.
   songs run out, the player stops and says so, and Play asks again.
 - **One stream request per click.** The server allows 60 a minute. The next song
   of a list is loaded only after 3 seconds, so clicking through a list costs no
-  more than the songs clicked. A station still loads it at once.
+  more than the songs clicked. A station still loads it at once. After a change
+  to the queue the right next song is loaded at once, and changes that follow
+  within 3 seconds cost one more request together.
+- **"Repeat one"** plays the loaded song again, without a request and without a
+  crossfade.
+- **Shuffle switched on** in a list that is partly loaded mixes what is there at
+  once, and mixes in the rest when it has been read, in pages of 200. If that
+  fails the player says that only a part is shuffled.
 - **Songs that cannot be played** are passed over. A list stops after 3 in a
   row, or else a missing music folder would run through the whole list.
 - **Marking.** One row of a list is marked as playing: the row that plays, or
   the first with that song when something else plays it.
+
+- **What is kept** is one entry in the browser's storage: up to 2000 songs of the
+  source (100 of them before the current one, about 200 bytes each), the queued
+  songs, the position, and how to read the next pages. The rest of a longer list
+  is read again. A shuffled one plays only what is kept. It is written a second
+  after a change and when the page is hidden or closed, not while a song plays
+  on. The way back to queued songs that have played is not kept.
+- **Two tabs**: the one that changed something last is kept. Signing out in one
+  removes it, and the other stops writing.
+- **After a reload** nothing is streamed or counted until Play. The current song
+  and the bans are checked at once, other songs that are gone are passed over.
+- **The song menu** is one component for every row. A new entry goes in one place.
 
 ## Consequences
 

@@ -1,4 +1,5 @@
 import type { EndReason } from './listens';
+import { interleaved, shuffled } from './source';
 
 /**
  * Plays a queue of tracks through two audio elements: the active one plays,
@@ -7,8 +8,9 @@ import type { EndReason } from './listens';
  * the next track starts that many seconds before the current one ends and
  * the volumes cross.
  *
- * The queue comes from a station, which never ends, or from a list, which
- * stops after its last song (ADR 0010).
+ * The source is a station, which never ends, or a list, which stops after its
+ * last song. The songs the user queued are kept apart from it: they play
+ * before the source goes on, and are gone once they have (ADR 0010).
  */
 
 export type EngineTrack = { id: string; duration_seconds?: number };
@@ -28,8 +30,10 @@ export interface AudioLike {
   removeEventListener(type: string, fn: () => void): void;
 }
 
+export type Repeat = 'off' | 'all' | 'one';
+
 export type EngineEvents<T> = {
-  /** A track became the current one (index into the engine's queue). */
+  /** A track became the current one; `index` is where the source is. */
   onTrack?: (track: T, index: number) => void;
   /** The current track is over; comes before the onTrack of the next one. */
   onEnd?: (reason: EndReason) => void;
@@ -40,6 +44,24 @@ export type EngineEvents<T> = {
   /** LOOKAHEAD tracks or fewer are left: append more, or add more of a list. */
   onNeedMore?: () => void;
   onError?: (track: T, error: unknown) => void;
+  /** The current track or what comes after it changed. */
+  onChange?: () => void;
+  /** Stopped, because nothing it tried could be played. */
+  onGiveUp?: () => void;
+};
+
+/** What it takes to go on later where the player was. */
+export type EngineState<T> = {
+  /** The source's tracks as they play, and in the order of the list when that is another one. */
+  source: readonly T[];
+  order: readonly T[] | null;
+  /** The source's track that plays, or that played before the queued one that does. */
+  at: number;
+  /** The queued track that plays. */
+  detour: T | null;
+  queued: readonly T[];
+  position: number;
+  list: { more: boolean } | null;
 };
 
 /** Ask for more tracks when this many (or fewer) are left after the current one. */
@@ -51,28 +73,47 @@ const RECENT_SKIP = 50;
 const RESTART_AFTER = 3;
 /**
  * In a list the next track is preloaded once the current one has played this
- * long, so that clicking through songs costs one stream request each.
+ * long, so that clicking through songs costs one stream request each. Changes
+ * to the queue that follow each other faster than this cost one together.
  */
 const PRELOAD_AFTER = 3;
 /** A list stops when this many tracks in a row cannot be played. */
 const GIVE_UP_AFTER = 3;
 
 export class PlayerEngine<T extends EngineTrack> {
-  private queue: T[] = [];
-  private index = -1;
-  /** Set while a list plays, not a station: whether it has tracks that are not in the queue yet. */
-  private list: { more: boolean } | null = null;
+  /** The songs of the station or list, as they play. */
+  private source: T[] = [];
+  /** The source's track that plays or played last; its length when it ran out of tracks. */
+  private at = -1;
+  /** The queued tracks that are still to come. */
+  private ahead: T[] = [];
+  /** The queued track that plays, while the source waits. */
+  private detour: T | null = null;
+  /** Queued tracks that have played, each with the place of the source it came after. */
+  private past: { track: T; at: number }[] = [];
+  /** Set while a list plays, not a station: whether it has tracks that are not here yet. No source is an empty list. */
+  private list: { more: boolean } | null = { more: false };
+  /** The order of a list that is shuffled. */
+  private order: T[] | null = null;
+  private repeat: Repeat = 'off';
   private active: AudioLike;
   private standby: AudioLike;
-  private standbyFor = -1; // queue index loaded in standby
+  private standbyFor: T | null = null; // loaded in standby
   private volume = 1;
   private crossfade = 0;
   private fading: ReturnType<typeof setInterval> | null = null;
+  /** Runs after a change to the queue: more changes may follow. */
+  private settling: ReturnType<typeof setTimeout> | null = null;
   private askedMore = false;
-  /** Tracks that failed since a track last played. */
+  /** Tracks that failed since a track last played, and how many times one did. */
   private failed = new Set<string>();
-  /** The current track of a list could not be played, and play() has to load it again. */
-  private stuck = false;
+  private failures = 0;
+  /** The current track is not in the active element: play() has to load it, and go on at this position. */
+  private unloaded: { at: number } | null = null;
+  /** Where the current track starts, until the browser knows the song. */
+  private startAt: number | null = null;
+  /** The current track has only been shown, never played. */
+  private untouched = false;
   private wantPlaying = false;
   private sound = false;
   private readonly detach: (() => void)[] = [];
@@ -86,28 +127,15 @@ export class PlayerEngine<T extends EngineTrack> {
     for (const el of audio) {
       el.preload = 'auto';
       this.listen(el, 'timeupdate', () => el === this.active && this.onTimeUpdate());
-      this.listen(el, 'ended', () => el === this.active && this.advance('finished'));
+      this.listen(el, 'ended', () => el === this.active && this.onEnded());
+      this.listen(el, 'loadedmetadata', () => el === this.active && this.onMetadata());
       this.listen(el, 'play', () => el === this.active && this.events.onPlaying?.(true));
       this.listen(el, 'pause', () => el === this.active && !this.fading && this.events.onPlaying?.(false));
       // 'play' only says that it wants to; 'playing' that it does.
       this.listen(el, 'playing', () => el === this.active && this.setSound(true));
       this.listen(el, 'waiting', () => el === this.active && this.setSound(false));
       this.listen(el, 'pause', () => el === this.active && this.setSound(false));
-      this.listen(el, 'error', () => {
-        if (el !== this.active) return;
-        const t = this.queue[this.index];
-        if (t) {
-          this.failed.add(t.id);
-          this.events.onError?.(t, new Error('playback error'));
-        }
-        if (this.list && (!this.wantPlaying || this.failed.size >= GIVE_UP_AFTER)) {
-          this.leave('stopped');
-          this.pause();
-          this.stuck = true;
-          return;
-        }
-        this.advance('stopped');
-      });
+      this.listen(el, 'error', () => el === this.active && this.onError());
     }
   }
 
@@ -117,22 +145,41 @@ export class PlayerEngine<T extends EngineTrack> {
   }
 
   get current(): T | null {
-    return this.queue[this.index] ?? null;
+    return this.detour ?? this.source[this.at] ?? null;
   }
+  /** Where the source is, also while a queued track plays. */
   get currentIndex(): number {
-    return this.index;
+    return this.at;
   }
+  /** The source's tracks. */
   get tracks(): readonly T[] {
-    return this.queue;
+    return this.source;
+  }
+  /** The tracks the user queued, without the one that plays. */
+  get queued(): readonly T[] {
+    return this.ahead;
+  }
+  /** What the source plays from here on, into its next round if there is one. */
+  get following(): readonly T[] {
+    const rest = this.source.slice(this.at + 1);
+    // Of a shuffled list's next round only the first is known.
+    return this.loops ? [...rest, ...(this.order ? this.source.slice(0, 1) : this.source.slice(0, this.at + 1))] : rest;
   }
   get upcoming(): readonly T[] {
-    return this.queue.slice(this.index + 1);
+    return [...this.ahead, ...this.following];
+  }
+  get shuffled(): boolean {
+    return this.order !== null;
+  }
+  get state(): EngineState<T> {
+    const { source, order, at, detour, position } = this;
+    return { source, order, at: Math.min(at, source.length - 1), detour, queued: this.ahead, position, list: this.list };
   }
   get position(): number {
-    return this.active.currentTime || 0;
+    return this.unloaded?.at ?? (this.active.currentTime || 0);
   }
   get duration(): number {
-    const d = this.active.duration;
+    const d = this.unloaded ? NaN : this.active.duration;
     return isFinite(d) && d > 0 ? d : (this.current?.duration_seconds ?? 0);
   }
   get playing(): boolean {
@@ -143,58 +190,184 @@ export class PlayerEngine<T extends EngineTrack> {
     return this.sound && !this.active.paused;
   }
 
-  /** Whether a list has played all that is in the queue, and more of it is to come. */
+  /** Whether a list has played all that is here, and more of it is to come. */
   get waiting(): boolean {
-    return !!this.list?.more && this.index >= this.queue.length;
+    return !!this.list?.more && this.ranOut;
+  }
+  private get ranOut(): boolean {
+    return !this.detour && this.at >= this.source.length;
+  }
+  /** Whether the first track of the list follows on its last. */
+  private get loops(): boolean {
+    return this.repeat === 'all' && !!this.list && !this.list.more && this.source.length > 0;
+  }
+  /** The track after the current one, as far as it is known. */
+  private get upNext(): T | undefined {
+    return this.ahead[0] ?? this.source[this.after];
+  }
+  /** The place in the source after this one. */
+  private get after(): number {
+    return this.loops && this.at + 1 >= this.source.length ? 0 : this.at + 1;
   }
 
   /**
-   * Replaces the queue and starts at index. With `list` the tracks are a list:
-   * `more` says whether add() brings more of it. Without, they are a station.
+   * Replaces the source and starts at index; queued tracks stay. With `list`
+   * the tracks are a list: `more` says whether add() brings more of it, and
+   * `shuffled` mixes all of it. Without, they are a station.
    */
-  load(tracks: T[], index = 0, autoplay = true, list: { more: boolean } | null = null) {
+  load(tracks: T[], index = 0, autoplay = true, list: { more: boolean; shuffled?: boolean } | null = null) {
     this.stopFade();
     this.leave('replaced');
-    this.queue = [...tracks];
+    // It was queued into an empty player and never had its turn.
+    if (this.detour && this.untouched) this.ahead.unshift(this.detour);
+    this.order = list?.shuffled ? [...tracks] : null;
+    this.source = list?.shuffled ? shuffled(tracks) : [...tracks];
     this.list = list && { more: list.more };
+    this.at = index;
+    this.detour = null;
+    this.past = [];
     this.askedMore = false;
     this.failed.clear();
-    this.standbyFor = -1;
+    this.failures = 0;
+    this.standbyFor = null;
     this.standby.src = '';
-    this.start(index, autoplay);
+    const track = this.source[index];
+    if (track) this.begin(track, autoplay);
+    else this.runOut(autoplay);
+  }
+
+  /** Shows a stored queue, paused. Nothing is asked of the server until play(). */
+  restore(state: EngineState<T>) {
+    this.stopFade();
+    this.source = [...state.source];
+    this.order = state.order && [...state.order];
+    this.list = state.list && { more: state.list.more };
+    this.at = state.at;
+    this.detour = state.detour;
+    this.ahead = [...state.queued];
+    this.past = [];
+    this.show(state.position);
   }
 
   /**
-   * Adds the next tracks of a list to the end, as they are. When loading them
-   * failed, `add([], true)`: that is tried again at the next track, or when
-   * the user presses play at the end of what is loaded.
+   * Adds the next tracks of a list to the end, or mixed into what is to come
+   * when it is shuffled. When loading them failed, `more` stays true: that is
+   * tried again at the next track, or when the user presses play at the end of
+   * what is loaded.
    */
   add(tracks: T[], more: boolean) {
     const waiting = this.waiting;
-    this.queue.push(...tracks);
+    if (this.order) {
+      this.order.push(...tracks);
+      this.source = [...this.source.slice(0, this.at + 1), ...interleaved(this.source.slice(this.at + 1), shuffled(tracks))];
+    } else {
+      this.source.push(...tracks);
+    }
     this.list = { more };
     this.askedMore = false;
-    if (!waiting) this.preloadNext();
-    else if (this.index < this.queue.length) this.start(this.index, this.wantPlaying);
-    else if (more) this.pause();
-    else this.finish();
+    if (!waiting) {
+      this.grown();
+      return;
+    }
+    const next = this.source[this.at];
+    if (next) {
+      this.begin(next, this.wantPlaying);
+    } else if (more) {
+      this.pause();
+    } else {
+      this.at = this.source.length - 1;
+      this.go(this.wantPlaying);
+    }
   }
 
   /**
-   * Adds a station's next page to the end, without the tracks still queued
+   * Adds a station's next page to the end, without the tracks still to come
    * and the last RECENT_SKIP played. When that leaves nothing, the station is
    * small and plays again. Tracks that failed wait until another one plays,
    * so a station that cannot play at all ends instead of asking forever.
    */
   append(tracks: T[]) {
     const page = [...new Map(tracks.filter((t) => !this.failed.has(t.id)).map((t) => [t.id, t])).values()];
-    const skip = new Set(this.queue.slice(Math.max(0, this.index - RECENT_SKIP)).map((t) => t.id));
+    const before = this.heard();
+    const line = [...before, ...(this.current ? [this.current] : []), ...this.ahead, ...this.source.slice(this.at + 1)];
+    const skip = new Set(line.slice(Math.max(0, before.length - RECENT_SKIP)).map((t) => t.id));
     const fresh = page.filter((t) => !skip.has(t.id));
-    const waiting = this.index >= this.queue.length; // ran out of tracks
-    this.queue.push(...(fresh.length ? fresh : this.again(page)));
+    const waiting = this.ranOut;
+    this.source.push(...(fresh.length ? fresh : this.again(page, line)));
     this.askedMore = false;
-    if (waiting && this.index < this.queue.length) this.start(this.index, this.wantPlaying);
-    else this.preloadNext();
+    const next = waiting && this.source[this.at];
+    if (next) this.begin(next, this.wantPlaying);
+    else this.grown();
+  }
+
+  /** The source has more tracks, and the next one may have been missing. */
+  private grown() {
+    this.preloadNext();
+    this.events.onChange?.();
+  }
+
+  /** What played before the current track, queued ones included. */
+  private heard(): T[] {
+    const out: T[] = [];
+    const queuedAfter = (at: number) => out.push(...this.past.filter((p) => p.at === at).map((p) => p.track));
+    queuedAfter(-1);
+    this.source.slice(0, this.detour ? this.at + 1 : this.at).forEach((t, i) => {
+      out.push(t);
+      queuedAfter(i);
+    });
+    return out;
+  }
+
+  /** Queues a track behind the ones queued before, or in front of them. In an empty player it waits for play(). */
+  enqueue(tracks: T[], first = false) {
+    this.ahead = first ? [...tracks, ...this.ahead] : [...this.ahead, ...tracks];
+    if (this.current) this.changed();
+    else this.go(this.wantPlaying);
+  }
+
+  /** Takes a queued track out. */
+  dequeue(track: T) {
+    this.ahead = this.ahead.filter((t) => t !== track);
+    this.changed();
+  }
+
+  /** Puts a queued track at this place among the queued ones. */
+  move(track: T, to: number) {
+    if (!this.ahead.includes(track)) return; // it plays by now
+    const others = this.ahead.filter((t) => t !== track);
+    others.splice(to, 0, track);
+    this.ahead = others;
+    this.changed();
+  }
+
+  /** Takes every queued track out. */
+  clear() {
+    this.ahead = [];
+    this.changed();
+  }
+
+  /** Mixes what is to come of a list, or puts it back in the list's order after the current track. */
+  shuffle(on: boolean) {
+    if (!this.list || on === this.shuffled) return;
+    if (on) {
+      this.order = [...this.source];
+      this.source = [...this.source.slice(0, this.at + 1), ...shuffled(this.source.slice(this.at + 1))];
+    } else {
+      const track = this.source[this.at];
+      const at = track ? this.order!.indexOf(track) : this.at;
+      // Going back leads through the list, and to the queued tracks since its last one.
+      this.past = this.past.filter((p) => p.at === this.at).map((p) => ({ ...p, at }));
+      this.source = this.order!;
+      this.order = null;
+      this.at = at;
+    }
+    this.changed();
+  }
+
+  /** `all` is for lists only; a station goes on by itself. */
+  setRepeat(repeat: Repeat) {
+    this.repeat = repeat;
+    this.changed();
   }
 
   /**
@@ -202,13 +375,13 @@ export class PlayerEngine<T extends EngineTrack> {
    * that enough others were queued after. One always is: of n tracks, the one
    * queued longest ago has at least n - 1 after it.
    */
-  private again(page: T[]): T[] {
+  private again(page: T[], line: readonly T[]): T[] {
     const others = Math.min(RECENT_SKIP, page.length - 1);
-    const last = new Map(this.queue.map((t, i) => [t.id, i]));
+    const last = new Map(line.map((t, i) => [t.id, i]));
     const left = [...page];
     const round: T[] = [];
     while (left.length) {
-      const at = this.queue.length + round.length;
+      const at = line.length + round.length;
       const i = left.findIndex((t) => at - (last.get(t.id) ?? -Infinity) > others);
       const [track] = left.splice(Math.max(0, i), 1);
       last.set(track.id, at);
@@ -219,26 +392,29 @@ export class PlayerEngine<T extends EngineTrack> {
 
   /**
    * Drops a track (e.g. banned), wherever it is still to come, and in a list
-   * also where it was: a list can start again. Removing the current one skips it.
+   * also where it was: a list can start again. Removing the current one skips
+   * it. `only`: those of this song that it is about, such as a station's own.
    */
-  remove(id: string) {
-    const current = this.current?.id === id;
-    const next = this.queue[this.index + 1];
-    const preloaded = this.standbyFor === this.index + 1;
-    const stays = (t: T, k: number) => t.id !== id || (!this.list && k < this.index);
-    const keep = this.queue.filter(stays);
-    if (keep.length === this.queue.length) return;
+  remove(id: string, only: (track: T) => boolean = () => true) {
+    const gone = (t: T) => t.id === id && only(t);
+    const current = !!this.current && gone(this.current);
+    const stays = (t: T, i: number) => !gone(t) || (!this.list && i < this.at);
+    const keep = this.source.filter(stays);
+    const queued = this.ahead.filter((t) => !gone(t));
+    if (!current && keep.length === this.source.length && queued.length === this.ahead.length) return;
     if (current) this.leave('removed');
-    this.index = this.queue.slice(0, this.index).filter(stays).length;
-    this.queue = keep;
-    if (current) {
-      this.standbyFor = -1;
-      this.start(this.index, this.wantPlaying);
+    const place = (at: number) => this.source.slice(0, at + 1).filter(stays).length - 1;
+    this.past = this.past.filter((p) => !gone(p.track)).map((p) => ({ ...p, at: place(p.at) }));
+    this.at = this.ranOut ? keep.length : place(this.at);
+    this.source = keep;
+    this.order = this.order && this.order.filter((t) => !gone(t));
+    this.ahead = queued;
+    if (!current) {
+      this.changed();
       return;
     }
-    // The preloaded track is always the next one.
-    this.standbyFor = preloaded && this.queue[this.index + 1] === next ? this.index + 1 : -1;
-    this.preloadNext();
+    this.detour = null;
+    this.go(this.wantPlaying);
   }
 
   play() {
@@ -249,14 +425,17 @@ export class PlayerEngine<T extends EngineTrack> {
       return;
     }
     if (!this.current) return;
-    if (this.stuck) {
-      this.failed.clear();
-      this.start(this.index, true);
-      return;
-    }
+    this.untouched = false;
     this.wantPlaying = true;
+    const { unloaded } = this;
+    if (unloaded) {
+      this.failed.clear();
+      this.failures = 0;
+      this.put(this.current, unloaded.at);
+    }
     void Promise.resolve(this.active.play()).catch((e) => this.handlePlayError(e));
     this.events.onPlaying?.(true);
+    if (unloaded) this.goOn();
   }
 
   pause() {
@@ -276,18 +455,35 @@ export class PlayerEngine<T extends EngineTrack> {
     this.advance('next');
   }
 
+  /**
+   * Back to the track before, or to the start of this one when it has played
+   * for a while. A queued track that is left this way is the next one again.
+   */
   previous() {
-    if (!this.waiting && (this.position > RESTART_AFTER || this.index <= 0)) {
+    const before = this.detour ? this.at : this.at - 1; // where the source was
+    const queued = this.past.at(-1)?.at === before;
+    if (this.current && (this.position > RESTART_AFTER || (!queued && before < 0))) {
       this.seek(0);
       return;
     }
+    if (!queued && before < 0) return;
     this.stopFade();
     this.leave('previous');
-    this.start(this.index - 1, this.wantPlaying);
+    if (this.detour) this.ahead.unshift(this.detour);
+    this.at = before;
+    this.detour = queued ? this.past.pop()!.track : null;
+    this.begin(this.current!, this.wantPlaying);
   }
 
   seek(seconds: number) {
-    this.active.currentTime = Math.max(0, Math.min(seconds, this.duration || seconds));
+    const to = Math.max(0, Math.min(seconds, this.duration || seconds));
+    this.startAt = null;
+    if (this.unloaded) {
+      this.unloaded = { at: to };
+      this.events.onTime?.(to, this.duration);
+    } else {
+      this.active.currentTime = to;
+    }
   }
 
   setVolume(v: number) {
@@ -301,6 +497,7 @@ export class PlayerEngine<T extends EngineTrack> {
 
   dispose() {
     this.stopFade();
+    if (this.settling) clearTimeout(this.settling);
     this.leave('stopped');
     this.active.pause();
     this.standby.pause();
@@ -315,48 +512,123 @@ export class PlayerEngine<T extends EngineTrack> {
     }
   }
 
-  private start(index: number, autoplay: boolean) {
-    this.stuck = false;
-    if (index >= this.queue.length) {
-      if (this.list && !this.list.more) {
-        this.finish();
-        return;
-      }
-      this.index = this.queue.length;
-      this.wantPlaying = autoplay;
-      if (this.list) {
-        this.active.pause();
-        this.events.onPlaying?.(autoplay);
-      }
-      this.events.onNeedMore?.();
+  /** Goes on with what comes next. */
+  private go(autoplay: boolean) {
+    const next = this.step();
+    if (next) this.begin(next, autoplay);
+    else this.runOut(autoplay);
+  }
+
+  /** Makes what comes next the current track, and returns it: a queued one, or else the source's next. */
+  private step(): T | undefined {
+    if (this.detour) this.past.push({ track: this.detour, at: this.at });
+    this.detour = this.ahead[0] ?? null;
+    if (this.detour) {
+      const { id } = this.detour;
+      this.ahead = this.ahead.slice(1);
+      this.at = Math.min(this.at, this.source.length - 1);
+      // A station brings its songs back by itself, so this one has had its turn.
+      if (!this.list) this.source = this.source.filter((t, i) => i <= this.at || t.id !== id);
+      return this.detour;
+    }
+    const n = this.after;
+    if (n <= this.at) this.newRound();
+    this.at = n;
+    return this.source[n];
+  }
+
+  /** The list starts again: without the queued tracks, and in a new order when it is shuffled. */
+  private newRound() {
+    this.past = [];
+    if (this.order) this.source = [...this.source.slice(0, 1), ...shuffled(this.source.slice(1))];
+  }
+
+  /** Plays or shows the current track from its start. */
+  private begin(track: T, autoplay: boolean) {
+    if (this.unloaded && !autoplay) {
+      this.show(0); // still nothing the user wants to hear
       return;
     }
-    this.index = Math.max(0, index);
-    const track = this.queue[this.index];
-    if (this.standbyFor === this.index) {
+    if (this.standbyFor === track) {
+      this.unloaded = null;
+      this.startAt = null;
       this.swap();
+      this.active.volume = this.volume;
     } else {
-      this.active.pause();
-      this.active.src = this.urlFor(track);
-      this.active.currentTime = 0;
+      this.put(track, 0);
     }
-    this.active.volume = this.volume;
-    this.standbyFor = -1;
-    this.events.onTrack?.(track, this.index);
+    this.standbyFor = null;
+    this.untouched = !autoplay;
+    this.events.onTrack?.(track, this.at);
     if (autoplay) this.play();
+    this.goOn();
+    this.events.onChange?.();
+  }
+
+  /** Shows the current track paused at this position; play() loads it. */
+  private show(position: number) {
+    this.wantPlaying = false;
+    this.unloaded = { at: position };
+    this.untouched = position === 0;
+    this.standbyFor = null;
+    if (this.current) this.events.onTrack?.(this.current, this.at);
+    this.events.onTime?.(position, this.duration);
+    this.events.onChange?.();
+  }
+
+  /** Loads a track into the active element, to start at this position. */
+  private put(track: T, position: number) {
+    this.unloaded = null;
+    this.active.pause();
+    this.active.src = this.urlFor(track);
+    this.active.currentTime = position;
+    this.active.volume = this.volume;
+    // Not every browser keeps a position it was given before it knows the song.
+    this.startAt = position || null;
+  }
+
+  private onMetadata() {
+    if (this.startAt !== null && Math.abs(this.active.currentTime - this.startAt) > 1) this.active.currentTime = this.startAt;
+    this.startAt = null;
+  }
+
+  /** Gets what follows ready. */
+  private goOn() {
     this.preloadNext();
     this.checkMore();
+  }
+
+  /** The source has no track to go on with now. */
+  private runOut(autoplay: boolean) {
+    if (this.list && !this.list.more) {
+      this.finish();
+      return;
+    }
+    this.at = this.source.length;
+    this.wantPlaying = autoplay;
+    if (this.list) {
+      this.active.pause();
+      this.events.onPlaying?.(autoplay);
+    }
+    this.events.onNeedMore?.();
+    this.events.onChange?.();
   }
 
   /** The list is over: back to its first track, which waits for play(). */
   private finish() {
     this.wantPlaying = false;
-    this.standbyFor = -1;
-    if (this.queue.length) {
-      this.start(0, false);
+    this.standbyFor = null;
+    this.detour = null;
+    this.newRound();
+    const [first] = this.source;
+    this.at = first ? 0 : -1;
+    if (first) {
+      this.begin(first, false);
     } else {
-      this.index = -1;
+      this.unloaded = null;
       this.active.pause();
+      this.events.onChange?.();
+      if (this.failures) this.events.onGiveUp?.();
     }
     this.events.onPlaying?.(false);
   }
@@ -367,9 +639,38 @@ export class PlayerEngine<T extends EngineTrack> {
   }
 
   private advance(reason: EndReason) {
-    if (this.index >= this.queue.length) return;
+    if (this.ranOut) return;
     this.leave(reason);
-    this.start(this.index + 1, this.wantPlaying);
+    this.go(this.wantPlaying);
+  }
+
+  private onEnded() {
+    const track = this.current;
+    if (this.repeat !== 'one' || !track) {
+      this.advance('finished');
+      return;
+    }
+    this.leave('finished');
+    this.active.currentTime = 0;
+    this.events.onTrack?.(track, this.at);
+    this.play();
+  }
+
+  private onError() {
+    const track = this.current;
+    if (!track || this.unloaded) return;
+    const tried = this.failures > 0;
+    this.failed.add(track.id);
+    this.failures++;
+    this.events.onError?.(track, new Error('playback error'));
+    if (this.list && (!this.wantPlaying || this.failures >= GIVE_UP_AFTER)) {
+      this.leave('stopped');
+      this.pause();
+      this.unloaded = { at: 0 };
+      if (tried) this.events.onGiveUp?.();
+      return;
+    }
+    this.advance('stopped');
   }
 
   private leave(reason: EndReason) {
@@ -382,20 +683,34 @@ export class PlayerEngine<T extends EngineTrack> {
     this.events.onSound?.(on);
   }
 
+  /**
+   * The queue changed, so another track may be next. That one is loaded at
+   * once, unless there was a change just before: then when they are over.
+   */
+  private changed() {
+    if (this.settling) clearTimeout(this.settling);
+    else this.preloadNext();
+    this.settling = setTimeout(() => {
+      this.settling = null;
+      this.preloadNext();
+    }, PRELOAD_AFTER * 1000);
+    this.events.onChange?.();
+  }
+
   /** `now`: also when a list's track has only just started. */
   private preloadNext(now = false) {
-    const n = this.index + 1;
-    if (n >= this.queue.length || this.standbyFor === n || this.fading) return;
+    const next = this.upNext;
+    if (!next || !this.current || this.standbyFor === next || this.fading || this.unloaded) return;
     if (this.list && !now && this.position < PRELOAD_AFTER) return;
     this.standby.pause();
-    this.standby.src = this.urlFor(this.queue[n]);
+    this.standby.src = this.urlFor(next);
     this.standby.load();
-    this.standbyFor = n;
+    this.standbyFor = next;
   }
 
   private checkMore() {
     if (this.list && !this.list.more) return;
-    if (!this.askedMore && this.queue.length - this.index - 1 <= LOOKAHEAD) {
+    if (!this.askedMore && this.source.length - this.at - 1 <= LOOKAHEAD) {
       this.askedMore = true;
       this.events.onNeedMore?.();
     }
@@ -404,19 +719,19 @@ export class PlayerEngine<T extends EngineTrack> {
   private onTimeUpdate() {
     const pos = this.position;
     const dur = this.duration;
-    if (pos > 0) this.failed.clear();
+    if (pos > 0) {
+      this.failed.clear();
+      this.failures = 0;
+    }
     this.events.onTime?.(pos, dur);
-    if (this.list) this.preloadNext();
-    if (this.crossfade > 0 && !this.fading && dur > 0 && this.wantPlaying) {
-      const n = this.index + 1;
-      if (dur - pos <= this.crossfade && n < this.queue.length && dur > this.crossfade * 2) {
-        this.startFade(n);
-      }
+    if (!this.settling) this.preloadNext();
+    if (this.crossfade > 0 && this.repeat !== 'one' && !this.fading && dur > 0 && this.wantPlaying) {
+      if (dur - pos <= this.crossfade && this.upNext && dur > this.crossfade * 2) this.startFade();
     }
   }
 
-  private startFade(n: number) {
-    if (this.standbyFor !== n) this.preloadNext(true);
+  private startFade() {
+    this.preloadNext(true);
     const from = this.active;
     const to = this.standby;
     const steps = Math.max(1, Math.round((this.crossfade * 1000) / RAMP_STEP_MS));
@@ -425,10 +740,11 @@ export class PlayerEngine<T extends EngineTrack> {
     void Promise.resolve(to.play()).catch((e) => this.handlePlayError(e));
     this.leave('finished');
     // The incoming track is now the current one.
+    const track = this.step()!;
     [this.active, this.standby] = [to, from];
-    this.index = n;
-    this.standbyFor = -1;
-    this.events.onTrack?.(this.queue[n], n);
+    this.standbyFor = null;
+    this.startAt = null;
+    this.events.onTrack?.(track, this.at);
     this.fading = setInterval(() => {
       step++;
       const k = Math.min(1, step / steps);
@@ -441,6 +757,7 @@ export class PlayerEngine<T extends EngineTrack> {
       }
     }, RAMP_STEP_MS);
     this.checkMore();
+    this.events.onChange?.();
   }
 
   private stopFade() {

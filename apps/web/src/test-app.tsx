@@ -1,9 +1,9 @@
 import { vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '@/lib/auth';
-import type { Playlist, Station } from '@/api/types';
+import type { Playlist, Station, Track } from '@/api/types';
 import { AppRoutes } from './App';
 
 /** The whole app on a fake server, for tests of its pages. */
@@ -108,3 +108,32 @@ export class TestAudio extends EventTarget {
     this.dispatchEvent(new Event('pause'));
   }
 }
+
+/** Songs, and a server that has them in lists. */
+export const oxia = { id: 'a1', name: 'Oxia' };
+export const song = (id: string, extra: Partial<Track> = {}): Track => ({ id, title: `Title ${id}`, artist: 'Oxia', artists: [oxia], duration_seconds: 321, liked: false, banned: false, ...extra });
+export const songs = (prefix: string, n: number, from = 0) => Array.from({ length: n }, (_, i) => song(`${prefix}${i + from}`));
+
+/** Answers a list in pages, as the server does. */
+export const paged = <T,>(name: string, rows: () => T[], defaultLimit = 100): Handler => (_body, url) => {
+  const limit = Math.min(200, Number(url.searchParams.get('limit') ?? defaultLimit));
+  const offset = Number(url.searchParams.get('offset') ?? 0);
+  return { [name]: rows().slice(offset, offset + limit), total: rows().length };
+};
+
+export const playing = () => TestAudio.all.find((a) => !a.paused);
+/** The song that plays, by the audio element. */
+export const now = () => /stream\/([^?]+)/.exec(playing()?.src ?? '')?.[1];
+/** The playing song plays to its end. */
+export const finish = () => act(() => void playing()!.dispatchEvent(new Event('ended')));
+export const at = (seconds: number) =>
+  act(() => {
+    const audio = playing()!;
+    audio.duration = 321;
+    audio.currentTime = seconds;
+    audio.dispatchEvent(new Event('playing'));
+    audio.dispatchEvent(new Event('timeupdate'));
+  });
+export const main = () => screen.getByRole('main');
+export const bar = () => document.querySelector<HTMLElement>('[aria-label="Player"]')!;
+export const settle = () => act(() => new Promise((r) => setTimeout(r, 30)));

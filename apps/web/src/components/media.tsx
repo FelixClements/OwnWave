@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
 import { Ban, EyeOff, Heart, Sparkle } from 'lucide-react';
@@ -7,6 +7,8 @@ import { FALLBACK, imageColor, nameColor, rgb, type Rgb } from '@/lib/color';
 import { formatDuration, plural } from '@/lib/format';
 import { useGenreNames } from '@/lib/queries';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
+import type { PlayerSong, Source } from '@/player/source';
+import { HOLDABLE, MenuButton, useMenuPress, useSongMenu, type MenuAnchor } from './song-menu';
 import { Art, Equalizer, IconButton, PlayButton } from './ui';
 
 export const stationCover = (id: string) => `/api/stations/${encodeURIComponent(id)}/cover`;
@@ -137,22 +139,109 @@ export function HeroBody({ color, children }: { color: Rgb; children: ReactNode 
   );
 }
 
-/** A station's queue or any list of tracks. */
+type StationTrack = Track & Pick<QueueTrack, 'similar'>;
+/** What the buttons of a row do. */
+type TrackActions = { onLike: (t: StationTrack) => void; onBan: (t: StationTrack) => void; onHide: (t: StationTrack) => void; onMenu: (t: StationTrack, anchor: MenuAnchor) => void };
+
+const TrackRow = memo(function TrackRow({
+  track: t,
+  n,
+  mark,
+  liked,
+  hides,
+  onLike,
+  onBan,
+  onHide,
+  onMenu,
+}: TrackActions & { track: StationTrack; n: number; mark?: 'playing' | 'paused'; liked: boolean; hides: boolean }) {
+  const open = (anchor: MenuAnchor) => onMenu(t, anchor);
+  const { button, handlers } = useMenuPress(open);
+  return (
+    <div
+      role="row"
+      {...handlers}
+      aria-current={mark ? true : undefined}
+      className={clsx(
+        'group grid grid-cols-[2rem_1fr_auto] items-center gap-4 rounded-md px-4 py-2 hover:bg-raised/70 md:grid-cols-[2rem_minmax(0,4fr)_minmax(0,3fr)_5rem_auto]',
+        mark && 'bg-raised/50',
+        HOLDABLE,
+      )}
+    >
+      <span role="cell" className="tabular-nums text-muted">
+        {mark ? <Equalizer paused={mark === 'paused'} /> : n}
+      </span>
+      <span role="cell" className="flex min-w-0 items-center gap-3">
+        <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" rounded="md" />
+        <span className="min-w-0 flex-1">
+          <span className={clsx('block truncate font-medium', mark ? 'text-accent' : 'text-ink')}>{t.title}</span>
+          <span className="block truncate text-[13px] text-muted">
+            <ArtistLinks artists={t.artists} text={t.artist} />
+          </span>
+        </span>
+        {t.similar && (
+          <span className="flex shrink-0 items-center gap-1 text-[12px] text-muted" title="Similar song">
+            <Sparkle className="h-3.5 w-3.5" aria-hidden />
+            <span className="sr-only sm:not-sr-only">Similar</span>
+          </span>
+        )}
+      </span>
+      <span role="cell" className="hidden truncate text-muted md:block">
+        {t.album}
+      </span>
+      <span role="cell" className="hidden text-right tabular-nums text-muted md:block">
+        {formatDuration(t.duration_seconds)}
+      </span>
+      <span role="cell" className="flex items-center gap-0.5">
+        <IconButton label={liked ? `Unlike ${t.title}` : `Like ${t.title}`} active={liked} size="sm" onClick={() => onLike(t)}>
+          <Heart className="h-4 w-4" fill={liked ? 'currentColor' : 'none'} />
+        </IconButton>
+        {/* A phone has these two in the menu only. */}
+        {hides && (
+          <IconButton label={`Not in this station: ${t.title}`} size="sm" className="hidden opacity-0 focus:opacity-100 group-hover:opacity-100 md:inline-flex" onClick={() => onHide(t)}>
+            <EyeOff className="h-4 w-4" />
+          </IconButton>
+        )}
+        <IconButton label={`Never play ${t.title}`} size="sm" className="hidden opacity-0 focus:opacity-100 group-hover:opacity-100 md:inline-flex" onClick={() => onBan(t)}>
+          <Ban className="h-4 w-4" />
+        </IconButton>
+        <MenuButton button={button} title={t.title} onOpen={open} />
+      </span>
+    </div>
+  );
+});
+
+/** A station's queue. Songs the user queued from elsewhere can be among them. */
 export function TrackList({
   tracks,
-  startIndex = 1,
-  showActions = true,
+  source,
   empty,
   onHide,
 }: {
-  tracks: readonly (Track & Pick<QueueTrack, 'similar'>)[];
-  startIndex?: number;
-  showActions?: boolean;
+  tracks: readonly StationTrack[];
+  /** The station. */
+  source: Source;
   empty?: ReactNode;
-  /** Offers "Not in this station" on each row. */
-  onHide?: (track: Track) => void;
+  /** "Not in this station", for the station's own songs. */
+  onHide: (track: StationTrack) => void;
 }) {
   const player = usePlayer();
+  const showMenu = useSongMenu();
+  const fromOf = (t: StationTrack) => ('from' in t ? (t as PlayerSong).from : source);
+  // Rows keep the same functions, so they are only drawn again when they change.
+  const actions: TrackActions = {
+    onLike: player.like,
+    onBan: player.ban,
+    onHide,
+    onMenu: (song, anchor) => showMenu({ title: song.title, song, from: fromOf(song) }, anchor),
+  };
+  const latest = useRef(actions);
+  latest.current = actions;
+  const [stable] = useState<TrackActions>(() => ({
+    onLike: (t) => latest.current.onLike(t),
+    onBan: (t) => latest.current.onBan(t),
+    onHide: (t) => latest.current.onHide(t),
+    onMenu: (t, anchor) => latest.current.onMenu(t, anchor),
+  }));
   if (!tracks.length) return <>{empty}</>;
   // A small station's list can hold the playing track again further down.
   const playing = tracks.findIndex((t) => t.id === player.track?.id);
@@ -166,72 +255,17 @@ export function TrackList({
         <span role="columnheader" className="sr-only">Actions</span>
       </div>
       <div className="mt-2">
-        {tracks.map((t, i) => {
-          const current = i === playing;
-          return (
-            <div
-              role="row"
-              key={`${t.id}-${i}`}
-              aria-current={current || undefined}
-              className={clsx(
-                'group grid grid-cols-[2rem_1fr_auto] items-center gap-4 rounded-md px-4 py-2 hover:bg-raised/70 md:grid-cols-[2rem_minmax(0,4fr)_minmax(0,3fr)_5rem_auto]',
-                current && 'bg-raised/50',
-              )}
-            >
-              <span role="cell" className="tabular-nums text-muted">
-                {current ? <Equalizer paused={!player.playing} /> : i + startIndex}
-              </span>
-              <span role="cell" className="flex min-w-0 items-center gap-3">
-                <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" rounded="md" />
-                <span className="min-w-0 flex-1">
-                  <span className={clsx('block truncate font-medium', current ? 'text-accent' : 'text-ink')}>{t.title}</span>
-                  <span className="block truncate text-[13px] text-muted">
-                    <ArtistLinks artists={t.artists} text={t.artist} />
-                  </span>
-                </span>
-                {t.similar && (
-                  <span className="flex shrink-0 items-center gap-1 text-[12px] text-muted" title="Similar song">
-                    <Sparkle className="h-3.5 w-3.5" aria-hidden />
-                    <span className="sr-only sm:not-sr-only">Similar</span>
-                  </span>
-                )}
-              </span>
-              <span role="cell" className="hidden truncate text-muted md:block">
-                {t.album}
-              </span>
-              <span role="cell" className="hidden text-right tabular-nums text-muted md:block">
-                {formatDuration(t.duration_seconds)}
-              </span>
-              <span role="cell" className="flex items-center gap-0.5">
-                {showActions && (
-                  <>
-                    <IconButton label={player.liked(t) ? `Unlike ${t.title}` : `Like ${t.title}`} active={player.liked(t)} size="sm" onClick={() => player.like(t)}>
-                      <Heart className="h-4 w-4" fill={player.liked(t) ? 'currentColor' : 'none'} />
-                    </IconButton>
-                    {onHide && (
-                      <IconButton
-                        label={`Not in this station: ${t.title}`}
-                        size="sm"
-                        className="opacity-0 focus:opacity-100 group-hover:opacity-100"
-                        onClick={() => onHide(t)}
-                      >
-                        <EyeOff className="h-4 w-4" />
-                      </IconButton>
-                    )}
-                    <IconButton
-                      label={`Never play ${t.title}`}
-                      size="sm"
-                      className="opacity-0 focus:opacity-100 group-hover:opacity-100"
-                      onClick={() => player.ban(t)}
-                    >
-                      <Ban className="h-4 w-4" />
-                    </IconButton>
-                  </>
-                )}
-              </span>
-            </div>
-          );
-        })}
+        {tracks.map((t, i) => (
+          <TrackRow
+            key={`${t.id}-${i}`}
+            track={t}
+            n={i + 1}
+            mark={i === playing ? (player.playing ? 'playing' : 'paused') : undefined}
+            liked={player.liked(t)}
+            hides={fromOf(t).href === source.href}
+            {...stable}
+          />
+        ))}
       </div>
     </div>
   );

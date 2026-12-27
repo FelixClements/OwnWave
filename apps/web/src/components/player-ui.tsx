@@ -1,13 +1,16 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
-import { Ban, EyeOff, ChevronDown, Heart, ListMusic, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { Ban, EyeOff, ChevronDown, Heart, ListMusic, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { formatDuration } from '@/lib/format';
 import { QUALITY_LABELS, streamQuality, updateSettings, useSettings } from '@/lib/settings';
 import { rgb } from '@/lib/color';
 import { coverUrl, usePlaybackTime, usePlayer } from '@/player/PlayerProvider';
+import type { Repeat as RepeatMode } from '@/player/engine';
 import type { Source } from '@/player/source';
 import { ArtistLinks, useArtColor } from './media';
+import { MenuButton, useSongMenu } from './song-menu';
+import { UpNext } from './up-next';
 import { Art, IconButton, PauseGlyph, PlayGlyph } from './ui';
 
 /** A range input styled as a thin bar that fills with the accent colour. */
@@ -40,11 +43,37 @@ function Seek({ compact }: { compact?: boolean }) {
   );
 }
 
+export const REPEAT_LABELS: Record<RepeatMode, string> = { off: 'Repeat off', all: 'Repeat all', one: 'Repeat one' };
+
+/** For lists only: a station has its own order. */
+function ShuffleButton({ className }: { className: string }) {
+  const p = usePlayer();
+  // Keeps the other buttons in the middle.
+  if (!p.list) return <span className="w-9" />;
+  return (
+    <IconButton label="Shuffle" aria-pressed={p.shuffled} active={p.shuffled} onClick={() => p.setShuffle(!p.shuffled)}>
+      <Shuffle className={className} />
+    </IconButton>
+  );
+}
+
+function RepeatButton({ className }: { className: string }) {
+  const p = usePlayer();
+  const Icon = p.repeat === 'one' ? Repeat1 : Repeat;
+  return (
+    <IconButton label={REPEAT_LABELS[p.repeat]} active={p.repeat !== 'off'} onClick={p.nextRepeat} disabled={!p.track}>
+      <Icon className={className} />
+    </IconButton>
+  );
+}
+
 function Controls({ big }: { big?: boolean }) {
   const p = usePlayer();
   const disabled = !p.track && !p.source;
+  const small = big ? 'h-5 w-5' : 'h-4 w-4';
   return (
-    <div className={clsx('flex items-center justify-center', big ? 'gap-8' : 'gap-4')}>
+    <div className={clsx('flex items-center justify-center', big ? 'gap-4 sm:gap-8' : 'gap-4')}>
+      <ShuffleButton className={small} />
       <IconButton label="Previous" onClick={p.previous} disabled={!p.track}>
         <SkipBack className={big ? 'h-7 w-7' : 'h-5 w-5'} fill="currentColor" />
       </IconButton>
@@ -63,6 +92,7 @@ function Controls({ big }: { big?: boolean }) {
       <IconButton label="Next" onClick={p.next} disabled={!p.track}>
         <SkipForward className={big ? 'h-7 w-7' : 'h-5 w-5'} fill="currentColor" />
       </IconButton>
+      <RepeatButton className={small} />
     </div>
   );
 }
@@ -91,6 +121,14 @@ function LikeButton({ size = 'md' }: { size?: 'sm' | 'md' }) {
   );
 }
 
+/** The song menu of the playing song. */
+function SongMenuButton() {
+  const { track } = usePlayer();
+  const showMenu = useSongMenu();
+  if (!track) return null;
+  return <MenuButton title={track.title} onOpen={(anchor) => showMenu({ title: track.title, song: track, from: track.from }, anchor)} />;
+}
+
 /** Bottom bar: desktop player, or a mini player on phones. */
 export function PlayerBar() {
   const p = usePlayer();
@@ -113,6 +151,7 @@ export function PlayerBar() {
                 </div>
               </div>
               <LikeButton />
+              <SongMenuButton />
             </>
           ) : (
             <div className="text-sm text-muted">{p.error?.message ?? (p.station ? 'Loading station…' : p.source ? 'Loading songs…' : 'Pick a station or a song to start listening')}</div>
@@ -197,11 +236,14 @@ export function NowPlaying() {
   }, [p]);
 
   if (!p.expanded || !t) return null;
+  // A queued song is not from what plays around it.
+  const from = t.queued ? t.from : p.source;
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Now playing"
+      data-player
       className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-base"
       style={{ backgroundImage: `linear-gradient(to bottom, ${rgb(color)}, ${rgb(color, 0.4)} 45%, #0d0d0f 90%)` }}
     >
@@ -210,11 +252,11 @@ export function NowPlaying() {
           <ChevronDown className="h-6 w-6" />
         </IconButton>
         <div className="min-w-0 text-center">
-          {p.source && (
+          {from && (
             <>
-              <div className="text-[11px] uppercase tracking-widest text-ink/70">{PLAYING_FROM[p.source.type]}</div>
-              <Link to={p.source.href} onClick={() => p.setExpanded(false)} className="block truncate text-sm font-bold hover:underline">
-                {p.source.name}
+              <div className="text-[11px] uppercase tracking-widest text-ink/70">{t.queued ? 'You queued this from' : PLAYING_FROM[from.type]}</div>
+              <Link to={from.href} onClick={() => p.setExpanded(false)} className="block truncate text-sm font-bold hover:underline">
+                {from.name}
               </Link>
             </>
           )}
@@ -241,6 +283,7 @@ export function NowPlaying() {
               <Ban className="h-5 w-5" />
             </IconButton>
             <LikeButton />
+            <SongMenuButton />
           </div>
           <div className="mt-4">
             <Seek compact />
@@ -249,24 +292,7 @@ export function NowPlaying() {
             <Controls big />
           </div>
         </div>
-        <div className="min-w-0 self-stretch rounded-xl bg-black/25 p-4 md:max-h-[75vh] md:overflow-y-auto">
-          <h3 className="mb-3 font-bold">Up next</h3>
-          {p.upcoming.length === 0 && <p className="text-sm text-muted">{p.more ? 'More tracks load as you listen.' : 'This is the last song.'}</p>}
-          <ol className="space-y-1">
-            {p.upcoming.slice(0, 30).map((u, i) => (
-              <li key={`${u.id}-${i}`} className="flex items-center gap-3 rounded-md p-2 hover:bg-white/5">
-                <Art src={coverUrl(u.id)} name={u.album || u.title} className="h-10 w-10" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium">{u.title}</div>
-                  <div className="truncate text-[12px] text-muted">
-                    <ArtistLinks artists={u.artists} text={u.artist} onNavigate={() => p.setExpanded(false)} />
-                  </div>
-                </div>
-                <span className="text-[12px] tabular-nums text-muted">{formatDuration(u.duration_seconds)}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
+        <UpNext />
       </div>
     </div>
   );

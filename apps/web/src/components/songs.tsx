@@ -5,6 +5,7 @@ import type { Track } from '@/api/types';
 import type { useSongPages } from '@/lib/queries';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
 import { playingRow, type SongList } from '@/player/source';
+import { HOLDABLE, MenuButton, useMenuPress, useSongMenu, type MenuAnchor } from './song-menu';
 import { Art, Button, Equalizer, ErrorText, PauseGlyph, PlayGlyph, Spinner } from './ui';
 
 /** How a row shows that its song is the playing one. */
@@ -16,10 +17,11 @@ export type Mark = 'playing' | 'paused' | undefined;
  */
 export function useSongList(list: SongList, { only = false }: { only?: boolean } = {}) {
   const player = usePlayer();
+  const showMenu = useSongMenu();
   const { href } = list.source;
   const row = playingRow(list.songs, href, player.track);
-  /** This list's queue is in the player, and not another one with the same song. */
-  const active = player.track?.from.href === href;
+  /** The row itself plays, and not the same song from another list or from the queue. */
+  const active = player.track?.from.href === href && !player.track.queued;
   const mark: Mark = player.playing ? 'playing' : 'paused';
 
   // Rows keep the same function, so they are only drawn again when they change.
@@ -28,24 +30,30 @@ export function useSongList(list: SongList, { only = false }: { only?: boolean }
     else if (only) void player.playList({ ...list, songs: list.songs.filter((s) => s.key === key) });
     else void player.playList(list, { from: key });
   };
-  const latest = useRef(press);
-  latest.current = press;
+  const menu = (key: string, anchor: MenuAnchor) => {
+    const song = list.songs.find((s) => s.key === key);
+    if (song) showMenu({ title: song.title, song, from: list.source }, anchor);
+  };
+  const latest = useRef({ press, menu });
+  latest.current = { press, menu };
   return {
     active,
     markOf: (key: string): Mark => (key === row ? mark : undefined),
     /** Whether a press on this row pauses its song. */
     pauses: (key: string) => active && player.playing && key === row,
-    onPlay: useCallback((key: string) => latest.current(key), []),
+    onPlay: useCallback((key: string) => latest.current.press(key), []),
+    onMenu: useCallback((key: string, anchor: MenuAnchor) => latest.current.menu(key, anchor), []),
   };
 }
 
 /** What a row of a list is given. */
-export type RowState = { mark: Mark; pauses: boolean; onPlay?: (key: string) => void };
+export type RowState = { mark: Mark; pauses: boolean; onPlay?: (key: string) => void; onMenu?: (key: string, anchor: MenuAnchor) => void };
 
 /**
  * A row that plays its song wherever it is pressed. The button lies under the
  * row's content, so links and other buttons in the row stay on their own.
- * Without `onPlay` the row only shows the song.
+ * Without `onPlay` the row only shows the song. With `onMenu` it has the song
+ * menu: by its button, a right click or a long press.
  */
 export function SongRow({
   as: Tag = 'div',
@@ -53,12 +61,19 @@ export function SongRow({
   mark,
   pauses,
   onPlay,
+  onMenu,
   className,
   children,
 }: RowState & { as?: 'div' | 'li'; song: Pick<Track, 'title' | 'artist'> & { key: string }; className?: string; children: ReactNode }) {
   const name = song.artist ? `${song.title} by ${song.artist}` : song.title;
+  const open = onMenu && ((anchor: MenuAnchor) => onMenu(song.key, anchor));
+  const { button, handlers } = useMenuPress(open);
   return (
-    <Tag aria-current={mark ? 'true' : undefined} className={clsx('group relative rounded-md hover:bg-raised/70', mark && 'bg-raised/50')}>
+    <Tag
+      {...handlers}
+      aria-current={mark ? 'true' : undefined}
+      className={clsx('group relative flex items-center rounded-md hover:bg-raised/70', mark && 'bg-raised/50', onMenu && HOLDABLE)}
+    >
       {onPlay && (
         <button
           type="button"
@@ -69,12 +84,14 @@ export function SongRow({
       )}
       <div
         className={clsx(
+          'min-w-0 flex-1',
           className,
           onPlay && 'pointer-events-none relative [&_[title]]:pointer-events-auto [&_a]:pointer-events-auto [&_button]:pointer-events-auto',
         )}
       >
         {children}
       </div>
+      {open && <MenuButton button={button} title={song.title} onOpen={open} className="relative mr-2" />}
     </Tag>
   );
 }
@@ -109,7 +126,8 @@ export function SongArt({ id, name, mark, pauses, onPlay }: RowState & { id: str
 export function ListButtons({ list, what, primary }: { list: SongList; what: string; primary?: boolean }) {
   const player = usePlayer();
   const { href } = list.source;
-  const active = player.track?.from.href === href;
+  // Also while a queued song plays: this list goes on after it.
+  const active = !!player.track && player.current?.href === href;
   const pauses = active && player.playing;
   const loading = player.loading && player.source?.href === href;
   return (

@@ -333,6 +333,15 @@ export const feedbackPages = (feedback: Feedback): SongPages => ({
     })),
 });
 
+/** The pages with this query key, as a stored queue remembers them. */
+export function songPages(key: readonly unknown[]): SongPages | undefined {
+  const [name, of] = key;
+  if (name === 'tracks' && typeof of === 'string') return trackPages(of);
+  if (name === 'feedback' && (of === 'like' || of === 'ban')) return feedbackPages(of);
+  if (name === 'history') return historyPages;
+  return undefined;
+}
+
 /** An artist with their songs by release, and the user's station of them. */
 export const useArtist = (id: string | undefined) =>
   useQuery({

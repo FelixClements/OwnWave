@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { Pencil, RefreshCw, Sparkle, Sparkles, Trash2 } from 'lucide-react';
-import type { CreditedArtist } from '@/api/types';
+import type { CreditedArtist, Station } from '@/api/types';
 import { useAuth } from '@/lib/auth';
 import { plural } from '@/lib/format';
 import { useArtist, useDeleteStation, useHiddenTracks, useHideTrack, usePlaylists, useQueue, useSaveStation, useStation } from '@/lib/queries';
 import { usePlayer } from '@/player/PlayerProvider';
-import { stationSource } from '@/player/source';
+import { stationSource, type PlayerSong } from '@/player/source';
+import { useSongMenu } from '@/components/song-menu';
+import { SongRow } from '@/components/songs';
 import { ArtistLinks, HeroBody, HeroHeader, TrackList, stationCover, useArtColor, useStationGenreLabel } from '@/components/media';
 import { StationEditor } from '@/components/StationEditor';
 import { Art, Button, Empty, ErrorText, IconButton, PlayButton, Spinner } from '@/components/ui';
@@ -16,17 +18,27 @@ import { Art, Button, Empty, ErrorText, IconButton, PlayButton, Spinner } from '
 const PREVIEW_TRACKS = 100;
 
 /** What the user took off this station, to bring back. */
-function HiddenTracks({ stationId }: { stationId: string }) {
+function HiddenTracks({ station }: { station: Station }) {
+  const stationId = station.id;
+  const showMenu = useSongMenu();
   const hidden = useHiddenTracks(stationId);
   const restore = useHideTrack();
-  const { track } = usePlayer();
+  const { track, playing } = usePlayer();
   if (!hidden.data?.length) return null;
   return (
     <details className="mt-8">
       <summary className="cursor-pointer text-sm font-semibold text-muted">Hidden on this station ({hidden.data.length})</summary>
       <ul className="mt-2">
         {hidden.data.map((t) => (
-          <li key={t.track_id} aria-current={t.track_id === track?.id ? 'true' : undefined} className="flex items-center gap-3 rounded-md px-4 py-2 text-sm hover:bg-raised/70">
+          <SongRow
+            key={t.track_id}
+            as="li"
+            song={{ ...t, key: t.track_id }}
+            mark={t.track_id !== track?.id ? undefined : playing ? 'playing' : 'paused'}
+            pauses={false}
+            onMenu={(_key, anchor) => showMenu({ title: t.title, song: { ...t, id: t.track_id }, from: stationSource(station), hidden: true }, anchor)}
+            className="flex items-center gap-3 px-4 py-2 text-sm"
+          >
             <span className="min-w-0 flex-1 truncate">
               <span className={clsx('font-medium', t.track_id === track?.id && 'text-accent')}>{t.title}</span>
               <span className="text-muted">
@@ -37,7 +49,7 @@ function HiddenTracks({ stationId }: { stationId: string }) {
             <Button size="sm" disabled={restore.isPending} onClick={() => restore.mutate({ stationId, trackId: t.track_id, restore: true })}>
               Bring back
             </Button>
-          </li>
+          </SongRow>
         ))}
       </ul>
       <ErrorText error={restore.error} />
@@ -81,8 +93,9 @@ export function StationPage() {
   const names = s.all_playlists ? [] : s.playlist_ids.map((pid) => playlists.find((p) => p.id === pid)).filter(Boolean);
   // While it is still loading, the player has the songs of what played before.
   const loading = active ? player.loading : preview.isLoading;
-  const tracks = !active ? (preview.data ?? []) : loading ? [] : [...(player.track ? [player.track] : []), ...player.upcoming];
-  const shown = Math.min(tracks.length, PREVIEW_TRACKS);
+  const tracks = !active ? (preview.data ?? []) : loading ? [] : [...(player.track ? [player.track] : []), ...player.queued, ...player.upcoming];
+  // Not counting what the user queued from elsewhere.
+  const shown = Math.min(tracks.filter((t) => !('queued' in t)).length, PREVIEW_TRACKS);
 
   return (
     <>
@@ -207,7 +220,8 @@ export function StationPage() {
         ) : (
           <TrackList
             tracks={tracks.slice(0, PREVIEW_TRACKS)}
-            onHide={(t) => (active ? player.hide(t) : hide.mutate({ stationId: s.id, trackId: t.id }))}
+            source={stationSource(s)}
+            onHide={(t) => (active ? player.hide(t as PlayerSong) : hide.mutate({ stationId: s.id, trackId: t.id }))}
             empty={
               s.artist ? (
                 <EmptyArtistStation artist={s.artist} />
@@ -222,7 +236,7 @@ export function StationPage() {
           />
         )}
         <ErrorText error={hide.error} />
-        <HiddenTracks stationId={s.id} />
+        <HiddenTracks station={s} />
       </HeroBody>
       <StationEditor open={editing} onClose={() => setEditing(false)} station={s} />
     </>

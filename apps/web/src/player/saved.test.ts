@@ -1,0 +1,87 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { saveQueue, savedQueue, type SavedQueue, type SavedSong } from './saved';
+import type { Source } from './source';
+
+const LIBRARY: Source = { type: 'library', name: 'All tracks', href: '/library' };
+const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+const song = (i: number): SavedSong => ({
+  id: uuid(i),
+  key: uuid(i),
+  title: `A title of a usual length ${i}`,
+  artist: 'Some Artist',
+  artists: [{ id: uuid(7), name: 'Some Artist' }],
+  album: 'The Name of an Album',
+  duration_seconds: 321.5,
+  liked: false,
+  banned: false,
+});
+const songs = (n: number) => Array.from({ length: n }, (_, i) => song(i));
+const queue = (over: Partial<SavedQueue> = {}): SavedQueue => ({ source: LIBRARY, list: true, songs: songs(5), at: 2, detour: null, queued: [], position: 10, counted: false, repeat: 'off', ...over });
+const ids = (q: SavedQueue | null) => q?.songs.map((s) => s.id);
+
+describe('a stored queue', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it('comes back as it was, for its user', () => {
+    const q = queue({ queued: [{ ...song(9), from: LIBRARY }], rest: { offset: 100, key: ['tracks', ''] } });
+    saveQueue('a', q);
+    expect(savedQueue('a')).toMatchObject(q);
+    expect(savedQueue('b')).toBeNull();
+    saveQueue('a', null);
+    expect(savedQueue('a')).toBeNull();
+  });
+
+  it('keeps 2000 songs of a longer list, and reads the rest again', () => {
+    saveQueue('a', queue({ songs: songs(5000), at: 1000, rest: { offset: 5000, key: ['tracks', ''] } }), (s) => ({ offset: songs(5000).findIndex((x) => x.id === s.id) + 1, key: ['tracks', ''] }));
+    const kept = savedQueue('a')!;
+    expect(ids(kept)).toEqual(ids(queue({ songs: songs(5000).slice(900, 2900) })));
+    expect(kept.songs[kept.at].id).toBe(uuid(1000));
+    expect(kept.rest).toEqual({ offset: 2900, key: ['tracks', ''] });
+    expect(localStorage.getItem('ownwave.queue.a')!.length).toBeLessThan(800_000);
+  });
+
+  it('keeps the order of a shuffled list that is cut', () => {
+    const order = songs(3000).map((_, i) => 2999 - i);
+    saveQueue('a', queue({ songs: songs(3000), order, at: 0 }));
+    const kept = savedQueue('a')!;
+    expect(kept.songs).toHaveLength(2000);
+    expect(kept.order).toEqual(order.slice(0, 2000));
+  });
+
+  it('keeps fewer songs when there is no room, and at least not an old queue', () => {
+    saveQueue('a', queue());
+    const real = Storage.prototype.setItem;
+    let room = 100_000;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+      if (value.length > room) throw new DOMException('full', 'QuotaExceededError');
+      real.call(this, key, value);
+    });
+    saveQueue('a', queue({ songs: songs(1000), at: 500 }));
+    const kept = savedQueue('a')!;
+    expect(kept.songs).toHaveLength(200);
+    expect(kept.songs[kept.at].id).toBe(uuid(500));
+    room = 10;
+    saveQueue('a', queue());
+    expect(savedQueue('a')).toBeNull();
+  });
+
+  it.each<[string, object]>([
+    ['a song without an id', { songs: [{ title: 'x' }] }],
+    ['artists that are none', { songs: [{ ...song(1), artists: [null] }], at: 0 }],
+    ['a queued song from nowhere', { queued: [song(1)] }],
+    ['a place outside its songs', { at: 5 }],
+    ['no current song', { at: -1 }],
+    ['an order of another length', { order: [1, 2] }],
+    ['a position that is no number', { position: '10' }],
+    ['a station without an id', { source: { type: 'station', name: 'x', href: '/station/x' } }],
+    ['songs of no source', { source: null }],
+    ['an unknown repeat', { repeat: 'twice' }],
+    ['a rest that says nothing', { rest: 100 }],
+  ])('is left alone with %s', (_what, over) => {
+    localStorage.setItem('ownwave.queue.a', JSON.stringify({ v: 1, ...queue(), ...over }));
+    expect(savedQueue('a')).toBeNull();
+  });
+});
