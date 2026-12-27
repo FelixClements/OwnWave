@@ -9,6 +9,7 @@ class RouteTest {
         val pages = mapOf(
             Source.station("s") to Route.Station("s"),
             Source.artist("a", "A") to Route.Artist("a"),
+            Source.release("r", "R") to Route.Release("r"),
             Source.playlist("p", "P") to Route.Playlist("p"),
             Source.Liked to Route.LibraryList(LibraryTab.Liked),
             Source.Recent to Route.LibraryList(LibraryTab.History),

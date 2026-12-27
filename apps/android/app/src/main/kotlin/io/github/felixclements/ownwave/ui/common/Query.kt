@@ -59,6 +59,7 @@ class AppData(val session: Session, val apis: ApiFactory.Apis, val stations: Sta
     fun trackCover(id: String) = url("api/tracks/$id/cover")
     fun playlistCover(id: String) = url("api/playlists/$id/cover")
     fun artistCover(id: String) = url("api/artists/$id/cover")
+    fun releaseCover(id: String) = url("api/releases/$id/cover")
 }
 
 val LocalAppData = staticCompositionLocalOf<AppData> { error("No AppData") }
@@ -111,6 +112,7 @@ fun <T : Any> rememberQuery(
                 app.cache[key] = it
                 data = it
                 error = null
+                errorCode = null
             }.onFailure {
                 error = it.message ?: "Something went wrong."
                 errorCode = (it as? ApiException)?.code

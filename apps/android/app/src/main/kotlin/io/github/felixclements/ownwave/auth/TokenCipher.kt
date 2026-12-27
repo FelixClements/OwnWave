@@ -13,9 +13,9 @@ import javax.crypto.spec.GCMParameterSpec
  * Encrypts the device token with an AES-GCM key that never leaves the Android Keystore.
  * Stored form: base64(iv) + ":" + base64(ciphertext).
  */
-class TokenCipher(private val alias: String = "ownwave_device_token") {
+open class TokenCipher(private val alias: String = "ownwave_device_token") {
 
-    fun encrypt(plain: String): String {
+    open fun encrypt(plain: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val sealed = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
@@ -23,7 +23,7 @@ class TokenCipher(private val alias: String = "ownwave_device_token") {
     }
 
     /** Null when the value cannot be decrypted (for example the key was wiped). */
-    fun decrypt(stored: String): String? = runCatching {
+    open fun decrypt(stored: String): String? = runCatching {
         val (iv, sealed) = stored.split(':', limit = 2).map { Base64.decode(it, Base64.NO_WRAP) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))

@@ -91,7 +91,7 @@ fun SettingsScreen(session: Session) {
                 CardBox("Account", hint = stringResource(R.string.settings_signed_in_as, session.username, session.server.host)) {
                     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                         Password()
-                        OwButton(stringResource(R.string.sign_out), { scope.launch { app.signOut(session) } }, variant = Variant.Danger)
+                        OwButton(stringResource(R.string.sign_out), { app.signOut(session) }, variant = Variant.Danger)
                     }
                 }
                 Text(stringResource(R.string.settings_version, BuildConfig.VERSION_NAME), fontSize = 12.sp, color = Ow.Faint)

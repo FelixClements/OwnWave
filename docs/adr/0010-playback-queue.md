@@ -158,7 +158,17 @@ a screen and can be killed at any time.
   and position, a station starts as before. Any other request searches stations.
 - **Next on the last song** does nothing. The song plays to its end, and then the
   list goes back to its first song.
-- **An older app** that finds a saved list has nothing to resume.
+- **An older app** that finds a saved list, or a kind of list it does not know,
+  has nothing to resume.
+- **A play button with nothing saved** starts the station heard last. Android
+  ends an app whose service does not show a notification within seconds, so the
+  service shows one at once, whatever the server does. It asks for the station
+  for at most 8 seconds. If there is none, or nobody is signed in, the service
+  ends, and so does the notification.
+- **Signing out removes what is saved**: the token, the song, the queue and the
+  recent searches. That belongs to the session and not to the page that asked,
+  so it also happens when the server ends the session, and it is done before
+  another user is signed in.
 - **Queued songs** are kept in the service, apart from the player's line of
   songs, which follows them. Each has a key of its own, so taking one out, moving
   it or playing it always means that one, also when a song is queued twice. One

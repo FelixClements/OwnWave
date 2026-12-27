@@ -14,6 +14,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
@@ -46,7 +47,10 @@ class MainActivity : ComponentActivity() {
                             CircularProgressIndicator()
                         }
                         SessionState.SignedOut -> LoginScreen()
-                        is SessionState.SignedIn -> SignedInApp(session = s.session)
+                        is SessionState.SignedIn -> key(s.session.userId) {
+                            // The pages and the text one user left open are not for the next one.
+                            SignedInApp(session = s.session)
+                        }
                     }
                 }
             }

@@ -68,6 +68,21 @@ class ResumeStoreTest {
         assertNull(store.load())
     }
 
+    @Test fun `a release is saved like any list, and each song with the release it is on`() = runTest {
+        val data = PreferenceDataStoreFactory.create(scope = backgroundScope) { folder.root.resolve("r.preferences_pb") }
+        val store = ResumeStore(data)
+        val p = point.copy(stationId = null, releaseId = "r1", list = ListPoint(Source.release("r1", "Long | \"Title\""), "t", 3))
+        store.save(p)
+        assertEquals(p, store.load())
+        assertEquals("r1", store.load()!!.song().releaseId)
+        store.save(point)
+        assertNull(store.load()!!.releaseId)
+        // An app from before releases saves another song, and leaves what it does not know.
+        store.save(point.copy(releaseId = "r1"))
+        data.edit { it[stringPreferencesKey("track")] = "t2" }
+        assertNull(store.load()!!.releaseId)
+    }
+
     @Test fun `an older app finds nothing to resume in a list, and what it saves after that counts`() = runTest {
         val data = PreferenceDataStoreFactory.create(scope = backgroundScope) { folder.root.resolve("d.preferences_pb") }
         val store = ResumeStore(data)
@@ -105,7 +120,7 @@ class ResumeStoreTest {
         PreferenceDataStoreFactory.create(scope = scope) { folder.root.resolve("$name.preferences_pb") }
 
     private val queued = listOf(
-        Queued(Song("1", "One \"1\" | ü", "A; B", "Album", 1_000, artists, liked = true, key = "k1"), Source.playlist("p", "Mix")),
+        Queued(Song("1", "One \"1\" | ü", "A; B", "Album", 1_000, artists, liked = true, key = "k1", releaseId = "r1"), Source.release("r1", "Album")),
         Queued(Song("1", "One", key = "k2"), Source.station("s")),
         Queued(Song("2", "Two", banned = true, similar = true, key = "k3"), Source.Recent),
         Queued(Song("3", "Three", key = "k4"), Source.allTracks("daft \"punk\" |")),

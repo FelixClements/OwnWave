@@ -37,13 +37,15 @@ data class ResumePoint(
     val from: Source? = null,
     /** Of a queued track. The others get theirs with the songs of the source. */
     val liked: Boolean = false,
+    /** The release the track is on; null when it has none, or was saved by an app from before releases. */
+    val releaseId: String? = null,
 ) {
     /** What the track counts as played from. */
     val playedFrom: Source get() = from ?: list?.source ?: Source.station(stationId.orEmpty())
 
     fun song() = Song(
         trackId, title.orEmpty(), artist, album, durationMs, artists, liked, similar = similar,
-        row = if (key == null) list?.row ?: trackId else trackId, key = key,
+        row = if (key == null) list?.row ?: trackId else trackId, key = key, releaseId = releaseId,
     )
 }
 
@@ -115,6 +117,8 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
             key = key.takeIf { from != null },
             from = from,
             liked = from != null && prefs[QUEUED_LIKED] == true,
+            // For this track: an app from before releases leaves it when it saves another song.
+            releaseId = prefs[RELEASE]?.substringAfter("$trackId ", "")?.ifEmpty { null },
         )
     }
 
@@ -147,6 +151,7 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
             it[POSITION] = point.positionMs
             it.setOrRemove(ARTISTS, SongArtists.encode(point.artists))
             it[SIMILAR] = point.similar
+            it.setOrRemove(RELEASE, point.releaseId?.let { id -> "${point.trackId} $id" })
             val list = point.list
             it.setOrRemove(LIST_TYPE, list?.source?.type)
             it.setOrRemove(LIST_ID, list?.source?.id)
@@ -184,6 +189,7 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
         val POSITION = longPreferencesKey("position_ms")
         val ARTISTS = stringPreferencesKey("artists")
         val SIMILAR = booleanPreferencesKey("similar")
+        val RELEASE = stringPreferencesKey("release")
         val LIST_TYPE = stringPreferencesKey("list_type")
         val LIST_ID = stringPreferencesKey("list_id")
         val LIST_NAME = stringPreferencesKey("list_name")

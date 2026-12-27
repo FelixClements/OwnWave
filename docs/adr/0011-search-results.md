@@ -1,6 +1,6 @@
 # 0011: Search results have one order for all kinds
 
-Status: accepted, 2026-12-27. Built in the web player (issue #182). The Android app follows the same rules (issue #185).
+Status: accepted, 2026-12-27. Built in the web player (issue #182) and the Android app (issue #185).
 
 ## Context
 
@@ -40,6 +40,26 @@ of the page when no station matched. Songs, artists and releases carry a
 8. **A text is a recent search once the user presses Enter or a result.** The
    last 10 are kept on the device for each user, each once whatever its case
    and spaces, and are removed when the user signs out.
+
+## How the Android app does it
+
+The rules are the same, with the same ranks and the same test cases. What
+differs comes from the phone.
+
+- **The filter is part of the page**, because an app has no address. It comes
+  back with the text and the place in the list when the user goes back to the
+  results, also after Android has ended the app.
+- **The back button** first leaves the filter, then the text, then the page. On
+  the web each filter is a step of its own; here "All" is one step away. A page
+  that was opened with a text ends with that text, so there Back leaves it.
+- **The keyboard's search key is Enter.** The keyboard closes with it, and when
+  the user scrolls or uses a result. While it is open the list ends above it.
+- **When both requests fail there is no place for a top result**: it would only
+  push the two errors under the keyboard.
+- **Recent searches are removed with the session**, not by a page, so also when
+  the server ends it or another user signs in (see ADR 0010).
+- **Voice search and Android Auto find stations only**, in the order of the
+  server, as before.
 
 ## Considered options
 

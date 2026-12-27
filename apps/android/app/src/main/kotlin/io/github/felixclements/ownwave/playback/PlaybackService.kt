@@ -1,18 +1,26 @@
 package io.github.felixclements.ownwave.playback
 
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import androidx.core.net.toUri
 import android.os.Bundle
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
@@ -26,6 +34,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaLibraryService
@@ -37,6 +46,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import io.github.felixclements.ownwave.AppContainer
 import io.github.felixclements.ownwave.MainActivity
 import io.github.felixclements.ownwave.R
 import io.github.felixclements.ownwave.api.apis.PlaybackApi.FeedbackListFeedback
@@ -55,6 +65,7 @@ import io.github.felixclements.ownwave.data.bannedOrLiked
 import io.github.felixclements.ownwave.data.songPage
 import io.github.felixclements.ownwave.data.toSong
 import io.github.felixclements.ownwave.playback.Commands.putSource
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,6 +98,8 @@ import java.io.InterruptedIOException
  * - Auto browses `/api/browse` through [BrowseTree]; covers are `content://` URIs served by the artwork provider.
  * - The last station or list, track and position are saved ([ResumePoint]) so playback can resume after the app stopped,
  *   and so are the queued songs and repeat ([SavedQueue]). When the app opens, it shows them paused.
+ * - A headset can start this service with nothing to play. Android ends the app if it then shows no
+ *   notification in time, so it shows one at once, and stops when nothing can be played ([onStartCommand]).
  * - Signing out (or a 401, which signs out) stops playback and clears the queue and the resume point.
  */
 @OptIn(UnstableApi::class)
@@ -127,6 +140,9 @@ class PlaybackService : MediaLibraryService() {
 
     /** What this service saved last of what it played. */
     private var savedPoint: ResumePoint? = null
+
+    /** Set while a headset has started this service and there is no song yet. Done when there is one, or when none will come. */
+    private var headsetStart: CompletableJob? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -190,7 +206,12 @@ class PlaybackService : MediaLibraryService() {
             queue.restore(savedQueue.queued, savedQueue.repeat)
         }
         scope.launch {
-            app.sessionStore.state.collect { if (it is SessionState.SignedOut) stopAndClear() }
+            var last: SessionState = SessionState.Loading
+            app.sessionStore.state.collect {
+                // Someone can sign in before this has seen that the one before signed out.
+                if (it is SessionState.SignedOut || (last is SessionState.SignedIn && it != last)) stopAndClear()
+                last = it
+            }
         }
     }
 
@@ -204,6 +225,64 @@ class PlaybackService : MediaLibraryService() {
         val point = queue.resume { container.resumeStore.load() }
         if (point != null) player.setMediaItem(point.toMediaItem(), point.positionMs) else queue.fill()
     }
+
+    // --- Started by a headset --------------------------------------------------------------------
+
+    /**
+     * A headset's play button starts this service in the foreground. Android ends the app when no
+     * notification follows within seconds, or when the service stops without one. Media3 shows one
+     * only once there is a song, so an empty player shows its own first, whatever comes of the start.
+     */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == Intent.ACTION_MEDIA_BUTTON && player.mediaItemCount == 0 && headsetStart == null && showStarting()) {
+            val start = Job().also { headsetStart = it }
+            // Not at once when it is done: Media3 tells the player to play first, also without a song.
+            scope.launch(Dispatchers.Main) {
+                withTimeoutOrNull(HEADSET_START_MS) { start.join() }
+                headsetStart = null
+                if (player.mediaItemCount == 0) stopEmpty()
+            }
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    /** Uses the notification of Media3, which takes its place with the first song. False when Android does not allow it. */
+    private fun showStarting(): Boolean {
+        val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(channel, getString(DefaultMediaNotificationProvider.DEFAULT_CHANNEL_NAME_RESOURCE_ID), NotificationManager.IMPORTANCE_LOW),
+        )
+        val notification = NotificationCompat.Builder(this, channel)
+            .setSmallIcon(androidx.media3.session.R.drawable.media3_notification_small_icon)
+            .setContentTitle(getString(R.string.app_name))
+            .setSilent(true)
+            // It is mostly gone before it would be seen.
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+            .build()
+        return try {
+            @SuppressLint("InlinedApi") // ServiceCompat leaves it out before Android 10
+            val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            ServiceCompat.startForeground(this, DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID, notification, type)
+            true
+        } catch (e: IllegalStateException) { // ForegroundServiceStartNotAllowedException, from Android 12 on
+            Log.w(TAG, "Could not start in the foreground", e)
+            false
+        }
+    }
+
+    private fun stopEmpty() {
+        player.pause() // Media3 asked it to play all the same
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** Media3 removes the notification of an empty player, and the service would be in the background while it still loads. */
+    override fun onUpdateNotificationAsync(session: MediaSession, startInForegroundRequired: Boolean): ListenableFuture<Void?> =
+        if (headsetStart != null && player.mediaItemCount == 0) {
+            Futures.immediateFuture(null)
+        } else {
+            super.onUpdateNotificationAsync(session, startInForegroundRequired)
+        }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = librarySession
 
@@ -249,6 +328,7 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /** What was saved goes with the session, see [AppContainer]. */
     private fun stopAndClear() {
         restored.cancel()
         savedQueue = SavedQueue()
@@ -260,12 +340,12 @@ class PlaybackService : MediaLibraryService() {
         liked.clear()
         browseTree.clear()
         lastSearch = null
-        scope.launch { container.resumeStore.clear() }
     }
 
     /** Saves where playback is, and the queued songs when they changed. */
     private fun saveResumePoint() {
-        if (session == null || !restored.isCompleted) return
+        val of = session ?: return
+        if (!restored.isCompleted) return
         // When the last queued song is over and there was nothing else, that song stays saved, from its
         // start. With nothing saved, Android would end the app when a headset asks it to play.
         val over = player.mediaItemCount == 0 && !queue.isStarting
@@ -278,7 +358,7 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             // In this order: a song that is saved as playing is left out of the queue when that is read.
             if (point != null) container.resumeStore.save(point)
-            if (changed && session != null) container.resumeStore.saveQueue(queued)
+            if (changed && session == of) container.resumeStore.saveQueue(queued)
         }
     }
 
@@ -304,6 +384,7 @@ class PlaybackService : MediaLibraryService() {
             positionMs = player.currentPosition.coerceAtLeast(0),
             artists = ItemExtras.artists(meta.extras),
             similar = ItemExtras.similar(meta.extras),
+            releaseId = ItemExtras.releaseId(meta.extras),
             list = list,
             key = queued?.key,
             from = queued?.from,
@@ -388,7 +469,7 @@ class PlaybackService : MediaLibraryService() {
         MediaItem.Builder()
             .setMediaId(MediaIds.track(this, source))
             .setUri(MediaIds.trackUri(id))
-            .setMediaMetadata(trackMetadata(title, artist, album, durationMs, ArtworkUris.track(id), artists, similar, liked, source.takeIf { key != null }))
+            .setMediaMetadata(trackMetadata(title, artist, album, durationMs, ArtworkUris.track(id), artists, similar, liked, releaseId, source.takeIf { key != null }))
             .build()
 
     private fun trackMetadata(
@@ -400,6 +481,7 @@ class PlaybackService : MediaLibraryService() {
         artists: List<CreditedArtist>?,
         similar: Boolean,
         liked: Boolean,
+        releaseId: String?,
         from: Source?,
     ) =
         MediaMetadata.Builder()
@@ -411,7 +493,7 @@ class PlaybackService : MediaLibraryService() {
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-            .setExtras(ItemExtras.of(artists, similar, liked, from))
+            .setExtras(ItemExtras.of(artists, similar, liked, releaseId, from))
             .build()
 
     private fun BrowseEntry.toMediaItem(): MediaItem =
@@ -547,6 +629,10 @@ class PlaybackService : MediaLibraryService() {
                 saveResumePoint()
             }
             waitingForNext = false
+        }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (!timeline.isEmpty) headsetStart?.complete()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -740,17 +826,32 @@ class PlaybackService : MediaLibraryService() {
          * here, so it starts within the few seconds Android allows a service that was started for this,
          * and without a connection. The queue reads the rest while it plays. When the system only wants
          * to show what would resume ([isForPlayback] false), nothing is fetched at all.
+         *
+         * With nothing saved it plays the station that was heard last, as "play OwnWave" does.
          */
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             isForPlayback: Boolean,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            try {
+                whatToResume(isForPlayback)
+            } catch (e: Exception) {
+                if (isForPlayback) headsetStart?.complete()
+                throw e
+            }
+        }
+
+        private suspend fun whatToResume(isForPlayback: Boolean): MediaSession.MediaItemsWithStartPosition {
             restored.join()
+            val s = session ?: throw IOException("Not signed in")
             val load = suspend { container.resumeStore.load() }
-            val point = (if (isForPlayback) queue.resume(load) else load()) ?: throw UnsupportedOperationException("Nothing to resume")
-            if (session == null) throw IOException("Not signed in")
-            MediaSession.MediaItemsWithStartPosition(listOf(point.toMediaItem()), 0, point.positionMs)
+            val point = if (isForPlayback) queue.resume(load) else load()
+            if (point != null) return MediaSession.MediaItemsWithStartPosition(listOf(point.toMediaItem()), 0, point.positionMs)
+            val (id, songs) = (if (isForPlayback) queue.startLastStation(LAST_STATION_MS) { lastHeard(s) } else null)
+                ?: throw UnsupportedOperationException("Nothing to resume")
+            val source = Source.station(id)
+            return MediaSession.MediaItemsWithStartPosition(songs.map { it.toMediaItem(source) }, 0, C.TIME_UNSET)
         }
 
         override fun onAddMediaItems(
@@ -850,11 +951,15 @@ class PlaybackService : MediaLibraryService() {
         val s = session ?: throw IOException("Not signed in")
         if (query.isBlank()) {
             return container.resumeStore.load()?.stationId
-                ?: container.stationRepository.recent(s).getOrNull()?.firstOrNull()?.stationId
+                ?: lastHeard(s)
         }
         val hits = container.stationRepository.searchStations(s, query).getOrThrow()
         return BrowseTree.firstStation(hits)
     }
+
+    /** The station that was played last, on any device. */
+    private suspend fun lastHeard(session: Session): String? =
+        container.stationRepository.recent(session).getOrNull()?.firstOrNull()?.stationId
 
     private fun itemList(entries: List<BrowseEntry>, params: LibraryParams?): LibraryResult<ImmutableList<MediaItem>> =
         LibraryResult.ofItemList(entries.map { it.toMediaItem() }, params)
@@ -891,6 +996,10 @@ class PlaybackService : MediaLibraryService() {
         const val REBUFFER_MS = 5_000
         const val PROGRESS_CHECK_MS = 1_000L
         const val LAST_REPORT_MS = 3_000L
+
+        /** How long a headset waits for the last station, and after which nothing comes any more. */
+        const val LAST_STATION_MS = 8_000L
+        const val HEADSET_START_MS = 10_000L
         const val SAVE_EVERY_CHECKS = 10
         const val PRELOAD_CHECK_MS = 100L
         const val MIN_REPEAT_S = 0.5

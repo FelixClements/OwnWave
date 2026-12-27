@@ -14,13 +14,15 @@ object ItemExtras {
     private const val ARTISTS = "io.github.felixclements.ownwave.ARTISTS"
     private const val SIMILAR = "io.github.felixclements.ownwave.SIMILAR"
     private const val LIKED = "io.github.felixclements.ownwave.LIKED"
+    private const val RELEASE = "io.github.felixclements.ownwave.RELEASE"
     private const val FROM = "io.github.felixclements.ownwave.FROM"
 
     /** [from] is for a song the user queued: what they queued it from. */
-    fun of(artists: List<CreditedArtist>?, similar: Boolean, liked: Boolean = false, from: Source? = null) = Bundle().apply {
+    fun of(artists: List<CreditedArtist>?, similar: Boolean, liked: Boolean = false, releaseId: String? = null, from: Source? = null) = Bundle().apply {
         SongArtists.encode(artists)?.let { putString(ARTISTS, it) }
         if (similar) putBoolean(SIMILAR, true)
         if (liked) putBoolean(LIKED, true)
+        if (releaseId != null) putString(RELEASE, releaseId)
         if (from != null) putString(FROM, QueueJson.encode(from))
     }
 
@@ -28,6 +30,8 @@ object ItemExtras {
 
     /** What the server said when the song was loaded. The user may have changed it since. */
     fun liked(extras: Bundle?): Boolean = extras?.getBoolean(LIKED) ?: false
+
+    fun releaseId(extras: Bundle?): String? = extras?.getString(RELEASE)
 
     fun from(extras: Bundle?): Source? = QueueJson.decodeSource(extras?.getString(FROM))
 

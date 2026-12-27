@@ -21,7 +21,8 @@ import io.github.felixclements.ownwave.ui.theme.Ow
 
 /**
  * A song's artists on one line, each name a link to their page (the web's `ArtistLinks`). [text] is
- * the credit as written, shown while the song's artists are not known. [album] follows as plain text.
+ * the credit as written, shown while the song's artists are not known. [album] follows, as a
+ * link to its page when [releaseId] says which release that is.
  *
  * Each name is a button of its own for TalkBack, and Compose takes touches up to 48 dp around it. That
  * margin gives way only to a sibling, so inside something clickable put the click target beside the
@@ -37,6 +38,7 @@ fun ArtistLinks(
     fontWeight: FontWeight? = null,
     underline: Boolean = false,
     album: String? = null,
+    releaseId: String? = null,
     linkPadding: PaddingValues = PaddingValues(),
     onNavigate: () -> Unit = {},
 ) {
@@ -68,6 +70,22 @@ fun ArtistLinks(
                 TextDecoration.Underline.takeIf { underline },
             )
         }
-        if (!album.isNullOrBlank()) Part(" · $album")
+        when {
+            album.isNullOrBlank() -> Unit
+            releaseId == null -> Part(" · $album")
+            else -> {
+                Part(" · ")
+                Part(
+                    album,
+                    Modifier
+                        .clickable(role = Role.Button, onClickLabel = "open release") {
+                            onNavigate()
+                            nav.push(Route.Release(releaseId))
+                        }
+                        .padding(linkPadding),
+                    TextDecoration.Underline.takeIf { underline },
+                )
+            }
+        }
     }
 }

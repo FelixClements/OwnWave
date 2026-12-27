@@ -4,8 +4,10 @@ import androidx.compose.runtime.Composable
 import io.github.felixclements.ownwave.api.models.ArtistPage
 import io.github.felixclements.ownwave.api.models.GenreDistribution
 import io.github.felixclements.ownwave.api.models.Playlist
+import io.github.felixclements.ownwave.api.models.ReleasePage
 import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.data.apiBody
+import java.util.UUID
 
 /** Queries several pages share (apps/web/src/lib/queries.ts). */
 
@@ -21,6 +23,11 @@ fun rememberPlaylists(): Query<List<Playlist>> =
 @Composable
 fun rememberArtist(id: String, enabled: Boolean = true): Query<ArtistPage> =
     rememberQuery("artist:$id", enabled) { stations.artist(session, id) }
+
+/** A release with its songs. */
+@Composable
+fun rememberRelease(id: String): Query<ReleasePage> =
+    rememberQuery("release:$id") { apiBody { apis.library.getRelease(UUID.fromString(id)) } }
 
 @Composable
 fun rememberGenres(): Query<GenreDistribution> =

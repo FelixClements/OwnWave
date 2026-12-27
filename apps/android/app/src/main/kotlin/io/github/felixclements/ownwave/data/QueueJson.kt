@@ -46,6 +46,7 @@ object QueueJson {
         put("banned", song.banned)
         put("similar", song.similar)
         put("key", song.key)
+        put("release", song.releaseId)
         put("from", source(queued.from))
     }
 
@@ -63,6 +64,7 @@ object QueueJson {
                 banned = json.flag("banned"),
                 similar = json.flag("similar"),
                 key = json.text("key"),
+                releaseId = json.text("release"),
             ),
             source(json["from"]) ?: return null,
         )
