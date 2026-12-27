@@ -58,6 +58,7 @@ Python).
 | `sessions` | `internal/auth/service.go` |
 | `user_invites` | `internal/auth/service.go` |
 | `listening_history` | `internal/listening/service.go` |
+| `listens` | `internal/listening/listens.go` (#176, migration 041) |
 | `track_feedback` | `internal/listening/service.go` |
 | `stations` | `internal/stations/service.go`, `internal/stations/artist_stations.go` (`artist_id`, #165, migration 040), `internal/stations/genre_stations.go` |
 | `station_playlists` | `internal/stations/service.go` |
@@ -104,9 +105,9 @@ writes them, so they need no owner. This settles the ⚠ unverified entries in
 
 ### Contract: Python keeps a track's id when its file moves
 
-Go keys listening history, likes and bans, playlist matches, hidden tracks
-and copies by `tracks.id`. So when a file moves or is renamed, Python must
-keep the old row and update its path. It must not delete the track and
+Go keys listening history, listens, likes and bans, playlist matches, hidden
+tracks and copies by `tracks.id`. So when a file moves or is renamed, Python
+must keep the old row and update its path. It must not delete the track and
 import it again under a new id.
 
 `library_scan/prune.py` does this today. `match_moved_tracks` pairs a track
