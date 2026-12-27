@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.staticCompositionLocalOf
+import io.github.felixclements.ownwave.playback.Source
 
 /** The pages of the web app (apps/web/src/App.tsx routes). */
 sealed interface Route {
@@ -24,6 +25,10 @@ sealed interface Route {
     data class Genre(val id: String) : Route
     data class Artist(val id: String) : Route
 
+    /** A tab of the library, and the text that filters all tracks: where a list plays from. */
+    data class LibraryList(val tab: LibraryTab, val filter: String = "") : Route
+    data class SearchFor(val query: String) : Route
+
     /** A string form, so the back stack survives configuration changes and process death. */
     fun encode(): String = when (this) {
         Home -> "home"
@@ -37,6 +42,8 @@ sealed interface Route {
         is Playlist -> "playlist/$id"
         is Genre -> "genre/$id"
         is Artist -> "artist/$id"
+        is LibraryList -> "library/${tab.name}/$filter"
+        is SearchFor -> "search/$query"
     }
 
     companion object {
@@ -45,6 +52,10 @@ sealed interface Route {
             s.startsWith("playlist/") -> Playlist(s.removePrefix("playlist/"))
             s.startsWith("genre/") -> Genre(s.removePrefix("genre/"))
             s.startsWith("artist/") -> Artist(s.removePrefix("artist/"))
+            s.startsWith("library/") -> s.removePrefix("library/").split('/', limit = 2).let { (tab, filter) ->
+                LibraryTab.entries.find { it.name == tab }?.let { LibraryList(it, filter) } ?: Library
+            }
+            s.startsWith("search/") -> SearchFor(s.removePrefix("search/"))
             s == "search" -> Search
             s == "library" -> Library
             s == "playlists" -> Playlists
@@ -54,6 +65,19 @@ sealed interface Route {
             else -> Home
         }
     }
+}
+
+enum class LibraryTab { Tracks, Liked, History, Banned }
+
+/** The page of what plays. */
+fun Source.route(): Route? = when (type) {
+    Source.STATION -> id?.let(Route::Station)
+    Source.ARTIST -> id?.let(Route::Artist)
+    Source.PLAYLIST -> id?.let(Route::Playlist)
+    Source.LIKED -> Route.LibraryList(LibraryTab.Liked)
+    Source.LIBRARY -> if (recent) Route.LibraryList(LibraryTab.History) else Route.LibraryList(LibraryTab.Tracks, query)
+    Source.SEARCH -> Route.SearchFor(query)
+    else -> null
 }
 
 /** One back stack. A bottom-nav tab starts a new one, like the web's links. */

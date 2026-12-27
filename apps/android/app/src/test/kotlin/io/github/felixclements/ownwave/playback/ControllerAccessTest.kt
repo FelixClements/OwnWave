@@ -29,6 +29,13 @@ class ControllerAccessTest {
         assertFalse(trusted("android.media.session.MediaController"))
     }
 
+    @Test fun `only this app itself may start a list, also when others are trusted`() {
+        fun own(pkg: String, verified: Boolean = true) = ControllerAccess.isOwnApp(pkg, own, verified)
+        assertTrue(own(own))
+        assertFalse(own(own, verified = false)) // says it is this app
+        for (pkg in ControllerAccess.CAR_PACKAGES + listOf("com.android.systemui", "$own.evil", "com.evil.app")) assertFalse(pkg, own(pkg))
+    }
+
     @Test fun `untrusted controllers get transport only`() {
         val commands = ControllerAccess.TRANSPORT_COMMANDS
         for (allowed in listOf(Player.COMMAND_PLAY_PAUSE, Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_GET_METADATA)) {

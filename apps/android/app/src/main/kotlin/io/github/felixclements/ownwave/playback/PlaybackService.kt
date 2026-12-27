@@ -48,6 +48,9 @@ import io.github.felixclements.ownwave.auth.SessionState
 import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.data.ResumePoint
 import io.github.felixclements.ownwave.data.StationPreviews
+import io.github.felixclements.ownwave.data.songPage
+import io.github.felixclements.ownwave.data.toSong
+import io.github.felixclements.ownwave.playback.Commands.putSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +63,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import java.io.InterruptedIOException
 
 /**
  * The one player. It serves the phone UI (through a MediaController), the notification, the lock
@@ -68,10 +72,13 @@ import java.io.IOException
  * - A controller plays a station by setting one item with media id `station:<id>`; [Callback.onSetMediaItems]
  *   swaps it for the station's queue. A voice request ("play techno on OwnWave") plays the best search hit.
  * - Track URIs are `ownwave://track/<id>`; [StreamResolver] picks the URL and quality when each one loads.
- * - The queue refills itself near the end ([StationQueue]) and plays are reported after 30 s ([PlayReporter]).
+ * - The app plays a list of songs (liked, an artist, a playlist) with [Commands.PLAY_LIST]. Only the app
+ *   itself can; the notification, Bluetooth and Auto show and control it like a station.
+ * - What comes next, for a station and for a list, is decided by [PlaybackQueue].
+ * - Plays are reported after 30 s ([PlayReporter]).
  * - Every song that made a sound is reported once more when it ends or is left, as a listen ([PlayReporter]).
  * - Auto browses `/api/browse` through [BrowseTree]; covers are `content://` URIs served by the artwork provider.
- * - The last station, track and position are saved ([ResumePoint]) so playback can resume after the app stopped.
+ * - The last station or list, track and position are saved ([ResumePoint]) so playback can resume after the app stopped.
  * - Signing out (or a 401, which signs out) stops playback and clears the queue and the resume point.
  */
 @OptIn(UnstableApi::class)
@@ -81,7 +88,13 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var player: ExoPlayer
     private var librarySession: MediaLibrarySession? = null
 
-    private val stationQueue = StationQueue()
+    private val queue = PlaybackQueue(
+        QueuedPlayer(),
+        scope,
+        loadStation = { id -> signedIn { s -> container.playbackRepository.queue(s, id).map { it.map(QueueTrack::toSong) } } },
+        loadPage = { source, offset, limit -> signedIn { container.apiFactory.forServer(it.server).songPage(source, offset, limit) } },
+    )
+    private val preloadDelay = PreloadDelay()
     private val playReporter = PlayReporter()
     private val browseTree = BrowseTree()
 
@@ -90,13 +103,9 @@ class PlaybackService : MediaLibraryService() {
 
     /** Like state per track id, seeded from the queue and changed by the like button. */
     private val liked = mutableMapOf<String, Boolean>()
-    private val banned = mutableSetOf<String>()
 
-    /** Tracks being taken off the station: a queue fetched meanwhile may still have them. */
-    private val hiding = mutableSetOf<String>()
-    private var stationId: String? = null
-    private var refilling = false
-    private var skippedErrors = 0
+    /** The song is over and the next one is not here yet. */
+    private var waitingForNext = false
     private var progressJob: Job? = null
 
     override fun onCreate() {
@@ -111,6 +120,7 @@ class PlaybackService : MediaLibraryService() {
             if (spec.uri.scheme != MediaIds.SCHEME) {
                 spec
             } else {
+                waitForTurn(MediaIds.trackIdFromUri(spec.uri.toString()))
                 val url = resolver.resolve(spec.uri.toString()) ?: throw IOException("Not signed in")
                 spec.withUri(url.toString().toUri())
             }
@@ -178,25 +188,37 @@ class PlaybackService : MediaLibraryService() {
     private fun isMetered(): Boolean =
         getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered ?: true
 
+    private suspend fun <T> signedIn(call: suspend (Session) -> Result<T>): Result<T> =
+        session?.let { call(it) } ?: Result.failure(IOException("Not signed in"))
+
+    /** On the player's loading thread, which Media3 interrupts when the song is no longer needed. */
+    private fun waitForTurn(trackId: String?) {
+        try {
+            while (true) Thread.sleep(preloadDelay.waitMs(trackId).coerceAtMost(PRELOAD_CHECK_MS).takeIf { it > 0 } ?: return)
+        } catch (_: InterruptedException) {
+            throw InterruptedIOException()
+        }
+    }
+
     private fun stopAndClear() {
-        stationId = null // first, so stopping does not save a resume point
+        queue.clear() // first, so stopping does not save a resume point
         endListen(Listen.EndReason.STOPPED)
         player.stop()
         player.clearMediaItems()
         liked.clear()
-        banned.clear()
         browseTree.clear()
         lastSearch = null
         scope.launch { container.resumeStore.clear() }
     }
 
     private fun saveResumePoint() {
-        val station = stationId ?: return
+        val source = queue.source ?: return
         val item = player.currentMediaItem ?: return
         val track = MediaIds.parseTrack(item.mediaId) ?: return
+        val list = if (source.isStation) null else track.row?.let(queue::listPoint) ?: return
         val meta = item.mediaMetadata
         val point = ResumePoint(
-            stationId = track.stationId ?: station,
+            stationId = if (source.isStation) track.stationId ?: source.id else null,
             trackId = track.trackId,
             title = meta.title?.toString(),
             artist = meta.artist?.toString(),
@@ -205,80 +227,78 @@ class PlaybackService : MediaLibraryService() {
             positionMs = player.currentPosition.coerceAtLeast(0),
             artists = ItemExtras.artists(meta.extras),
             similar = ItemExtras.similar(meta.extras),
+            list = list,
         )
         scope.launch { container.resumeStore.save(point) }
     }
 
     /** The saved track as a queue item, shown (and played first) when playback resumes. */
-    private fun ResumePoint.toMediaItem(): MediaItem =
-        MediaItem.Builder()
-            .setMediaId(MediaIds.track(trackId, stationId))
-            .setUri(MediaIds.trackUri(trackId))
-            .setMediaMetadata(
-                trackMetadata(title, artist, album, durationMs, ArtworkUris.track(trackId), artists, similar),
-            )
-            .build()
-
-    // --- Station queue ---------------------------------------------------------------------------
-
-    private suspend fun loadStation(id: String): List<MediaItem> {
-        val s = session ?: throw IOException("Not signed in")
-        // Play what the station page shows; the server reshuffles on every fetch.
-        val tracks = StationPreviews.take(s.server, id) ?: container.playbackRepository.queue(s, id).getOrThrow()
-        stationId = id
-        playReporter.reset()
-        liked.clear()
-        tracks.forEach { liked[it.id] = it.liked }
-        return tracks.filter { it.id !in banned }.map { it.toMediaItem(id) }
+    private fun ResumePoint.toMediaItem(): MediaItem {
+        val source = list?.source ?: Source.station(stationId.orEmpty())
+        return Song(trackId, title.orEmpty(), artist, album, durationMs, artists, similar = similar, row = list?.row ?: trackId).toMediaItem(source)
     }
 
-    private fun maybeRefill() {
-        val station = stationId ?: return
-        val s = session ?: return
-        if (refilling || !stationQueue.needsRefill(player.currentMediaItemIndex, player.mediaItemCount)) return
-        refilling = true
-        scope.launch {
-            try {
-                val leaving = hiding.toSet()
-                val tracks = container.playbackRepository.queue(s, station).getOrNull() ?: return@launch
-                if (stationId != station) return@launch
-                val playable = tracks.filter { it.id !in banned && it.id !in leaving && it.id !in hiding }
-                val queued = List(player.mediaItemCount) { trackIdAt(it).orEmpty() }
-                val next = stationQueue.next(playable, { it.id }, queued, player.currentMediaItemIndex)
-                if (next.isEmpty()) return@launch
-                next.forEach { liked.putIfAbsent(it.id, it.liked) }
-                val firstNew = player.mediaItemCount
-                player.addMediaItems(next.map { it.toMediaItem(station) })
-                if (player.playbackState == Player.STATE_ENDED) {
-                    player.seekTo(firstNew, 0)
-                    player.play()
-                }
-            } finally {
-                refilling = false
-            }
+    // --- The queue's player ----------------------------------------------------------------------
+
+    private inner class QueuedPlayer : QueuePlayer {
+        override val size get() = player.mediaItemCount
+        override val index get() = player.currentMediaItemIndex
+        override val wantsToPlay get() = player.playWhenReady
+        override val ended get() = player.playbackState == Player.STATE_ENDED
+
+        override fun trackAt(index: Int) =
+            if (index in 0 until size) MediaIds.parseTrack(player.getMediaItemAt(index).mediaId) else null
+
+        override fun set(songs: List<Song>, source: Source, index: Int) {
+            player.setMediaItems(songs.map { it.toMediaItem(source) }, index, 0)
+            player.prepare()
+        }
+
+        override fun add(at: Int, songs: List<Song>, source: Source) = player.addMediaItems(at, songs.map { it.toMediaItem(source) })
+        override fun remove(index: Int) = player.removeMediaItem(index)
+
+        override fun goTo(index: Int) {
+            player.seekTo(index, 0)
+            player.prepare()
+        }
+
+        override fun play() = player.play()
+        override fun pause() = player.pause()
+        override fun stop() = player.stop()
+        override fun clear() = player.clearMediaItems()
+
+        override fun started() {
+            playReporter.reset()
+            liked.clear()
+        }
+
+        override fun newRound() = playReporter.reset()
+
+        override fun loaded(songs: List<Song>) {
+            songs.forEach { liked.putIfAbsent(it.id, it.liked) }
+            // A song that was resumed: whether it is liked was not saved.
+            val current = currentTrack()?.trackId
+            if (songs.any { it.id == current }) publishState()
+        }
+
+        override fun endListen(reason: Listen.EndReason) = this@PlaybackService.endListen(reason)
+
+        override fun waiting() {
+            waitingForNext = true
+            // The player may still make a sound of the end of this song: that is not a listen.
+            playReporter.song(null, null)
+        }
+
+        override fun problem(message: String) {
+            librarySession?.sendError(SessionError(SessionError.ERROR_UNKNOWN, message))
         }
     }
 
-    private fun trackIdAt(index: Int): String? = MediaIds.parseTrack(player.getMediaItemAt(index).mediaId)?.trackId
-
-    /** Skips the playing track and drops all its copies: a small station has it queued more than once. */
-    private fun dropFromQueue(trackId: String) {
-        endListen(Listen.EndReason.REMOVED)
-        for (i in player.mediaItemCount - 1 downTo 0) {
-            if (trackIdAt(i) == trackId) player.removeMediaItem(i)
-        }
-        maybeRefill()
-    }
-
-    private fun QueueTrack.toMediaItem(station: String): MediaItem =
+    private fun Song.toMediaItem(source: Source): MediaItem =
         MediaItem.Builder()
-            .setMediaId(MediaIds.track(id, station))
+            .setMediaId(MediaIds.track(this, source))
             .setUri(MediaIds.trackUri(id))
-            .setMediaMetadata(
-                trackMetadata(
-                    title, artist, album, durationSeconds?.let { (it * 1000).toLong() }, ArtworkUris.track(id), artists, similar == true,
-                ),
-            )
+            .setMediaMetadata(trackMetadata(title, artist, album, durationMs, ArtworkUris.track(id), artists, similar))
             .build()
 
     private fun trackMetadata(
@@ -327,11 +347,11 @@ class PlaybackService : MediaLibraryService() {
         val s = session ?: return
         val now = !(liked[track.trackId] ?: false)
         liked[track.trackId] = now
-        publishLikeState()
+        publishState()
         scope.launch {
             if (!container.playbackRepository.setLiked(s, track.trackId, now)) {
                 liked[track.trackId] = !now
-                publishLikeState()
+                publishState()
             }
         }
     }
@@ -340,9 +360,8 @@ class PlaybackService : MediaLibraryService() {
     private fun ban() {
         val track = currentTrack() ?: return
         val s = session ?: return
-        banned += track.trackId
         scope.launch { container.playbackRepository.ban(s, track.trackId) }
-        dropFromQueue(track.trackId)
+        queue.ban(track.trackId)
     }
 
     /** Takes the current track off its station on the server and skips it at once; sent once, not retried. */
@@ -350,15 +369,10 @@ class PlaybackService : MediaLibraryService() {
         val track = currentTrack() ?: return
         val stationId = track.stationId ?: return
         val s = session ?: return
-        hiding += track.trackId
-        scope.launch {
-            container.playbackRepository.hide(s, stationId, track.trackId)
-            hiding -= track.trackId
-        }
-        dropFromQueue(track.trackId)
+        queue.hide(track.trackId) { container.playbackRepository.hide(s, stationId, track.trackId) }
     }
 
-    private fun publishLikeState() {
+    private fun publishState() {
         val session = librarySession ?: return
         val trackId = currentTrack()?.trackId
         val isLiked = trackId != null && liked[trackId] == true
@@ -367,6 +381,7 @@ class PlaybackService : MediaLibraryService() {
             Bundle().apply {
                 putString(Commands.EXTRA_TRACK_ID, trackId)
                 putBoolean(Commands.EXTRA_LIKED, isLiked)
+                queue.source?.let { putSource(it) }
             },
         )
     }
@@ -387,8 +402,11 @@ class PlaybackService : MediaLibraryService() {
     private fun startProgressChecks() {
         progressJob?.cancel()
         progressJob = scope.launch {
+            var checks = 0
             while (isActive) {
                 checkPlayReported()
+                // The app can be killed without a warning.
+                if (++checks % SAVE_EVERY_CHECKS == 0) saveResumePoint()
                 delay(PROGRESS_CHECK_MS)
             }
         }
@@ -398,8 +416,7 @@ class PlaybackService : MediaLibraryService() {
         val item = player.currentMediaItem ?: return
         val track = MediaIds.parseTrack(item.mediaId) ?: return
         val duration = player.duration.takeIf { it != C.TIME_UNSET } ?: item.mediaMetadata.durationMs ?: 0L
-        // With the index, so a small station's track counts again when it plays again.
-        if (!playReporter.shouldReport("${item.mediaId}#${player.currentMediaItemIndex}", player.currentPosition, duration)) return
+        if (!playReporter.shouldReport(playKey(item.mediaId, player.currentMediaItemIndex), player.currentPosition, duration)) return
         val s = session ?: return
         scope.launch { container.playbackRepository.recordPlay(s, track.trackId, track.stationId) }
     }
@@ -428,28 +445,39 @@ class PlaybackService : MediaLibraryService() {
             reason: Int,
         ) {
             wentBack = newPosition.mediaItemIndex < oldPosition.mediaItemIndex
+            if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+            queue.onSeek()
+            if (newPosition.mediaItemIndex == oldPosition.mediaItemIndex) {
+                if (waitingForNext) currentTrack().let { playReporter.song(it?.trackId, it?.from) }
+                saveResumePoint()
+            }
+            waitingForNext = false
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             endListen(endReason(reason, wentBack))
+            waitingForNext = false
             val track = mediaItem?.mediaId?.let(MediaIds::parseTrack)
+            preloadDelay.current(track?.takeIf { it.row != null }?.trackId)
             playReporter.song(track?.trackId, track?.from)
             playReporter.sound(player.isPlaying) // a gapless change never stops playing
-            publishLikeState()
-            maybeRefill()
+            publishState()
+            queue.fill()
             saveResumePoint()
         }
 
         /** The last item played out: there is no transition then. */
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED) endListen(Listen.EndReason.FINISHED)
+            if (playbackState != Player.STATE_ENDED) return
+            endListen(Listen.EndReason.FINISHED)
+            queue.onEnded()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             playReporter.sound(isPlaying)
             if (isPlaying) {
-                skippedErrors = 0
                 startProgressChecks()
+                queue.onHeard()
             } else {
                 progressJob?.cancel()
                 checkPlayReported()
@@ -458,20 +486,15 @@ class PlaybackService : MediaLibraryService() {
         }
 
         /**
-         * A track the server cannot serve (gone, or a file it cannot decode) is skipped, at most
-         * [MAX_SKIPPED_ERRORS] in a row. Network errors, 401 (signed out) and 429 (rate limited) are
-         * not skipped: playback pauses, and the play button tries again.
+         * A track the server cannot serve (gone, or a file it cannot decode) is skipped, a few in a
+         * row at most ([PlaybackQueue.onUnplayable]). Network errors, 401 (signed out) and 429 (rate
+         * limited) are not skipped: playback pauses, and the play button tries again.
          */
         override fun onPlayerError(error: PlaybackException) {
             val code = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             val skippable = (code != null && code in 400..499 && code != 401 && code != 429) ||
                 error.errorCode in PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED..PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
-            if (session == null || !skippable || skippedErrors >= MAX_SKIPPED_ERRORS || !player.hasNextMediaItem()) return
-            skippedErrors++
-            endListen(Listen.EndReason.STOPPED)
-            player.removeMediaItem(player.currentMediaItemIndex)
-            player.prepare()
-            player.play()
+            if (session != null && skippable) queue.onUnplayable()
         }
     }
 
@@ -486,6 +509,9 @@ class PlaybackService : MediaLibraryService() {
                 session.isAutomotiveController(controller),
         )
 
+    private fun isOwnApp(controller: MediaSession.ControllerInfo): Boolean =
+        ControllerAccess.isOwnApp(controller.packageName, packageName, controller.isPackageNameVerified)
+
     private inner class Callback : MediaLibrarySession.Callback {
         override fun onConnect(
             session: MediaSession,
@@ -498,6 +524,7 @@ class PlaybackService : MediaLibraryService() {
                             .add(Commands.LIKE)
                             .add(Commands.BAN)
                             .add(Commands.HIDE)
+                            .apply { if (isOwnApp(controller)) Commands.OWN_APP_ONLY.forEach(::add) }
                             .build(),
                     )
                     .build()
@@ -516,17 +543,26 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
-            // Media3 already drops commands a controller was not granted; check again for like and ban.
-            if (!isTrustedController(session, controller)) {
+            // Media3 already drops commands a controller was not granted; check again.
+            if (!isTrustedController(session, controller) || (customCommand in Commands.OWN_APP_ONLY && !isOwnApp(controller))) {
                 return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
             }
-            when (customCommand.customAction) {
-                Commands.ACTION_LIKE -> toggleLike()
-                Commands.ACTION_BAN -> ban()
-                Commands.ACTION_HIDE -> hide()
+            when (customCommand) {
+                Commands.LIKE -> toggleLike()
+                Commands.BAN -> ban()
+                Commands.HIDE -> hide()
+                Commands.PLAY_LIST -> return playList(args.getInt(Commands.ARG_TOKEN))
+                Commands.BAN_CHANGED -> args.getString(Commands.ARG_TRACK_ID)?.let { queue.setBanned(it, args.getBoolean(Commands.ARG_BANNED)) }
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        /** Not loaded: the result has the message for the page. Something else was started meanwhile: it is cancelled. */
+        private fun playList(token: Int): ListenableFuture<SessionResult> = scope.future {
+            val start = ListStarts.take(token) ?: return@future SessionResult(SessionError.INFO_CANCELLED)
+            queue.startList(start)?.let { SessionResult(SessionError(SessionError.ERROR_UNKNOWN, it)) }
+                ?: SessionResult(SessionResult.RESULT_SUCCESS)
         }
 
         override fun onSetMediaItems(
@@ -538,38 +574,43 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
             val request = mediaItems.singleOrNull()
             val query = request?.requestMetadata?.searchQuery
+            if (query != null && query.isBlank()) continueList()?.let { return@future it }
             val station = request?.mediaId?.let(MediaIds::parseStation)
                 ?: query?.let { stationForVoice(it) ?: throw IOException("No station matches \"$it\"") }
             if (station != null) {
-                MediaSession.MediaItemsWithStartPosition(loadStation(station), 0, C.TIME_UNSET)
+                val s = session ?: throw IOException("Not signed in")
+                // Play what the station page shows; the server reshuffles on every fetch.
+                val shown = StationPreviews.take(s.server, station)?.map(QueueTrack::toSong)
+                val source = Source.station(station)
+                MediaSession.MediaItemsWithStartPosition(queue.startStation(station, shown).map { it.toMediaItem(source) }, 0, C.TIME_UNSET)
             } else {
+                queue.replaced()
                 MediaSession.MediaItemsWithStartPosition(resolveTracks(mediaItems), startIndex, startPositionMs)
             }
         }
 
+        /** "Play OwnWave" goes on with a list, when that is what played last. */
+        private suspend fun continueList(): MediaSession.MediaItemsWithStartPosition? {
+            val point = container.resumeStore.load()?.takeIf { it.list != null && session != null } ?: return null
+            queue.resume { point }
+            return MediaSession.MediaItemsWithStartPosition(listOf(point.toMediaItem()), 0, point.positionMs)
+        }
+
         /**
-         * Resumes the saved station at the saved track and position. When the system only wants to show
-         * what would resume ([isForPlayback] false), the saved track is enough and nothing is fetched.
+         * Resumes the saved station or list at the saved track and position. Only that track is given
+         * here, so it starts within the few seconds Android allows a service that was started for this,
+         * and without a connection. The queue reads the rest while it plays. When the system only wants
+         * to show what would resume ([isForPlayback] false), nothing is fetched at all.
          */
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             isForPlayback: Boolean,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
-            val point = container.resumeStore.load() ?: throw UnsupportedOperationException("Nothing to resume")
+            val load = suspend { container.resumeStore.load() }
+            val point = (if (isForPlayback) queue.resume(load) else load()) ?: throw UnsupportedOperationException("Nothing to resume")
             if (session == null) throw IOException("Not signed in")
-            val rest = if (!isForPlayback) {
-                emptyList()
-            } else {
-                runCatching { loadStation(point.stationId) }
-                    .getOrElse {
-                        // Offline: play the saved track; the queue refills once the server answers.
-                        stationId = point.stationId
-                        emptyList()
-                    }
-                    .filter { MediaIds.parseTrack(it.mediaId)?.trackId != point.trackId }
-            }
-            MediaSession.MediaItemsWithStartPosition(listOf(point.toMediaItem()) + rest, 0, point.positionMs)
+            MediaSession.MediaItemsWithStartPosition(listOf(point.toMediaItem()), 0, point.positionMs)
         }
 
         override fun onAddMediaItems(
@@ -662,7 +703,8 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * The station for a voice request. "Play techno on OwnWave" plays the best search hit; a bare
-     * "play OwnWave" resumes the last station, or else the most recently played one.
+     * "play OwnWave" plays the last station, or else the most recently played one. When a list played
+     * last, that goes on instead ([Callback.continueList]).
      */
     private suspend fun stationForVoice(query: String): String? {
         val s = session ?: throw IOException("Not signed in")
@@ -709,7 +751,8 @@ class PlaybackService : MediaLibraryService() {
         const val REBUFFER_MS = 5_000
         const val PROGRESS_CHECK_MS = 1_000L
         const val LAST_REPORT_MS = 3_000L
-        const val MAX_SKIPPED_ERRORS = 3
+        const val SAVE_EVERY_CHECKS = 10
+        const val PRELOAD_CHECK_MS = 100L
         const val TAG = "PlaybackService"
 
         /** Tells Auto to show its search button (androidx.media's `BROWSER_SERVICE_EXTRAS_KEY_SEARCH_SUPPORTED`). */

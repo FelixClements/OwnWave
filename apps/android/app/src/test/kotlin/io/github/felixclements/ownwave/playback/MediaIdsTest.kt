@@ -23,6 +23,35 @@ class MediaIdsTest {
         assertEquals(PlayedFrom("library"), MediaIds.parseTrack(MediaIds.track("t1", null))!!.from)
     }
 
+    private val song = Song("t1", "Song", row = "t1 2026-12-27T10:00:00Z")
+
+    @Test fun `a song of a list knows its list and its row`() {
+        fun ref(source: Source) = MediaIds.parseTrack(MediaIds.track(song, source))!!
+        assertEquals(PlayedFrom("liked"), ref(Source.Liked).from)
+        assertEquals(PlayedFrom("library"), ref(Source.allTracks("a|b:c")).from)
+        assertEquals(PlayedFrom("library"), ref(Source.Recent).from)
+        assertEquals(PlayedFrom("artist", "a1"), ref(Source.artist("a1", "A")).from)
+        assertEquals(PlayedFrom("playlist", "p1"), ref(Source.playlist("p1", "P")).from)
+        assertEquals(PlayedFrom("search"), ref(Source.search("x")).from)
+        listOf(Source.Liked, Source.playlist("p1", "P")).forEach {
+            assertEquals("t1", ref(it).trackId)
+            assertEquals("t1 2026-12-27T10:00:00Z", ref(it).row)
+            // Without a station: `/played` and "Not in this station" go by this.
+            assertNull(ref(it).stationId)
+        }
+    }
+
+    @Test fun `a station's song is written as before`() {
+        assertEquals("track:t1|station:s1", MediaIds.track(song, Source.station("s1")))
+        assertNull(MediaIds.parseTrack("track:t1|station:s1")!!.row)
+    }
+
+    @Test fun `a type that is not known does not become one`() {
+        assertEquals(PlayedFrom("library"), MediaIds.parseTrack("track:t1|foo:1|r")!!.from)
+        assertNull(MediaIds.parseTrack("track:t1|foo")!!.stationId)
+        assertEquals(PlayedFrom("library"), MediaIds.parseTrack("track:t1|station:")!!.from)
+    }
+
     @Test fun `track uri gives the track id back and nothing else does`() {
         assertEquals("t1", MediaIds.trackIdFromUri(MediaIds.trackUri("t1")))
         assertNull(MediaIds.trackIdFromUri("https://example.com/track/t1"))

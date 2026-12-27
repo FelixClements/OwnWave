@@ -1,6 +1,8 @@
 package io.github.felixclements.ownwave.playback
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,5 +34,17 @@ class PlayReporterTest {
         assertTrue(reporter.shouldReport("a", 31_000, 240_000))
         reporter.reset()
         assertTrue(reporter.shouldReport("a", 31_000, 240_000))
+    }
+
+    @Test fun `a song of a list counts once, also when songs are added before it`() {
+        val liked = MediaIds.track(Song("t", "T"), Source.Liked)
+        assertEquals(playKey(liked, 3), playKey(liked, 53))
+        val twice = Source.playlist("p", "P")
+        assertNotEquals(playKey(MediaIds.track(Song("t", "T", row = "1"), twice), 0), playKey(MediaIds.track(Song("t", "T", row = "2"), twice), 0))
+    }
+
+    @Test fun `a track of a station counts again further on in the queue`() {
+        val track = MediaIds.track("t", "s")
+        assertNotEquals(playKey(track, 3), playKey(track, 53))
     }
 }

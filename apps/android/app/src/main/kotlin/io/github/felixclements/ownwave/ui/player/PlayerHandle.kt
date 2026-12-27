@@ -5,26 +5,35 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.github.felixclements.ownwave.api.models.FeedbackRequest
 import io.github.felixclements.ownwave.data.apiCall
+import io.github.felixclements.ownwave.playback.ListStart
+import io.github.felixclements.ownwave.playback.SongList
+import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.common.AppData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * What pages need from the player (the web's `usePlayer()`): what plays, play a station, and
+ * What pages need from the player (the web's `usePlayer()`): what plays, play a station or a list, and
  * like, ban or hide any track, not only the current one.
  */
 class PlayerHandle(
     private val vm: PlayerViewModel,
     private val stateRef: State<PlayerUiState>,
+    private val positionRef: State<Long>,
+    private val loadingRef: State<ListStart?>,
     private val app: AppData,
     private val scope: CoroutineScope,
     val expand: () -> Unit,
 ) {
     val state: PlayerUiState get() = stateRef.value
 
+    /** Changes twice a second: read it only where it is shown. */
+    val positionMs: Long get() = positionRef.value
+
     /** Like state the user changed here, over what the server last said. */
     private val likes = mutableStateMapOf<String, Boolean>()
+    private val bans = mutableStateMapOf<String, Boolean>()
 
     fun isActive(stationId: String) = state.stationId == stationId
 
@@ -39,6 +48,14 @@ class PlayerHandle(
     fun play(stationId: String, name: String) {
         if (!isPlaying(stationId)) playOrToggle(stationId, name)
     }
+
+    fun isActive(source: Source) = source.samePage(state.source)
+
+    /** Plays a list from the row [from], or from its first song, or [shuffle]s all of it. */
+    fun playList(list: SongList, from: String? = null, shuffle: Boolean = false) = vm.playList(ListStart(list, from, shuffle))
+
+    /** Whether the whole of this list is being read, to shuffle it. */
+    fun isShuffling(source: Source) = loadingRef.value.let { it != null && it.shuffle && source.samePage(it.list.source) }
 
     fun toggle() = vm.togglePlay()
     fun next() = vm.next()
@@ -65,15 +82,40 @@ class PlayerHandle(
         }
     }
 
+    /** Takes a like away, on a page that shows liked songs. */
+    suspend fun unlike(trackId: String): Result<Unit?> {
+        if (trackId == currentTrackId() && state.liked) {
+            vm.toggleLike()
+            return Result.success(Unit)
+        }
+        return apiCall { app.apis.feedback.deleteFeedback(UUID.fromString(trackId), FeedbackRequest(FeedbackRequest.Feedback.LIKE)) }
+            .onSuccess { likes[trackId] = false }
+    }
+
+    /** Whether lists leave the track out. */
+    fun banned(trackId: String, fallback: Boolean): Boolean = bans[trackId] ?: fallback
+
+    /** The track may play again. */
+    suspend fun allow(trackId: String): Result<Unit?> =
+        apiCall { app.apis.feedback.deleteFeedback(UUID.fromString(trackId), FeedbackRequest(FeedbackRequest.Feedback.BAN)) }.onSuccess {
+            bans[trackId] = false
+            vm.banChanged(trackId, false)
+        }
+
     /** Never play the track again, on any station. Skips it when it plays. */
     fun ban(trackId: String, onDone: () -> Unit = {}) {
         if (trackId == currentTrackId()) {
+            bans[trackId] = true
             vm.ban()
             onDone()
             return
         }
         scope.launch {
             apiCall { app.apis.playback.recordFeedback(UUID.fromString(trackId), FeedbackRequest(FeedbackRequest.Feedback.BAN)) }
+                .onSuccess {
+                    bans[trackId] = true
+                    vm.banChanged(trackId, true)
+                }
             app.invalidate()
             onDone()
         }
@@ -95,6 +137,16 @@ class PlayerHandle(
             app.invalidate()
         }
     }
+}
+
+/**
+ * The one row of a list to mark as playing: the row that plays when it is this list's, else the first
+ * with the song.
+ */
+fun playingRow(list: SongList, state: PlayerUiState): String? {
+    val same = list.songs.filter { it.id == state.current?.trackId }
+    val own = if (list.source.samePage(state.source)) same.find { it.row == state.row } else null
+    return (own ?: same.firstOrNull())?.row
 }
 
 val LocalPlayer = staticCompositionLocalOf<PlayerHandle> { error("No PlayerHandle") }

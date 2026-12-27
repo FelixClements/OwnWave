@@ -4,14 +4,19 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.felixclements.ownwave.api.models.CreditedArtist
+import io.github.felixclements.ownwave.playback.Source
 import kotlinx.coroutines.flow.first
 
-/** Where playback stopped: the station, the track that was playing and how far into it. */
+/**
+ * Where playback stopped: the station or list, the track that was playing and how far into it. One of
+ * [stationId] and [list] is set.
+ */
 data class ResumePoint(
-    val stationId: String,
+    val stationId: String?,
     val trackId: String,
     val title: String?,
     val artist: String?,
@@ -22,6 +27,22 @@ data class ResumePoint(
     val artists: List<CreditedArtist> = emptyList(),
     /** A similar song of an artist station. */
     val similar: Boolean = false,
+    val list: ListPoint? = null,
+)
+
+/**
+ * Where a list was. Only what finds the place again: the songs are read from the server when it
+ * resumes, so this stays small for a list of any length.
+ */
+data class ListPoint(
+    val source: Source,
+    /** The row that was playing, and the place it had in the list. */
+    val row: String,
+    val place: Int,
+    /** The row the user picked, if any. */
+    val began: String? = null,
+    /** What the order was shuffled with, see [io.github.felixclements.ownwave.playback.ListQueue]. */
+    val seed: Long? = null,
 )
 
 /**
@@ -32,8 +53,11 @@ class ResumeStore(private val dataStore: DataStore<Preferences>) {
 
     suspend fun load(): ResumePoint? {
         val prefs = dataStore.data.first()
+        // The station goes first: an app from before lists does not remove the list when it saves one.
+        val station = prefs[STATION]
+        val list = if (station == null) loadList(prefs) ?: return null else null
         return ResumePoint(
-            stationId = prefs[STATION] ?: return null,
+            stationId = station,
             trackId = prefs[TRACK] ?: return null,
             title = prefs[TITLE],
             artist = prefs[ARTIST],
@@ -42,12 +66,29 @@ class ResumeStore(private val dataStore: DataStore<Preferences>) {
             positionMs = prefs[POSITION] ?: 0L,
             artists = SongArtists.decode(prefs[ARTISTS]),
             similar = prefs[SIMILAR] ?: false,
+            list = list,
         )
     }
 
+    private fun loadList(prefs: Preferences): ListPoint? = ListPoint(
+        source = Source(
+            type = prefs[LIST_TYPE]?.takeIf { it in Source.LISTS } ?: return null,
+            id = prefs[LIST_ID],
+            name = prefs[LIST_NAME].orEmpty(),
+            query = prefs[LIST_QUERY].orEmpty(),
+            recent = prefs[LIST_RECENT] ?: false,
+        ),
+        row = prefs[LIST_ROW] ?: return null,
+        place = prefs[LIST_PLACE] ?: 0,
+        began = prefs[LIST_BEGAN],
+        seed = prefs[LIST_SEED],
+    )
+
+    /** An app from before lists reads the station first, and finds nothing to resume without one. */
+
     suspend fun save(point: ResumePoint) {
         dataStore.edit {
-            it[STATION] = point.stationId
+            it.setOrRemove(STATION, point.stationId)
             it[TRACK] = point.trackId
             it.setOrRemove(TITLE, point.title)
             it.setOrRemove(ARTIST, point.artist)
@@ -56,6 +97,16 @@ class ResumeStore(private val dataStore: DataStore<Preferences>) {
             it[POSITION] = point.positionMs
             it.setOrRemove(ARTISTS, SongArtists.encode(point.artists))
             it[SIMILAR] = point.similar
+            val list = point.list
+            it.setOrRemove(LIST_TYPE, list?.source?.type)
+            it.setOrRemove(LIST_ID, list?.source?.id)
+            it.setOrRemove(LIST_NAME, list?.source?.name)
+            it.setOrRemove(LIST_QUERY, list?.source?.query)
+            it.setOrRemove(LIST_RECENT, list?.source?.recent)
+            it.setOrRemove(LIST_ROW, list?.row)
+            it.setOrRemove(LIST_PLACE, list?.place)
+            it.setOrRemove(LIST_BEGAN, list?.began)
+            it.setOrRemove(LIST_SEED, list?.seed)
         }
     }
 
@@ -77,5 +128,14 @@ class ResumeStore(private val dataStore: DataStore<Preferences>) {
         val POSITION = longPreferencesKey("position_ms")
         val ARTISTS = stringPreferencesKey("artists")
         val SIMILAR = booleanPreferencesKey("similar")
+        val LIST_TYPE = stringPreferencesKey("list_type")
+        val LIST_ID = stringPreferencesKey("list_id")
+        val LIST_NAME = stringPreferencesKey("list_name")
+        val LIST_QUERY = stringPreferencesKey("list_query")
+        val LIST_RECENT = booleanPreferencesKey("list_recent")
+        val LIST_ROW = stringPreferencesKey("list_row")
+        val LIST_PLACE = intPreferencesKey("list_place")
+        val LIST_BEGAN = stringPreferencesKey("list_began")
+        val LIST_SEED = longPreferencesKey("list_seed")
     }
 }

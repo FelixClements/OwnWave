@@ -54,7 +54,7 @@ fun ArtistLinks(
         overflow = TextOverflow.Ellipsis,
     )
     Row(modifier) {
-        if (artists.isNullOrEmpty()) Part(text?.takeIf { it.isNotBlank() } ?: "Unknown artist")
+        if (artists.isNullOrEmpty()) Part(text?.takeIf { it.isNotBlank() } ?: "Unknown artist", Modifier.padding(linkPadding))
         artists.orEmpty().forEachIndexed { i, a ->
             if (i > 0) Part(", ")
             Part(

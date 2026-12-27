@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,10 +43,12 @@ import io.github.felixclements.ownwave.api.models.SearchHit
 import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.api.models.Track
 import io.github.felixclements.ownwave.data.apiBody
+import io.github.felixclements.ownwave.data.toSong
+import io.github.felixclements.ownwave.playback.SongList
+import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.Art
-import io.github.felixclements.ownwave.ui.common.ArtistLinks
 import io.github.felixclements.ownwave.ui.common.Colors
 import io.github.felixclements.ownwave.ui.common.Empty
 import io.github.felixclements.ownwave.ui.common.LocalAppData
@@ -53,10 +56,12 @@ import io.github.felixclements.ownwave.ui.common.PagePad
 import io.github.felixclements.ownwave.ui.common.PlayButton
 import io.github.felixclements.ownwave.ui.common.SearchField
 import io.github.felixclements.ownwave.ui.common.SectionHeader
+import io.github.felixclements.ownwave.ui.common.SongRow
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.TopSpacer
 import io.github.felixclements.ownwave.ui.common.cardGrid
 import io.github.felixclements.ownwave.ui.common.rememberQuery
+import io.github.felixclements.ownwave.ui.common.rememberSongRows
 import io.github.felixclements.ownwave.ui.common.rememberStations
 import io.github.felixclements.ownwave.ui.common.toColor
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
@@ -75,10 +80,10 @@ private fun reason(r: SearchHit.Reason) = when (r) {
 /** apps/web/src/pages/Search.tsx: genres to browse, or stations, tracks and artists that match. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SearchScreen() {
+fun SearchScreen(text: String = "") {
     val nav = LocalNavigator.current
-    var q by rememberSaveable { mutableStateOf("") }
-    var query by rememberSaveable { mutableStateOf("") }
+    var q by rememberSaveable { mutableStateOf(text) }
+    var query by rememberSaveable { mutableStateOf(text) }
     LaunchedEffect(q) {
         delay(250)
         query = q.trim()
@@ -91,6 +96,9 @@ fun SearchScreen() {
     val hits = stations.data?.results.orEmpty().mapNotNull { h -> h.stationId?.let(byId::get)?.let { h to it } }
     val tracks = library.data?.tracks.orEmpty()
     val artists = library.data?.artists.orEmpty()
+    // A song that was found plays by itself: the others only match the text.
+    val songs = remember(tracks) { tracks.map(Track::toSong) }
+    val rows = rememberSongRows(remember(songs, query) { SongList.whole(Source.search(query), songs) }, only = true)
 
     LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
         item(key = "field") {
@@ -115,7 +123,7 @@ fun SearchScreen() {
                             if (tracks.isEmpty()) Text("No tracks match.", fontSize = 14.sp, color = Ow.Muted)
                         }
                     }
-                    items(tracks.take(4), key = { "t-${it.id}" }) { TrackLine(it, withAlbum = true) }
+                    items(songs.take(4), key = { "t-${it.id}" }) { SongRow(it, rows, album = it.album) }
                     item(key = "top-s") { Spacer(Modifier.height(40.dp)) }
                 }
                 if (hits.size > 1) {
@@ -130,7 +138,7 @@ fun SearchScreen() {
                             Text("No station plays these yet: add a playlist that has them.", fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.padding(bottom = 12.dp))
                         }
                     }
-                    items(tracks.take(20), key = { "l-${it.id}" }) { TrackLine(it, withAlbum = false) }
+                    items(songs.take(20), key = { "l-${it.id}" }) { SongRow(it, rows) }
                     item(key = "lib-s") { Spacer(Modifier.height(40.dp)) }
                 }
                 if (artists.isNotEmpty()) {
@@ -239,20 +247,5 @@ private fun TopResult(station: Station, reason: String) {
             size = 48.dp,
             modifier = Modifier.align(Alignment.BottomEnd),
         )
-    }
-}
-
-@Composable
-private fun TrackLine(t: Track, withAlbum: Boolean) {
-    val app = LocalAppData.current
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = PagePad - 8.dp, vertical = 0.dp).padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Art(app.trackCover(t.id), t.album?.takeIf { it.isNotBlank() } ?: t.title, Modifier.size(40.dp))
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(t.title, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ArtistLinks(t.artists, t.artist, album = t.album?.takeIf { withAlbum })
-        }
     }
 }

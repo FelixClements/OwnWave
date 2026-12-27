@@ -12,6 +12,7 @@ Detail for [Phase 5 of the redesign plan](PLAN.md#phase-5-android-app).
 | PR 2: playback | ✅ Merged: [PR #88](https://github.com/FelixClements/OwnWave/pull/88). On the emulator with a real account: stations play, the queue and covers load, and a play was recorded. Still to check on a phone: an hour with the screen off, lock screen and Bluetooth controls, the notification's like and ban buttons. |
 | PR 3: Android Auto | ✅ Merged: [PR #89](https://github.com/FelixClements/OwnWave/pull/89). Build, 52 unit tests and lint pass. The smoke test `AutoBrowseSmokeTest` (platform `MediaBrowser`, the same path as Auto) passed against the real server: 4 tabs with the Auto hints, stations with readable covers, genres and playlists, search, and voice. Still to check: the DHU or a car (it was not installed), thumbs in Auto, and resume after the app was stopped. |
 | PR 4: signed release | ✅ Merged: [PR #90](https://github.com/FelixClements/OwnWave/pull/90). The release workflow, signing from secrets, the devices list in Settings (7 tests, 59 in all) and the install steps. A signed `assembleRelease` with R8 was built and checked locally with a throwaway key. Release keystore and secrets created 2026-12-04; the workflow is now `.github/workflows/release.yml` on tags `v*` and also tags the server images. First release: `v0.1.0`. |
+| Playing lists | ✅ Built ([issue #183](https://github.com/FelixClements/OwnWave/issues/183), [ADR 0010](../adr/0010-playback-queue.md#how-the-android-app-does-it)). See [Playing a list](#playing-a-list-issue-183). |
 | Artist pages and artist stations | ✅ Built ([issue #167](https://github.com/FelixClements/OwnWave/issues/167), [ADR 0009](../adr/0009-artist-stations.md)). See [Artists](#artists-issue-167). |
 
 ### Picking this up later
@@ -104,16 +105,22 @@ apps/android/
   ✅ playback/
   ✅   PlaybackService.kt     MediaLibraryService + MediaLibrarySession.Callback
   ✅   MediaIds.kt            station:/track: media ids, ownwave://track/<id> URIs
+  ✅   PlaybackQueue.kt       what plays next, for a station and a list: starting, paging, ends, bans, resuming; pure Kotlin
+  ✅   ListQueue.kt           the songs of a list in the order they play, also shuffled; pure Kotlin
+  ✅   Source.kt              what plays: a station or a list, its songs and pages
+  ✅   ListStarts.kt          hands a list from the page to the service, inside the process
+  ✅   PreloadDelay.kt        the next song of a list loads after 3 s
   ✅   StationQueue.kt        refill, dedupe, rounds of small stations; pure Kotlin
   ✅   ItemExtras.kt          credited artists and the similar mark on a MediaItem, for the phone UI
   ✅   PlayReporter.kt        30 s or half-track rule -> POST /played, listens -> POST /listens
   ✅   QualityPolicy.kt       network -> Quality
   ✅   StreamResolver.kt      ownwave://track/<id> -> https URL with current quality
-  ✅   Commands.kt            LIKE / BAN session commands
+  ✅   Commands.kt            LIKE / BAN session commands, PLAY_LIST / BAN_CHANGED for the app itself
   ✅   BrowseTree.kt          /api/browse -> browse entries (Auto): node check, 60 s cache, paging, search picks
+  ✅ data/SongLists.kt       the pages of a list, for the screens and the player
   ✅ artwork/ArtworkUris.kt   content://…artwork/<stations|playlists|tracks>/<id> <-> api/<kind>/<id>/cover
   ✅ artwork/ArtworkProvider.kt  content:// proxy for covers (Auto, notification, phone UI)
-  ✅ data/ResumeStore.kt     last station, track (with its artists) and position (DataStore "resume")
+  ✅ data/ResumeStore.kt     last station or list, track (with its artists) and position (DataStore "resume")
   app/src/androidTest/…/AutoBrowseSmokeTest.kt  manual smoke test against a signed-in device
 ```
 
@@ -158,6 +165,16 @@ The plan:
 - **Buffering:** `DefaultLoadControl` with a modest buffer (about 30 s minimum, 120 s maximum). It is enough for tunnels in the car without fetching a whole track over mobile data. The first play of a track in a new quality streams while the server transcodes it (no Content-Length), so the seek bar may be unknown until the transcode is cached.
 - **Audio focus and noisy audio:** `setAudioAttributes(..., handleAudioFocus = true)` and `setHandleAudioBecomingNoisy(true)`.
 
+### Playing a list (issue #183)
+
+The rules are in [ADR 0010](../adr/0010-playback-queue.md). How it was built:
+
+- A page puts the list in `ListStarts` and sends `PLAY_LIST` with its number. `ControllerAccess.isOwnApp` keeps that command, and `BAN_CHANGED`, to the app itself.
+- `PlaybackQueue` decides what plays next, for stations too. It talks to the player through `QueuePlayer`, so its tests need no player. Everything that loads belongs to one start (`Run`), so a late answer cannot change what was started after it.
+- A list's media id is `track:<trackId>|<type>[:<id>]|<row>`. The type and id go to `/api/listens`; the row tells a song apart that is in the list twice.
+- `songPage` reads the pages, for the screens and for the player.
+- The position is not part of `PlayerUiState`, so rows are not drawn again while a song plays.
+
 ### Android Auto (✅ PR 3)
 
 How it was built:
@@ -165,8 +182,8 @@ How it was built:
 - **Browse:** `onGetChildren` passes the node id to `/api/browse` unchanged. `BrowseTree` refuses unknown node ids locally, so they never reach the server as 404s (CrowdSec counts 404s). It caches each node for 60 s, because Auto asks again on every screen change, and failures are not cached. Folders are browsable, and stations are playable `station:<id>` items. Paging is done locally and cannot overflow when Auto asks for `Int.MAX_VALUE` items.
 - **Root hints:** folders show as lists and stations as a grid. `android.media.browse.SEARCH_SUPPORTED` turns on Auto's search button. The server root has 4 tabs (Stations, Recently played, Genres, Playlists).
 - **Signed out:** browse and search return `ERROR_SESSION_AUTHENTICATION_EXPIRED` with "Sign in to OwnWave on your phone", which Auto shows.
-- **Voice:** a `searchQuery` in `onSetMediaItems` plays the first playable hit of `/api/search/stations`. An empty query ("play OwnWave") resumes the last station, or plays the most recent one. The activity also has the `MEDIA_PLAY_FROM_SEARCH` filter (lint requires it) and sends the query to the service through a `MediaController`.
-- **Resume:** a `ResumePoint` (station, track and its metadata, position) is saved on every track change and pause. `onPlaybackResumption` puts that track first at its position. When `isForPlayback` is true, the rest of the station's queue follows. When it is false, nothing is fetched. A `MediaButtonReceiver` lets a Bluetooth play button start it. Sign-out clears the point.
+- **Voice:** a `searchQuery` in `onSetMediaItems` plays the first playable hit of `/api/search/stations`. An empty query ("play OwnWave") goes on with the list that played last, or else plays the last station, or the most recent one. The activity also has the `MEDIA_PLAY_FROM_SEARCH` filter (lint requires it) and sends the query to the service through a `MediaController`.
+- **Resume:** a `ResumePoint` (station or list, track and its metadata, position) is saved on every track change and pause, and every 10 s. `onPlaybackResumption` gives only that track at its position, so it starts at once. The queue reads the rest while it plays. When `isForPlayback` is false, nothing is fetched. A `MediaButtonReceiver` lets a Bluetooth play button start it. Sign-out clears the point.
 - **Artwork:** every cover, including track covers in the notification and the phone UI, is a `content://` URI from `ArtworkProvider`. The provider allows 4 fetches at a time, so a grid of covers does not burst the server. Only `stations`, `playlists` and `tracks` with plain ids are allowed. It serves only `image/*` responses. A 204 or 404 gets a generated placeholder PNG. The session's bitmap loader reads `content://` through `DefaultDataSource`.
 - **Thumbs:** the like and ban `CommandButton`s from PR 2 are the custom actions Auto shows. Not yet checked in Auto.
 

@@ -62,6 +62,10 @@ import io.github.felixclements.ownwave.api.models.SetPlaylistMatchRequest
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.data.apiBody
 import io.github.felixclements.ownwave.data.apiCall
+import io.github.felixclements.ownwave.data.toSong
+import io.github.felixclements.ownwave.data.toSongs
+import io.github.felixclements.ownwave.playback.SongList
+import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.Art
@@ -72,6 +76,7 @@ import io.github.felixclements.ownwave.ui.common.Empty
 import io.github.felixclements.ownwave.ui.common.ErrorText
 import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.HeroHeader
+import io.github.felixclements.ownwave.ui.common.ListButtons
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.Mutation
 import io.github.felixclements.ownwave.ui.common.OwButton
@@ -79,15 +84,19 @@ import io.github.felixclements.ownwave.ui.common.OwDialog
 import io.github.felixclements.ownwave.ui.common.OwIconButton
 import io.github.felixclements.ownwave.ui.common.OwTextField
 import io.github.felixclements.ownwave.ui.common.PagePad
+import io.github.felixclements.ownwave.ui.common.SongRows
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.TabItem
 import io.github.felixclements.ownwave.ui.common.Tabs
 import io.github.felixclements.ownwave.ui.common.TopSpacer
+import io.github.felixclements.ownwave.ui.common.TrackRow
 import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.common.aspectSquare
 import io.github.felixclements.ownwave.ui.common.rememberArtColor
 import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberQuery
+import io.github.felixclements.ownwave.ui.common.rememberSongRows
+import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.stations.StationDraft
 import io.github.felixclements.ownwave.ui.stations.StationEditor
@@ -136,6 +145,10 @@ fun PlaylistScreen(id: String, session: Session) {
         }
     }
 
+    // The songs that are in the library. The rest stays visible in its own tab, and is passed over.
+    val list = remember(data) { SongList.whole(Source.playlist(p.id, p.name), data.items.toSongs()) }
+    val rows = rememberSongRows(list)
+
     LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
         item(key = "hero") {
             HeroHeader(
@@ -170,6 +183,7 @@ fun PlaylistScreen(id: String, session: Session) {
                         OwIconButton(Icons.Default.Delete, "Delete playlist", { deleting = true })
                     }
                 }
+                if (list.songs.isNotEmpty()) ListButtons(list, p.name, Modifier.padding(bottom = 16.dp))
                 p.lastSyncError?.let { Text("Last sync failed: $it", fontSize = 14.sp, color = Ow.Danger, modifier = Modifier.padding(bottom = 16.dp)) }
                 ErrorText(sync.error ?: remove.error)
                 Tabs(
@@ -203,7 +217,7 @@ fun PlaylistScreen(id: String, session: Session) {
             }
         } else {
             itemsIndexed(items, key = { _, it -> it.spotifyTrackId }) { i, it ->
-                ItemRow(it, i + 1, p.lastSyncedAt, actions = if (isAdmin) ({ ItemActions(it, p.id) { picking = it } }) else null)
+                ItemRow(it, i + 1, p.lastSyncedAt, rows.takeIf { tab == ItemTab.Matched }, actions = if (isAdmin) ({ ItemActions(it, p.id) { picking = it } }) else null)
             }
         }
         item(key = "end") { Spacer(Modifier.height(32.dp)) }
@@ -230,42 +244,52 @@ fun PlaylistScreen(id: String, session: Session) {
     }
 }
 
+/** With [rows], a tap plays the playlist from here. */
 @Composable
-private fun ItemRow(item: PlaylistItem, index: Int, lastSync: OffsetDateTime?, actions: (@Composable () -> Unit)?) {
+private fun ItemRow(item: PlaylistItem, index: Int, lastSync: OffsetDateTime?, rows: SongRows?, actions: (@Composable () -> Unit)?) {
     val app = LocalAppData.current
     val now = OffsetDateTime.now()
     val isNew = Duration.between(item.firstSeenAt, now).toDays() < NEW_DAYS
     // Every sync refreshes last_seen_at of the tracks Spotify still lists.
     val rotatedOut = lastSync != null && item.lastSeenAt.isBefore(lastSync.minusMinutes(1))
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = PagePad - 4.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("$index", fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.width(32.dp))
-        val trackId = item.trackId
-        if (trackId != null) {
-            Art(app.trackCover(trackId), item.title, Modifier.size(40.dp))
-        } else {
-            Box(
-                Modifier.size(40.dp).border(1.dp, Ow.Line, RoundedCornerShape(6.dp)),
-                contentAlignment = Alignment.Center,
-            ) { Text("?", color = Ow.Faint) }
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(item.title, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(item.artists.joinToString(", "), fontSize = 13.sp, color = Ow.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val badges = buildList {
-                if (isNew) add("New" to true)
-                if (rotatedOut) add("Rotated out" to false)
-                if (item.matchMethod == PlaylistItem.MatchMethod.FUZZY) add("Fuzzy" to false)
-                if (item.manual) add((if (trackId != null) "Set by hand" else "Marked missing") to false)
-            }
-            if (badges.isNotEmpty()) {
-                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    badges.forEach { (text, accent) -> Badge(text, accent) }
+    val trackId = item.trackId
+    val song = remember(item) { item.toSong() }
+    val current = rows?.isCurrent(item.spotifyTrackId) == true
+    TrackRow(
+        title = item.title,
+        subtitle = { pad ->
+            Column(Modifier.padding(pad)) {
+                Text(item.artists.joinToString(", "), fontSize = 13.sp, color = Ow.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val badges = buildList {
+                    if (isNew) add("New" to true)
+                    if (rotatedOut) add("Rotated out" to false)
+                    if (item.matchMethod == PlaylistItem.MatchMethod.FUZZY) add("Fuzzy" to false)
+                    if (item.manual) add((if (trackId != null) "Set by hand" else "Marked missing") to false)
+                }
+                if (badges.isNotEmpty()) {
+                    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        badges.forEach { (text, accent) -> Badge(text, accent) }
+                    }
                 }
             }
-        }
+        },
+        cover = {
+            if (trackId != null) {
+                Art(app.trackCover(trackId), item.title, Modifier.size(40.dp))
+            } else {
+                Box(
+                    Modifier.size(40.dp).border(1.dp, Ow.Line, RoundedCornerShape(6.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { Text("?", color = Ow.Faint) }
+            }
+        },
+        index = index,
+        current = current,
+        playing = current && rows.isPlaying,
+        banned = song != null && LocalPlayer.current.banned(song.id, song.banned),
+        onClick = if (rows != null && song != null) ({ rows.press(song.row) }) else null,
+        clickLabel = song?.let { rows?.label(it) }.orEmpty(),
+    ) {
         item.durationMs?.let { Text(Format.duration(it.toDouble() / 1000), fontSize = 13.sp, color = Ow.Muted) }
         actions?.invoke()
     }

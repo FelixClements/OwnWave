@@ -1,6 +1,6 @@
 # 0010: The playback queue has a source: a station or a list
 
-Status: accepted, 2026-12-27. Built in the web player (issues #180 and #181). The Android app follows the same rules (issues #183 and #184).
+Status: accepted, 2026-12-27. Built in the web player (issues #180 and #181). The Android app follows the same rules: it plays lists (issue #183), and gets queued songs, shuffle and repeat with #184.
 
 ## Context
 
@@ -130,6 +130,35 @@ and an end.
 - **After a reload** nothing is streamed or counted until Play. The current song
   and the bans are checked at once, other songs that are gone are passed over.
 - **The song menu** is one component for every row. A new entry goes in one place.
+
+## How the Android app does it
+
+The rules are the same. What differs comes from the service, which plays without
+a screen and can be killed at any time.
+
+- **The service reads the list.** The screen hands over the part it has loaded,
+  inside the app's process: a media controller carries at most about 1 MB. Only
+  the app itself can start a list. Car hosts and other trusted controllers have
+  stations, and show and control a list.
+- **The player holds a part of the list**, about 150 songs around the current
+  one, and gets more as it gets near either end.
+- **Resuming.** Android can kill the app, and then a headset, the notification
+  or Android Auto starts it again. The saved song plays at once at its position,
+  without waiting for the server, and the rest is read while it plays. Saved are
+  the source, the song and its row, its place, the row the user picked, and the
+  seed of a shuffled order: not the songs. The position is saved every 10
+  seconds.
+- **A list that changed since** goes on after the row that played. That row is
+  looked for from 50 places before its old place on, in at most 5 pages. If it
+  is gone, the list goes on from the old place. A song that was banned since is
+  skipped.
+- **A shuffled list keeps its order**, also after it was resumed: the order is
+  computed from the seed and the row. New songs get a place in between.
+- **"Play OwnWave"** goes on with what played last. A list goes on at its song
+  and position, a station starts as before. Any other request searches stations.
+- **Next on the last song** does nothing. The song plays to its end, and then the
+  list goes back to its first song.
+- **An older app** that finds a saved list has nothing to resume.
 
 ## Consequences
 
