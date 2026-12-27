@@ -47,6 +47,24 @@ describe('a stored queue', () => {
     expect(savedQueue('a')).toEqual(JSON.parse(before));
   });
 
+  it('comes back from a personal playlist, with two entries of one song', () => {
+    const mine: Source = { type: 'personal_playlist', id: uuid(4), name: 'Mix', href: `/personal-playlist/${uuid(4)}` };
+    const twice = [{ ...song(1), key: 'e1' }, { ...song(1), key: 'e2' }];
+    const q = queue({ source: mine, songs: twice, at: 1, queued: [{ ...song(9), from: mine }], rest: { offset: 200, key: ['personalPlaylist', uuid(4)] } });
+    saveQueue('a', q);
+    expect(savedQueue('a')).toMatchObject(q);
+    // From a version after this one, with a source that is not known here.
+    localStorage.setItem('ownwave.queue.a', localStorage.getItem('ownwave.queue.a')!.replaceAll('personal_playlist', 'podcast'));
+    expect(savedQueue('a')).toBeNull();
+  });
+
+  it('comes back when the version before personal playlists stored it', () => {
+    const before =
+      '{"v":1,"source":{"type":"playlist","id":"p1","name":"Techno Bunker","href":"/playlist/p1"},"list":true,"songs":[{"id":"x1","title":"One","artist":"Oxia","artists":[{"id":"a1","name":"Oxia"}],"duration_seconds":321,"release_id":"r1","liked":false,"banned":false,"key":"sp1"}],"at":0,"detour":null,"queued":[{"id":"x3","title":"Three","from":{"type":"release","id":"r1","name":"First","href":"/release/r1"}}],"position":12.5,"counted":true,"repeat":"off"}';
+    localStorage.setItem('ownwave.queue.a', before);
+    expect(savedQueue('a')).toEqual(JSON.parse(before));
+  });
+
   it('keeps 2000 songs of a longer list, and reads the rest again', () => {
     saveQueue('a', queue({ songs: songs(5000), at: 1000, rest: { offset: 5000, key: ['tracks', ''] } }), (s) => ({ offset: songs(5000).findIndex((x) => x.id === s.id) + 1, key: ['tracks', ''] }));
     const kept = savedQueue('a')!;

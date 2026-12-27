@@ -92,8 +92,8 @@ and an end.
 
 ## How the web player does it
 
-- **Listens** say what they were played from: `station`, `artist`, `playlist`
-  and `release` with an id, `liked`, `library` and `search` without. Recently played counts
+- **Listens** say what they were played from: `station`, `artist`, `playlist`,
+  `personal_playlist` and `release` with an id, `liked`, `library` and `search` without. Recently played counts
   as `library`, because the API names no value for it. The history gets a
   station only from a station's songs.
 - **Pages.** The queue asks for the next page, up to 200 songs, when 2 songs are
@@ -207,4 +207,13 @@ a screen and can be killed at any time.
 - Songs that are added to a list while it plays are only heard if they come
   after the part that is loaded.
 - Releases (issue #182) are a list like the others: in the order of their page,
-  disc by disc. Personal playlists (issue #187) need no new rules either.
+  disc by disc.
+- Personal playlists (issue #187) are a list too, but one that the user changes
+  while it plays. **What plays keeps the order it was started with**: a song that
+  is moved, added or removed on the page is not moved, added or removed in the
+  player. Play goes on with that list, also when it is over and waits at its
+  first song. Shuffle, or a press on another song, starts what the page shows.
+  The part that is not loaded yet is read by position when it is its turn.
+  Changes there are heard. A song may be missed then, but no entry plays twice.
+  If the playlist is deleted, the list ends after the songs that are loaded, and
+  no message says so.

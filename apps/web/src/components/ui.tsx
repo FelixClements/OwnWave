@@ -149,16 +149,24 @@ export function Select<T extends string>({ label, value, onChange, options }: { 
   );
 }
 
+/** `data-first` on something in it gives that the focus when it opens. */
 export function Modal({ title, open, onClose, children, footer, wide }: { title: string; open: boolean; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
+    const before = document.activeElement;
     if (open && !d.open) {
       if (typeof d.showModal === 'function') d.showModal();
       else d.setAttribute('open', ''); // no modal dialog support
     }
     if (!open && d.open) d.close?.();
+    if (!d.contains(before)) d.querySelector<HTMLElement>('[data-first]')?.focus();
+    return () => {
+      // The focus goes back, unless it has gone elsewhere.
+      const now = document.activeElement;
+      if (before instanceof HTMLElement && before.isConnected && !d.contains(before) && (!now || now === document.body || d.contains(now))) before.focus({ preventScroll: true });
+    };
   }, [open]);
   if (!open) return null;
   return (
@@ -172,7 +180,7 @@ export function Modal({ title, open, onClose, children, footer, wide }: { title:
     >
       <div className="flex max-h-[90vh] flex-col">
         <div className="flex items-center justify-between px-6 pb-2 pt-5">
-          <h2 className="text-xl font-bold">{title}</h2>
+          <h2 className="min-w-0 break-words text-xl font-bold">{title}</h2>
           <IconButton label="Close" onClick={onClose}>
             <X className="h-5 w-5" />
           </IconButton>
@@ -264,7 +272,7 @@ export function Art({ src, name, className, rounded = 'md' }: { src?: string; na
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase())
+    .map((w) => [...w][0]?.toUpperCase()) // an emoji is more than one of w's characters
     .join('');
   const radius = rounded === 'full' ? 'rounded-full' : rounded === 'md' ? 'rounded-md' : '';
   return (

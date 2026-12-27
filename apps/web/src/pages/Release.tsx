@@ -1,5 +1,6 @@
 import { Fragment, useMemo, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
+import { ListPlus } from 'lucide-react';
 import { ApiError } from '@/api/client';
 import type { ReleasePage as Release } from '@/api/types';
 import { discsOf } from '@/lib/discs';
@@ -8,11 +9,13 @@ import { useRelease } from '@/lib/queries';
 import { usePlayer } from '@/player/PlayerProvider';
 import { releaseList } from '@/player/source';
 import { ArtistLinks, HeroBody, HeroHeader, releaseCover, useArtColor } from '@/components/media';
+import { useAddToPlaylist } from '@/components/personal-playlists';
 import { ListButtons, ListError, NumberedSong, useSongList } from '@/components/songs';
 import { Art, Button, Empty, Spinner } from '@/components/ui';
 
 function ReleaseView({ release }: { release: Release }) {
   const { banned } = usePlayer();
+  const addToPlaylist = useAddToPlaylist();
   const color = useArtColor(releaseCover(release.id), release.title);
   const list = useMemo(() => releaseList(release), [release]);
   const discs = useMemo(() => discsOf(release.songs), [release]);
@@ -50,6 +53,9 @@ function ReleaseView({ release }: { release: Release }) {
           <>
             <div className="flex flex-wrap items-center gap-4 py-6">
               <ListButtons list={list} what={release.title} primary />
+              <Button aria-label={`Add ${release.title} to a playlist`} onClick={() => addToPlaylist({ name: release.title, songs: list.songs })}>
+                <ListPlus className="h-4 w-4" aria-hidden /> Add to playlist
+              </Button>
             </div>
             <ListError list={list} />
             {discs.map((disc) => {

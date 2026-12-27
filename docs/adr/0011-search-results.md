@@ -1,6 +1,6 @@
 # 0011: Search results have one order for all kinds
 
-Status: accepted, 2026-12-27. Built in the web player (issue #182) and the Android app (issue #185).
+Status: accepted, 2026-12-27. Built in the web player (issue #182) and the Android app (issue #185). Personal playlists were added in the web player (issue #187); the Android app follows (issue #188).
 
 ## Context
 
@@ -12,11 +12,13 @@ of the page when no station matched. Songs, artists and releases carry a
 
 ## Decision
 
-1. **The order is fixed**: top result, stations, songs, artists, releases.
-   Stations and songs keep their place when there are none.
+1. **The order is fixed**: top result, stations, songs, the user's own
+   playlists, artists, releases. Stations and songs keep their place when there
+   are none. The other sections only show when they have something.
 2. **The top result is what has the best match rank, of any kind.** On a tie a
-   station wins, because stations are the heart of OwnWave. Then an artist, a
-   release and a song: what has more music goes first. A banned song is never
+   station wins, because stations are the heart of OwnWave. Then a playlist of
+   the user, who gave it that name, and then an artist, a release and a song:
+   what has more music goes first. A banned song is never
    the top result, and something without a rank is not either.
 3. **A station gets its rank in the client**, on the scale of the API:
 
@@ -40,6 +42,19 @@ of the page when no station matched. Songs, artists and releases carry a
 8. **A text is a recent search once the user presses Enter or a result.** The
    last 10 are kept on the device for each user, each once whatever its case
    and spaces, and are removed when the user signs out.
+
+9. **Own playlists have a section of their own, "Your playlists"**, and a filter
+   with that name (`?type=playlists` on the web). The top result says "Your
+   playlist". Spotify playlists are not a result by themselves: they find the
+   stations that play them, as before. So the two kinds never stand in one list.
+
+## How the web player does it
+
+- **`personal_playlists` may be missing** from the answer of `/api/search`. Then
+  there are none.
+- **The cover needs the version of the playlist**, which the search answer does
+  not have. It comes from the list of the user's playlists, which is only read
+  when the search has found one. Until then the letters of the name show.
 
 ## How the Android app does it
 
@@ -70,4 +85,8 @@ differs comes from the phone.
   user types, and the chosen one could disappear.
 - **Keep the old results until the new ones are there.** Less flicker, but the
   user could press the top result of a text that is no longer there.
+- **Own playlists before the songs**, or first of all. A user has few of them and
+  finds them on the Playlists page; a text is far more often a song.
+- **Own and Spotify playlists in one section.** They look alike and differ in who
+  sees them and who can change them.
 - **Count a search after a pause in typing.** "daf" and "daft" would be kept.

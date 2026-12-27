@@ -183,7 +183,7 @@ export function ListError({ list }: { list: SongList }) {
 }
 
 /** The end of a list on the page: loads the next part when it comes into view. */
-export function MoreSongs({ pages }: { pages: ReturnType<typeof useSongPages> }) {
+export function MoreSongs({ pages }: { pages: Pick<ReturnType<typeof useSongPages>, 'hasNextPage' | 'isFetchingNextPage' | 'isFetchNextPageError'> & { fetchNextPage: () => unknown } }) {
   const end = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = pages;
   // After a failure only the button asks again, or it would never stop.

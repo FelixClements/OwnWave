@@ -8,6 +8,7 @@ import { useStations } from '@/lib/queries';
 import { usePlayer } from '@/player/PlayerProvider';
 import { stationCover } from './media';
 import { Messages } from './Messages';
+import { PersonalPlaylistsProvider } from './personal-playlists';
 import { NowPlaying, PlayerBar } from './player-ui';
 import { Shortcuts } from './Shortcuts';
 import { SongMenuProvider } from './song-menu';
@@ -236,31 +237,33 @@ export function Shell() {
   const [shortcuts, setShortcuts] = useState(false);
   const onScroll = useScrollPosition(mainRef);
   return (
-    <SongMenuProvider>
-      <div className="flex h-dvh flex-col gap-2 bg-base p-0 md:p-2">
-        <div className="flex min-h-0 flex-1 gap-2">
-          <Sidebar />
-          <main
-            ref={mainRef}
-            onScroll={(e) => {
-              setScrolled(e.currentTarget.scrollTop > 40);
-              onScroll();
-            }}
-            className="relative min-h-0 flex-1 overflow-y-auto bg-panel md:rounded-lg"
-          >
-            <TopBar scrolled={scrolled} onShortcuts={() => setShortcuts(true)} />
-            <div className="px-4 pb-10 md:px-8">
-              <Outlet />
-            </div>
-          </main>
+    <PersonalPlaylistsProvider>
+      <SongMenuProvider>
+        <div className="flex h-dvh flex-col gap-2 bg-base p-0 md:p-2">
+          <div className="flex min-h-0 flex-1 gap-2">
+            <Sidebar />
+            <main
+              ref={mainRef}
+              onScroll={(e) => {
+                setScrolled(e.currentTarget.scrollTop > 40);
+                onScroll();
+              }}
+              className="relative min-h-0 flex-1 overflow-y-auto bg-panel md:rounded-lg"
+            >
+              <TopBar scrolled={scrolled} onShortcuts={() => setShortcuts(true)} />
+              <div className="px-4 pb-10 md:px-8">
+                <Outlet />
+              </div>
+            </main>
+          </div>
+          <PlayerBar />
+          <MobileNav />
+          <NowPlaying />
+          <Messages />
+          <Shortcuts help={shortcuts} onHelp={setShortcuts} />
         </div>
-        <PlayerBar />
-        <MobileNav />
-        <NowPlaying />
-        <Messages />
-        <Shortcuts help={shortcuts} onHelp={setShortcuts} />
-      </div>
-    </SongMenuProvider>
+      </SongMenuProvider>
+    </PersonalPlaylistsProvider>
   );
 }
 

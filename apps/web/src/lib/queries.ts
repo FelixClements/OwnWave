@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, call, callAs } from '@/api/client';
+import { ApiError, api, call, callAs } from '@/api/client';
 import type {
   AdminHealth,
   Artist,
@@ -8,6 +8,7 @@ import type {
   GenreReport,
   GenreStationSettings,
   OutsideSource,
+  PersonalPlaylist,
   QueueTrack,
   ReleaseHit,
   ScanStatus,
@@ -17,7 +18,8 @@ import type {
   StationRequest,
   StationSuggestion,
 } from '@/api/types';
-import { artistList, artistSource, releaseList, releaseSource, type LoadSongs, type SongList, type Source } from '@/player/source';
+import { artistList, artistSource, personalPlaylistSource, releaseList, releaseSource, type LoadSongs, type SongList, type Source } from '@/player/source';
+import type { PlaylistRequests } from './playlist-changes';
 
 /** Query keys in one place so invalidations stay consistent. */
 export const keys = {
@@ -34,6 +36,8 @@ export const keys = {
   browse: (node: string) => ['browse', node] as const,
   playlists: ['playlists'] as const,
   playlist: (id: string, items?: string) => ['playlists', id, items ?? 'all'] as const,
+  personalPlaylists: ['personalPlaylists'] as const,
+  personalPlaylist: (id: string) => ['personalPlaylist', id] as const,
   picks: (id: string) => ['playlists', id, 'picks'] as const,
   genres: ['genres'] as const,
   tracks: (q: string) => ['tracks', q] as const,
@@ -274,6 +278,32 @@ export function usePlaylistActions() {
   };
 }
 
+// --- personal playlists -------------------------------------------------
+
+/** The user's own playlists, the last used first. */
+export const usePersonalPlaylists = ({ enabled = true, fresh }: { enabled?: boolean; /** Ask again, however new the last answer is. */ fresh?: boolean } = {}) =>
+  useQuery({
+    queryKey: keys.personalPlaylists,
+    queryFn: () => call(api.GET('/api/personal-playlists')).then((r) => r.playlists),
+    enabled,
+    refetchOnMount: fresh ? 'always' : true,
+  });
+
+export const createPersonalPlaylist = (name: string): Promise<PersonalPlaylist> => call(api.POST('/api/personal-playlists', { body: { name } }));
+
+/** What can be asked of the server for one of them. `PlaylistChanges` says when. */
+export function playlistRequests(id: string): PlaylistRequests {
+  const path = { id };
+  return {
+    read: (offset, limit) => call(api.GET('/api/personal-playlists/{id}', { params: { path, query: { limit, offset } } })),
+    add: (body) => call(api.POST('/api/personal-playlists/{id}/entries', { params: { path }, body })),
+    remove: (entry_ids) => call(api.POST('/api/personal-playlists/{id}/entries/remove', { params: { path }, body: { entry_ids } })),
+    move: (entryId, body) => call(api.PUT('/api/personal-playlists/{id}/entries/{entryId}/position', { params: { path: { id, entryId } }, body })),
+    rename: (name) => call(api.PUT('/api/personal-playlists/{id}', { params: { path }, body: { name } })),
+    delete: () => call(api.DELETE('/api/personal-playlists/{id}', { params: { path } })),
+  };
+}
+
 // --- genres -------------------------------------------------------------
 
 export const useGenres = () =>
@@ -336,12 +366,29 @@ export const feedbackPages = (feedback: Feedback): SongPages => ({
     })),
 });
 
+/** A personal playlist for the player. One that was deleted meanwhile ends there. */
+export const personalPages = (id: string): SongPages => ({
+  queryKey: keys.personalPlaylist(id),
+  load: (offset, limit) =>
+    playlistRequests(id)
+      .read(offset, limit)
+      .then(({ playlist, entries }) => ({
+        rows: entries.map((e) => ({ ...e.track, key: e.id })),
+        more: entries.length > 0 && offset + entries.length < playlist.song_count,
+      }))
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 404) return { rows: [], more: false };
+        throw e;
+      }),
+});
+
 /** The pages with this query key, as a stored queue remembers them. */
 export function songPages(key: readonly unknown[]): SongPages | undefined {
   const [name, of] = key;
   if (name === 'tracks' && typeof of === 'string') return trackPages(of);
   if (name === 'feedback' && (of === 'like' || of === 'ban')) return feedbackPages(of);
   if (name === 'history') return historyPages;
+  if (name === 'personalPlaylist' && typeof of === 'string') return personalPages(of);
   return undefined;
 }
 
@@ -359,6 +406,12 @@ export const useArtist = (id: string | undefined) => useQuery({ ...artistQuery(i
 
 /** A release with its songs in order. */
 export const useRelease = (id: string) => useQuery(releaseQuery(id));
+
+/** All songs of a personal playlist, for the player to read when it is played. */
+export function unreadPlaylist(p: Pick<PersonalPlaylist, 'id' | 'name'>): SongList {
+  const { queryKey: key, load } = personalPages(p.id);
+  return { source: personalPlaylistSource(p), songs: [], rest: { offset: 0, load, key } };
+}
 
 /**
  * The songs of an artist or a release that was found, for the player. They

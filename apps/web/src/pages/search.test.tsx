@@ -399,7 +399,7 @@ describe('search', () => {
       await loaded();
       await waitFor(() => expect(headings()).toHaveLength(5));
       const buttons = within(screen.getByRole('group', { name: 'Filter results' })).getAllByRole('button');
-      expect(buttons.map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([['All', 'true'], ['Stations', 'false'], ['Songs', 'false'], ['Artists', 'false'], ['Releases', 'false']]);
+      expect(buttons.map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([['All', 'true'], ['Stations', 'false'], ['Songs', 'false'], ['Your playlists', 'false'], ['Artists', 'false'], ['Releases', 'false']]);
       for (const [kind, name, n] of [['Stations', /^Station \d/, 10], ['Artists', /^Artist \d/, 20], ['Releases', /^Release \d/, 20]] as const) {
         await user.click(filter(kind));
         expect(headings()).toEqual([kind]);

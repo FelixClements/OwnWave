@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'rea
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
 import { Ban, EyeOff, Heart, Sparkle } from 'lucide-react';
-import type { CreditedArtist, Playlist, QueueTrack, Station, Track } from '@/api/types';
+import type { CreditedArtist, PersonalPlaylist, Playlist, QueueTrack, Station, Track } from '@/api/types';
 import { FALLBACK, imageColor, nameColor, rgb, type Rgb } from '@/lib/color';
 import { formatDuration, plural } from '@/lib/format';
 import { useGenreNames } from '@/lib/queries';
@@ -18,6 +18,13 @@ export const artistCover = (id: string) => `/api/artists/${encodeURIComponent(id
 /** The playlist's Spotify cover, once a sync has downloaded it. */
 export const playlistCover = (p: Pick<Playlist, 'id' | 'has_cover'>) =>
   p.has_cover ? `/api/playlists/${encodeURIComponent(p.id)}/cover` : undefined;
+
+/**
+ * The cover of a personal playlist: that of its first song that has one. A
+ * browser keeps it, also that there is none, so each version has its own.
+ */
+export const personalPlaylistCover = (p: Pick<PersonalPlaylist, 'id' | 'song_count'> & { version?: string }) =>
+  p.song_count && p.version ? `/api/personal-playlists/${encodeURIComponent(p.id)}/cover?v=${encodeURIComponent(p.version)}` : undefined;
 
 export const releaseCover = (id: string) => `/api/releases/${encodeURIComponent(id)}/cover`;
 
@@ -145,7 +152,7 @@ export function CardGrid({ children }: { children: ReactNode }) {
 
 export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section className="mb-10">
+    <section className="mb-10" aria-label={title}>
       <div className="mb-3 flex items-end justify-between gap-4">
         <h2 className="text-2xl font-bold tracking-tight">{title}</h2>
         {action}
@@ -177,7 +184,7 @@ export function HeroHeader({ color, art, kind, title, meta }: { color: Rgb; art:
     >
       <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-end">
         <div className="w-44 shrink-0 shadow-[0_8px_40px_rgba(0,0,0,.6)] sm:w-56">{art}</div>
-        <div className="min-w-0 text-center sm:text-left">
+        <div className="min-w-0 max-w-full text-center sm:text-left">
           <div className="text-[13px] font-semibold">{kind}</div>
           <h1 className="mt-1 break-words text-4xl font-black leading-tight tracking-tight sm:text-5xl lg:text-6xl">{title}</h1>
           {meta && <div className="mt-3 text-sm text-ink/80">{meta}</div>}

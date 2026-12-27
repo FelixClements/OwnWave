@@ -79,7 +79,7 @@ How well something fits the text of a search, from 0 (its name is the text) to 4
 _Avoid_: score, relevance
 
 **Top result**:
-The one result with the best match rank of any kind. On a tie a station goes first, then an artist, a release and a song. It is never a banned song.
+The one result with the best match rank of any kind. On a tie a station goes first, then a personal playlist, an artist, a release and a song. It is never a banned song.
 _Avoid_: best match, featured result
 
 **Recent search**:
