@@ -7,6 +7,7 @@ export type Device = S['Device'];
 export type Track = S['Track'];
 export type QueueTrack = S['QueueTrack'];
 export type HistoryEntry = S['HistoryEntry'];
+export type Listen = S['Listen'];
 export type Album = S['Album'];
 export type Artist = S['Artist'];
 export type CreditedArtist = S['CreditedArtist'];

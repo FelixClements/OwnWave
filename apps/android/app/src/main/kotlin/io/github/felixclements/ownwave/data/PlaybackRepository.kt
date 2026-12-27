@@ -2,7 +2,9 @@ package io.github.felixclements.ownwave.data
 
 import io.github.felixclements.ownwave.api.models.FeedbackRequest
 import io.github.felixclements.ownwave.api.models.HideTrackRequest
+import io.github.felixclements.ownwave.api.models.Listen
 import io.github.felixclements.ownwave.api.models.QueueTrack
+import io.github.felixclements.ownwave.api.models.RecordListensRequest
 import io.github.felixclements.ownwave.api.models.RecordPlayRequest
 import io.github.felixclements.ownwave.auth.Session
 import kotlinx.serialization.SerializationException
@@ -26,6 +28,10 @@ class PlaybackRepository(private val apis: ApiFactory) {
             UUID.fromString(trackId),
             RecordPlayRequest(stationId = stationId ?: ""),
         )
+    }.isSuccess
+
+    suspend fun recordListen(session: Session, listen: Listen): Boolean = call {
+        apis.forServer(session.server).playback.recordListens(RecordListensRequest(listOf(listen)))
     }.isSuccess
 
     suspend fun setLiked(session: Session, trackId: String, liked: Boolean): Boolean = call {

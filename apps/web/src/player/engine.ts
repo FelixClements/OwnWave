@@ -1,3 +1,5 @@
+import type { EndReason } from './listens';
+
 /**
  * Plays a queue of tracks through two audio elements: the active one plays,
  * the standby one preloads the next track (which also warms the server's
@@ -26,6 +28,10 @@ export interface AudioLike {
 export type EngineEvents<T> = {
   /** A track became the current one (index into the engine's queue). */
   onTrack?: (track: T, index: number) => void;
+  /** The current track is over; comes before the onTrack of the next one. */
+  onEnd?: (reason: EndReason) => void;
+  /** The current track makes a sound from now on, or stopped to: paused, or waiting for data. */
+  onSound?: (on: boolean) => void;
   onPlaying?: (playing: boolean) => void;
   onTime?: (position: number, duration: number) => void;
   /** Fewer than LOOKAHEAD tracks are left: append more. */
@@ -54,6 +60,7 @@ export class PlayerEngine<T extends EngineTrack> {
   /** Tracks that failed since a track last played. */
   private failed = new Set<string>();
   private wantPlaying = false;
+  private sound = false;
   private readonly detach: (() => void)[] = [];
 
   constructor(
@@ -65,9 +72,13 @@ export class PlayerEngine<T extends EngineTrack> {
     for (const el of audio) {
       el.preload = 'auto';
       this.listen(el, 'timeupdate', () => el === this.active && this.onTimeUpdate());
-      this.listen(el, 'ended', () => el === this.active && this.advance());
+      this.listen(el, 'ended', () => el === this.active && this.advance('finished'));
       this.listen(el, 'play', () => el === this.active && this.events.onPlaying?.(true));
       this.listen(el, 'pause', () => el === this.active && !this.fading && this.events.onPlaying?.(false));
+      // 'play' only says that it wants to; 'playing' that it does.
+      this.listen(el, 'playing', () => el === this.active && this.setSound(true));
+      this.listen(el, 'waiting', () => el === this.active && this.setSound(false));
+      this.listen(el, 'pause', () => el === this.active && this.setSound(false));
       this.listen(el, 'error', () => {
         if (el !== this.active) return;
         const t = this.queue[this.index];
@@ -75,7 +86,7 @@ export class PlayerEngine<T extends EngineTrack> {
           this.failed.add(t.id);
           this.events.onError?.(t, new Error('playback error'));
         }
-        this.advance();
+        this.advance('stopped');
       });
     }
   }
@@ -107,10 +118,15 @@ export class PlayerEngine<T extends EngineTrack> {
   get playing(): boolean {
     return this.wantPlaying;
   }
+  /** Whether the current track makes a sound right now. */
+  get sounding(): boolean {
+    return this.sound && !this.active.paused;
+  }
 
   /** Replaces the queue and starts at index. */
   load(tracks: T[], index = 0, autoplay = true) {
     this.stopFade();
+    this.leave('replaced');
     this.queue = [...tracks];
     this.askedMore = false;
     this.failed.clear();
@@ -162,6 +178,7 @@ export class PlayerEngine<T extends EngineTrack> {
     const next = this.queue[this.index + 1];
     const keep = this.queue.filter((t, k) => k < this.index || t.id !== id);
     if (keep.length === this.queue.length) return;
+    if (current) this.leave('removed');
     this.queue = keep;
     if (current) {
       this.standbyFor = -1;
@@ -194,7 +211,7 @@ export class PlayerEngine<T extends EngineTrack> {
 
   next() {
     this.stopFade();
-    this.advance();
+    this.advance('next');
   }
 
   previous() {
@@ -203,6 +220,7 @@ export class PlayerEngine<T extends EngineTrack> {
       return;
     }
     this.stopFade();
+    this.leave('previous');
     this.start(this.index - 1, this.wantPlaying);
   }
 
@@ -221,6 +239,7 @@ export class PlayerEngine<T extends EngineTrack> {
 
   dispose() {
     this.stopFade();
+    this.leave('stopped');
     this.active.pause();
     this.standby.pause();
     this.detach.forEach((d) => d());
@@ -263,8 +282,20 @@ export class PlayerEngine<T extends EngineTrack> {
     this.standby.pause();
   }
 
-  private advance() {
-    if (this.index < this.queue.length) this.start(this.index + 1, this.wantPlaying);
+  private advance(reason: EndReason) {
+    if (this.index >= this.queue.length) return;
+    this.leave(reason);
+    this.start(this.index + 1, this.wantPlaying);
+  }
+
+  private leave(reason: EndReason) {
+    this.sound = false;
+    if (this.current) this.events.onEnd?.(reason);
+  }
+
+  private setSound(on: boolean) {
+    this.sound = on;
+    this.events.onSound?.(on);
   }
 
   private preloadNext() {
@@ -304,6 +335,7 @@ export class PlayerEngine<T extends EngineTrack> {
     let step = 0;
     to.volume = 0;
     void Promise.resolve(to.play()).catch((e) => this.handlePlayError(e));
+    this.leave('finished');
     // The incoming track is now the current one.
     [this.active, this.standby] = [to, from];
     this.index = n;
