@@ -16,6 +16,7 @@ import { LoginPage } from '@/pages/Login';
 import { NotFoundPage } from '@/pages/NotFound';
 import { PlaylistPage } from '@/pages/Playlist';
 import { PlaylistsPage } from '@/pages/Playlists';
+import { ReleasePage } from '@/pages/Release';
 import { SearchPage } from '@/pages/Search';
 import { SettingsDialog } from '@/pages/Settings';
 import { SetupPage } from '@/pages/Setup';
@@ -70,6 +71,7 @@ function SignedInApp() {
           <Route path="stations" element={<StationsPage />} />
           <Route path="station/:id" element={<StationPage />} />
           <Route path="artist/:id" element={<ArtistPage />} />
+          <Route path="release/:id" element={<ReleasePage />} />
           <Route path="genre/:id" element={<GenrePage />} />
           <Route path="playlists" element={<PlaylistsPage />} />
           <Route path="playlist/:id" element={<PlaylistPage />} />

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, call, setUnauthorizedHandler } from '@/api/client';
 import type { User } from '@/api/types';
 import { keys } from './queries';
+import { forgetSearches } from './recent-searches';
 
 type AuthValue = {
   user: User | null;
@@ -62,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     logout: async () => {
       await beforeLogout();
+      if (me.data) forgetSearches(me.data.id);
       await call(api.POST('/api/logout')).catch(() => {});
       qc.clear();
       qc.setQueryData(keys.me, null);

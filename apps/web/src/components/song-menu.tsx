@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
-import { Ban, EyeOff, Heart, ListEnd, ListStart, MoreHorizontal, RotateCcw, User, type LucideIcon } from 'lucide-react';
+import { Ban, Disc3, EyeOff, Heart, ListEnd, ListStart, MoreHorizontal, RotateCcw, User, type LucideIcon } from 'lucide-react';
 import type { Track } from '@/api/types';
 import { usePlayer } from '@/player/PlayerProvider';
 import type { Source } from '@/player/source';
@@ -59,7 +59,7 @@ function useSongItems({ song, from, hidden, extra = [] }: SongMenuTarget): MenuI
     { label: 'Play next', icon: ListStart, onSelect: () => player.enqueue([song], from, true) },
     { label: 'Add to queue', icon: ListEnd, onSelect: () => player.enqueue([song], from) },
     ...artists.map((a) => ({ label: artists.length > 1 ? `Go to ${a.name}` : 'Go to artist', icon: User, onSelect: () => goTo(`/artist/${a.id}`) })),
-    // "Go to release" (song.release_id) goes here once it has a page: issue #182.
+    ...(song.release_id ? [{ label: 'Go to release', icon: Disc3, onSelect: () => goTo(`/release/${song.release_id}`) }] : []),
     { label: player.liked(song) ? 'Unlike' : 'Like', icon: Heart, onSelect: () => player.like(song) },
     ...(from.type === 'station' && !hidden ? [{ label: 'Not in this station', icon: EyeOff, onSelect: () => player.hide({ ...song, from }) }] : []),
     player.banned(song)

@@ -92,8 +92,8 @@ and an end.
 
 ## How the web player does it
 
-- **Listens** say what they were played from: `station`, `artist` and `playlist`
-  with an id, `liked`, `library` and `search` without. Recently played counts
+- **Listens** say what they were played from: `station`, `artist`, `playlist`
+  and `release` with an id, `liked`, `library` and `search` without. Recently played counts
   as `library`, because the API names no value for it. The history gets a
   station only from a station's songs.
 - **Pages.** The queue asks for the next page, up to 200 songs, when 2 songs are
@@ -113,6 +113,9 @@ and an end.
   fails the player says that only a part is shuffled.
 - **Songs that cannot be played** are passed over. A list stops after 3 in a
   row, or else a missing music folder would run through the whole list.
+- **An artist or a release that was found by search** is a list whose songs are
+  not read yet. They are read when it is played, by the same rule as the next
+  page of a list, so a late answer never replaces what was started meanwhile.
 - **Marking.** One row of a list is marked as playing: the row that plays, or
   the first with that song when something else plays it.
 
@@ -135,5 +138,5 @@ and an end.
 - Shuffling a very long list takes a moment before the first song.
 - Songs that are added to a list while it plays are only heard if they come
   after the part that is loaded.
-- Releases (issue #182) and personal playlists (issue #187) are further lists and
-  need no new rules.
+- Releases (issue #182) are a list like the others: in the order of their page,
+  disc by disc. Personal playlists (issue #187) need no new rules either.

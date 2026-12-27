@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { Shuffle } from 'lucide-react';
+import { Ban, Shuffle } from 'lucide-react';
 import type { Track } from '@/api/types';
+import { formatDuration } from '@/lib/format';
 import type { useSongPages } from '@/lib/queries';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
 import { playingRow, type SongList } from '@/player/source';
+import { ArtistLinks } from './media';
 import { HOLDABLE, MenuButton, useMenuPress, useSongMenu, type MenuAnchor } from './song-menu';
 import { Art, Button, Equalizer, ErrorText, PauseGlyph, PlayGlyph, Spinner } from './ui';
 
@@ -122,17 +124,49 @@ export function SongArt({ id, name, mark, pauses, onPlay }: RowState & { id: str
   );
 }
 
+/** Shows that lists leave this song out. */
+export const BannedMark = () => (
+  <span title="Never plays">
+    <Ban className="h-3.5 w-3.5 text-muted" aria-hidden />
+    <span className="sr-only">Never plays</span>
+  </span>
+);
+
+/** A song of an artist or a release, with its number. */
+export const NumberedSong = memo(function NumberedSong({ song, n, banned, ...state }: RowState & { song: Track; n: number; banned: boolean }) {
+  return (
+    <SongRow as="li" song={{ ...song, key: song.id }} {...state} className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-4 px-3 py-2 text-sm">
+      <SongNumber n={n} {...state} />
+      <span className="min-w-0">
+        <span className="flex items-center gap-2">
+          <span className={clsx('truncate font-medium', state.mark && 'text-accent', banned && 'opacity-50')}>{song.title}</span>
+          {banned && <BannedMark />}
+        </span>
+        <span className="block truncate text-[13px] text-muted">
+          <ArtistLinks artists={song.artists} text={song.artist} />
+        </span>
+      </span>
+      <span className="text-[13px] tabular-nums text-muted">{formatDuration(song.duration_seconds)}</span>
+    </SongRow>
+  );
+});
+
+/** Whether a list plays, and a button's press on it: play from the first song, pause or go on. */
+export function useListPlay(list: SongList) {
+  const player = usePlayer();
+  // Also while a queued song plays: this list goes on after it.
+  const active = !!player.track && player.current?.href === list.source.href;
+  return { active, playing: active && player.playing, onPlay: () => (active ? player.toggle() : void player.playList(list)) };
+}
+
 /** Play and Shuffle for a whole list. `what` names it, as in "Play liked songs". */
 export function ListButtons({ list, what, primary }: { list: SongList; what: string; primary?: boolean }) {
   const player = usePlayer();
-  const { href } = list.source;
-  // Also while a queued song plays: this list goes on after it.
-  const active = !!player.track && player.current?.href === href;
-  const pauses = active && player.playing;
-  const loading = player.loading && player.source?.href === href;
+  const { playing: pauses, onPlay } = useListPlay(list);
+  const loading = player.loading && player.source?.href === list.source.href;
   return (
     <>
-      <Button variant={primary ? 'primary' : 'secondary'} aria-label={`${pauses ? 'Pause' : 'Play'} ${what}`} onClick={() => (active ? player.toggle() : void player.playList(list))}>
+      <Button variant={primary ? 'primary' : 'secondary'} aria-label={`${pauses ? 'Pause' : 'Play'} ${what}`} onClick={onPlay}>
         {pauses ? <PauseGlyph className="h-4 w-4" /> : <PlayGlyph className="h-4 w-4" />} {pauses ? 'Pause' : 'Play'}
       </Button>
       <Button aria-label={`Shuffle ${what}`} loading={loading} onClick={() => void player.playList(list, { shuffle: true })}>

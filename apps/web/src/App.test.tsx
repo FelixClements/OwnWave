@@ -761,7 +761,7 @@ describe('App', () => {
       await user.click(within(release).getByRole('button', { name: /Show 2 more/ }));
       expect(within(release).getAllByRole('listitem')).toHaveLength(5);
       expect(within(main).getByRole('region', { name: 'Songs without a release' })).toBeInTheDocument();
-      expect(hrefs(within(main).getByRole('region', { name: 'Aether' }))).toEqual(['/artist/a1', '/artist/a2']);
+      expect(hrefs(within(main).getByRole('region', { name: 'Aether' }))).toEqual(['/release/r2', '/artist/a1', '/artist/a2']);
       // Songs are for viewing only.
       expect(within(main).queryByRole('button', { name: /Like|Never play/ })).not.toBeInTheDocument();
 

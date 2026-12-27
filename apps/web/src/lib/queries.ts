@@ -2,12 +2,14 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { api, call, callAs } from '@/api/client';
 import type {
   AdminHealth,
+  Artist,
   ArtistPage,
   Feedback,
   GenreReport,
   GenreStationSettings,
   OutsideSource,
   QueueTrack,
+  ReleaseHit,
   ScanStatus,
   ScanSummary,
   SetupStatus,
@@ -15,7 +17,7 @@ import type {
   StationRequest,
   StationSuggestion,
 } from '@/api/types';
-import type { LoadSongs } from '@/player/source';
+import { artistList, artistSource, releaseList, releaseSource, type LoadSongs, type SongList, type Source } from '@/player/source';
 
 /** Query keys in one place so invalidations stay consistent. */
 export const keys = {
@@ -27,6 +29,7 @@ export const keys = {
   hidden: (id: string) => ['hidden', id] as const,
   poolGenres: (ids: string[] | 'all') => ['poolGenres', ids === 'all' ? 'all' : [...ids].sort().join(',')] as const,
   artist: (id: string) => ['artists', id] as const,
+  release: (id: string) => ['releases', id] as const,
   suggestions: ['suggestions'] as const,
   browse: (node: string) => ['browse', node] as const,
   playlists: ['playlists'] as const,
@@ -342,13 +345,37 @@ export function songPages(key: readonly unknown[]): SongPages | undefined {
   return undefined;
 }
 
+const artistQuery = (id: string) => ({
+  queryKey: keys.artist(id),
+  queryFn: () => call(api.GET('/api/artists/{id}', { params: { path: { id } } })),
+});
+const releaseQuery = (id: string) => ({
+  queryKey: keys.release(id),
+  queryFn: () => call(api.GET('/api/releases/{id}', { params: { path: { id } } })),
+});
+
 /** An artist with their songs by release, and the user's station of them. */
-export const useArtist = (id: string | undefined) =>
-  useQuery({
-    queryKey: keys.artist(id ?? ''),
-    queryFn: () => call(api.GET('/api/artists/{id}', { params: { path: { id: id! } } })),
-    enabled: !!id,
+export const useArtist = (id: string | undefined) => useQuery({ ...artistQuery(id ?? ''), enabled: !!id });
+
+/** A release with its songs in order. */
+export const useRelease = (id: string) => useQuery(releaseQuery(id));
+
+/**
+ * The songs of an artist or a release that was found, for the player. They
+ * are read when the list is played: its page has none of them yet.
+ */
+export function useUnreadLists() {
+  const qc = useQueryClient();
+  const unread = (source: Source, read: () => Promise<SongList>): SongList => ({
+    source,
+    songs: [],
+    rest: { offset: 0, load: async () => ({ rows: [...(await read()).songs], more: false }) },
   });
+  return {
+    artistSongs: (a: Pick<Artist, 'id' | 'name'>) => unread(artistSource(a), () => qc.fetchQuery(artistQuery(a.id)).then(artistList)),
+    releaseSongs: (r: Pick<ReleaseHit, 'id' | 'title'>) => unread(releaseSource(r), () => qc.fetchQuery(releaseQuery(r.id)).then(releaseList)),
+  };
+}
 
 export const useSearch = (q: string) =>
   useQuery({

@@ -1,14 +1,13 @@
-import { memo, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import clsx from 'clsx';
 import { ApiError } from '@/api/client';
-import type { ArtistPage as Artist, ArtistRelease, Track } from '@/api/types';
-import { formatDuration, plural } from '@/lib/format';
+import type { ArtistPage as Artist, ArtistRelease } from '@/api/types';
+import { plural } from '@/lib/format';
 import { useArtist, useGenreNames, useSaveStation } from '@/lib/queries';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
-import { stationSource, type SongList } from '@/player/source';
-import { ArtistLinks, HeroBody, HeroHeader, artistCover, useArtColor } from '@/components/media';
-import { ListButtons, ListError, SongNumber, SongRow, useSongList, type RowState } from '@/components/songs';
+import { artistList, stationSource, type SongList } from '@/player/source';
+import { HeroBody, HeroHeader, artistCover, useArtColor } from '@/components/media';
+import { ListButtons, ListError, NumberedSong, useSongList } from '@/components/songs';
 import { Art, Button, Empty, ErrorText, PlayButton, PlayGlyph, Spinner } from '@/components/ui';
 
 /** How many releases, and how many songs of each, show before the buttons for more. */
@@ -59,29 +58,10 @@ function Actions({ artist, list }: { artist: Artist; list: SongList }) {
   );
 }
 
-const Row = memo(function Row({ song, n, ...state }: RowState & { song: Track; n: number }) {
-  return (
-    <SongRow
-      as="li"
-      song={{ ...song, key: song.id }}
-      {...state}
-      className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-4 px-3 py-2 text-sm"
-    >
-      <SongNumber n={n} {...state} />
-      <span className="min-w-0">
-        <span className={clsx('block truncate font-medium', state.mark && 'text-accent')}>{song.title}</span>
-        <span className="block truncate text-[13px] text-muted">
-          <ArtistLinks artists={song.artists} text={song.artist} />
-        </span>
-      </span>
-      <span className="text-[13px] tabular-nums text-muted">{formatDuration(song.duration_seconds)}</span>
-    </SongRow>
-  );
-});
-
 function Release({ release, rows }: { release: ArtistRelease; rows: ReturnType<typeof useSongList> }) {
   const [all, setAll] = useState(false);
   const title = release.title ?? 'Songs without a release';
+  const { banned } = usePlayer();
   const songs = all ? release.songs : release.songs.slice(0, SONGS);
   const more = release.songs.length - songs.length;
   return (
@@ -89,13 +69,21 @@ function Release({ release, rows }: { release: ArtistRelease; rows: ReturnType<t
       <div className="mb-2 flex items-center gap-3">
         <Art src={coverUrl(release.songs[0].id)} name={title} className="h-12 w-12" />
         <div className="min-w-0">
-          <h2 className="truncate font-bold">{title}</h2>
+          <h2 className="truncate font-bold">
+            {release.id ? (
+              <Link to={`/release/${release.id}`} className="rounded-sm hover:underline focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
+                {title}
+              </Link>
+            ) : (
+              title
+            )}
+          </h2>
           <p className="text-[13px] text-muted">{plural(release.songs.length, 'song')}</p>
         </div>
       </div>
       <ol>
         {songs.map((t, i) => (
-          <Row key={t.id} song={t} n={i + 1} mark={rows.markOf(t.id)} pauses={rows.pauses(t.id)} onPlay={rows.onPlay} onMenu={rows.onMenu} />
+          <NumberedSong key={t.id} song={t} n={i + 1} banned={banned(t)} mark={rows.markOf(t.id)} pauses={rows.pauses(t.id)} onPlay={rows.onPlay} onMenu={rows.onMenu} />
         ))}
       </ol>
       {more > 0 && (
@@ -112,13 +100,7 @@ function ArtistView({ artist }: { artist: Artist }) {
   const color = useArtColor(artistCover(artist.id), artist.name);
   const [all, setAll] = useState(false);
   // Every song of the artist, also those the page does not show yet.
-  const list = useMemo<SongList>(
-    () => ({
-      source: { type: 'artist', id: artist.id, name: artist.name, href: `/artist/${artist.id}` },
-      songs: artist.releases.flatMap((r) => r.songs.map((t) => ({ ...t, key: t.id }))),
-    }),
-    [artist],
-  );
+  const list = useMemo(() => artistList(artist), [artist]);
   const rows = useSongList(list);
   const releases = all ? artist.releases : artist.releases.slice(0, RELEASES);
   const more = artist.releases.length - releases.length;

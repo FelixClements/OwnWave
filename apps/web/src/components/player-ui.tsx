@@ -8,7 +8,7 @@ import { rgb } from '@/lib/color';
 import { coverUrl, usePlaybackTime, usePlayer } from '@/player/PlayerProvider';
 import type { Repeat as RepeatMode } from '@/player/engine';
 import type { Source } from '@/player/source';
-import { ArtistLinks, useArtColor } from './media';
+import { ArtistLinks, ReleaseLink, useArtColor } from './media';
 import { MenuButton, useSongMenu } from './song-menu';
 import { UpNext } from './up-next';
 import { Art, IconButton, PauseGlyph, PlayGlyph } from './ui';
@@ -215,6 +215,7 @@ function MiniProgress() {
 
 const PLAYING_FROM: Record<Source['type'], string> = {
   station: 'Playing from station',
+  release: 'Playing from release',
   artist: 'Playing from artist',
   playlist: 'Playing from playlist',
   liked: 'Playing from your library',
@@ -271,7 +272,12 @@ export function NowPlaying() {
               <h2 className="truncate text-2xl font-bold">{t.title}</h2>
               <p className="truncate text-ink/70">
                 <ArtistLinks artists={t.artists} text={t.artist} onNavigate={() => p.setExpanded(false)} />
-                {t.album && ` · ${t.album}`}
+                {t.album && (
+                  <>
+                    {' · '}
+                    <ReleaseLink song={t} onNavigate={() => p.setExpanded(false)} />
+                  </>
+                )}
               </p>
             </div>
             {t.from.type === 'station' && (

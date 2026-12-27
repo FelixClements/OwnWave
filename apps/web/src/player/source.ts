@@ -1,4 +1,5 @@
-import type { QueueTrack, Station, Track } from '@/api/types';
+import type { Artist, ArtistPage, QueueTrack, ReleasePage, Station, Track } from '@/api/types';
+import { discsOf } from '@/lib/discs';
 import type { PlayedFrom } from './listens';
 
 /**
@@ -12,6 +13,8 @@ export type Source = PlayedFrom & {
 };
 
 export const stationSource = (s: Pick<Station, 'id' | 'name'>): Source => ({ type: 'station', id: s.id, name: s.name, href: `/station/${s.id}` });
+export const artistSource = (a: Pick<Artist, 'id' | 'name'>): Source => ({ type: 'artist', id: a.id, name: a.name, href: `/artist/${a.id}` });
+export const releaseSource = (r: Pick<ReleasePage, 'id' | 'title'>): Source => ({ type: 'release', id: r.id, name: r.title, href: `/release/${r.id}` });
 
 /** A song in the player, and what it is played from: queued songs come from anywhere. */
 export type PlayerSong = Track &
@@ -38,6 +41,14 @@ export type SongList = {
   /** The rows are plays, not songs: each song plays only once. */
   once?: boolean;
 };
+
+const listSong = (song: Track): ListSong => ({ ...song, key: song.id });
+
+/** Every song of an artist, release by release. */
+export const artistList = (page: ArtistPage): SongList => ({ source: artistSource(page), songs: page.releases.flatMap((r) => r.songs.map(listSong)) });
+
+/** The songs of a release in the order its page shows them. */
+export const releaseList = (page: ReleasePage): SongList => ({ source: releaseSource(page), songs: discsOf(page.songs).flatMap((d) => d.songs.map(({ song }) => listSong(song))) });
 
 /** The server gives at most this many songs at a time. */
 const MAX_PAGE = 200;

@@ -19,6 +19,11 @@ export const artistCover = (id: string) => `/api/artists/${encodeURIComponent(id
 export const playlistCover = (p: Pick<Playlist, 'id' | 'has_cover'>) =>
   p.has_cover ? `/api/playlists/${encodeURIComponent(p.id)}/cover` : undefined;
 
+export const releaseCover = (id: string) => `/api/releases/${encodeURIComponent(id)}/cover`;
+
+const TEXT_LINK =
+  'rounded-sm hover:text-ink hover:underline focus-visible:text-ink focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent';
+
 /**
  * A song's artists, each name a link to their page. `text` is the credit as
  * written, shown while the song's artists are not known yet.
@@ -30,16 +35,22 @@ export function ArtistLinks({ artists, text, onNavigate }: { artists?: CreditedA
       {artists.map((a, i) => (
         <Fragment key={a.id}>
           {i > 0 && ', '}
-          <Link
-            to={`/artist/${a.id}`}
-            onClick={onNavigate}
-            className="rounded-sm hover:text-ink hover:underline focus-visible:text-ink focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-          >
+          <Link to={`/artist/${a.id}`} onClick={onNavigate} className={TEXT_LINK}>
             {a.name}
           </Link>
         </Fragment>
       ))}
     </>
+  );
+}
+
+/** The name of the release a song is on, as a link to its page. A song can have the name only. */
+export function ReleaseLink({ song, onNavigate }: { song: Pick<Track, 'album' | 'release_id'>; onNavigate?: () => void }) {
+  if (!song.album || !song.release_id) return <>{song.album}</>;
+  return (
+    <Link to={`/release/${song.release_id}`} onClick={onNavigate} className={TEXT_LINK}>
+      {song.album}
+    </Link>
   );
 }
 
@@ -49,35 +60,81 @@ export function useStationGenreLabel() {
   return (s: Pick<Station, 'genres' | 'artist'>) => (s.artist ? 'Artist station' : s.genres.length ? s.genres.map(name).join(', ') : 'All genres');
 }
 
-/** Square station card with a play button that appears on hover. */
+/**
+ * Square card that opens its page wherever it is pressed, with a play button
+ * of its own: under the pointer, or always on a touch screen.
+ */
+export function Card({
+  to,
+  art,
+  title,
+  subtitle,
+  active,
+  playing,
+  playLabel,
+  onPlay,
+}: {
+  to: string;
+  art: ReactNode;
+  title: string;
+  subtitle: ReactNode;
+  /** It is what plays, also while it is paused. */
+  active: boolean;
+  playing: boolean;
+  /** What the button plays, as in "Play Techno". */
+  playLabel: string;
+  onPlay: () => void;
+}) {
+  return (
+    <div className="group relative flex flex-col gap-3 rounded-lg bg-card/0 p-3 transition focus-within:bg-card hover:bg-card">
+      {art}
+      <div className="min-w-0">
+        {/* The link lies over the whole card, and the play button over the link. */}
+        <Link
+          to={to}
+          className={clsx(
+            'block truncate font-semibold after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-accent',
+            active && 'text-accent',
+          )}
+        >
+          {title}
+        </Link>
+        <div className="line-clamp-2 text-[13px] text-muted">{subtitle}</div>
+      </div>
+      {/* As high as the artwork, which is square. */}
+      <div className="pointer-events-none absolute inset-x-3 top-3 aspect-square">
+        <PlayButton
+          size="md"
+          playing={playing}
+          label={playing ? playLabel.replace(/^Play/, 'Pause') : playLabel}
+          onClick={onPlay}
+          className={clsx(
+            'pointer-events-auto absolute bottom-2 right-2 duration-200',
+            playing
+              ? 'translate-y-0 opacity-100'
+              : 'translate-y-2 opacity-0 focus-visible:translate-y-0 focus-visible:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100 group-hover:translate-y-0 group-hover:opacity-100 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-100',
+          )}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function StationCard({ station, subtitle }: { station: Station; subtitle?: string }) {
   const player = usePlayer();
   const label = useStationGenreLabel();
   const active = player.station?.id === station.id;
-  const playing = active && player.playing;
   return (
-    <Link
+    <Card
       to={`/station/${station.id}`}
-      className="group relative flex flex-col gap-3 rounded-lg bg-card/0 p-3 transition hover:bg-card focus-visible:bg-card focus-visible:outline-none"
-    >
-      <div className="relative">
-        <Art src={stationCover(station.id)} name={station.name} className="aspect-square w-full shadow-lift" />
-        <PlayButton
-          size="md"
-          playing={playing}
-          label={playing ? `Pause ${station.name}` : `Play ${station.name}`}
-          onClick={() => (active ? player.toggle() : void player.playStation(station))}
-          className={clsx(
-            'absolute bottom-2 right-2 transition duration-200',
-            playing ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:opacity-100',
-          )}
-        />
-      </div>
-      <div className="min-w-0">
-        <div className={clsx('truncate font-semibold', active && 'text-accent')}>{station.name}</div>
-        <div className="line-clamp-2 text-[13px] text-muted">{subtitle ?? `${label(station)} · ${plural(station.track_count, 'track')}`}</div>
-      </div>
-    </Link>
+      art={<Art src={stationCover(station.id)} name={station.name} className="aspect-square w-full shadow-lift" />}
+      title={station.name}
+      subtitle={subtitle ?? `${label(station)} · ${plural(station.track_count, 'track')}`}
+      active={active}
+      playing={active && player.playing}
+      playLabel={`Play ${station.name}`}
+      onPlay={() => (active ? player.toggle() : void player.playStation(station))}
+    />
   );
 }
 
@@ -186,7 +243,7 @@ const TrackRow = memo(function TrackRow({
         )}
       </span>
       <span role="cell" className="hidden truncate text-muted md:block">
-        {t.album}
+        <ReleaseLink song={t} />
       </span>
       <span role="cell" className="hidden text-right tabular-nums text-muted md:block">
         {formatDuration(t.duration_seconds)}

@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { NavLink, NavigationType, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import clsx from 'clsx';
 import { ChevronLeft, ChevronRight, Home, Keyboard, Library, ListMusic, LogOut, Plus, Search, Settings, Shield, Volume2 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
@@ -208,15 +208,33 @@ function MobileNav() {
   );
 }
 
+/**
+ * A new page starts at its top. Back and forward show a page where the user
+ * left it, as far as it has its content by then. Returns what to call when
+ * the page scrolls.
+ */
+function useScrollPosition(page: RefObject<HTMLElement>) {
+  const { key, pathname } = useLocation();
+  const how = useNavigationType();
+  const left = useRef(new Map<string, number>());
+  const shown = useRef(pathname);
+  useLayoutEffect(() => {
+    const el = page.current;
+    if (!el) return;
+    if (how === NavigationType.Pop) el.scrollTop = left.current.get(key) ?? 0;
+    else if (pathname !== shown.current) el.scrollTop = 0;
+    shown.current = pathname;
+    left.current.set(key, el.scrollTop);
+  }, [page, key, pathname, how]);
+  return () => void left.current.set(key, page.current?.scrollTop ?? 0);
+}
+
 /** The signed-in app: sidebar, scrolling main panel, player bar. */
 export function Shell() {
   const mainRef = useRef<HTMLElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
-  const location = useLocation();
-  useEffect(() => {
-    if (mainRef.current) mainRef.current.scrollTop = 0;
-  }, [location.pathname]);
+  const onScroll = useScrollPosition(mainRef);
   return (
     <SongMenuProvider>
       <div className="flex h-dvh flex-col gap-2 bg-base p-0 md:p-2">
@@ -224,7 +242,10 @@ export function Shell() {
           <Sidebar />
           <main
             ref={mainRef}
-            onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 40)}
+            onScroll={(e) => {
+              setScrolled(e.currentTarget.scrollTop > 40);
+              onScroll();
+            }}
             className="relative min-h-0 flex-1 overflow-y-auto bg-panel md:rounded-lg"
           >
             <TopBar scrolled={scrolled} onShortcuts={() => setShortcuts(true)} />
