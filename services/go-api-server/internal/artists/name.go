@@ -8,6 +8,7 @@ package artists
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -28,6 +29,9 @@ var (
 // extra spaces. Punctuation counts. It is the rule of name_key in the
 // analytics service (musicbrainz.py), not the looser one playlists match by.
 func Key(name string) string {
+	if isASCII(name) { // most names; nothing to decompose
+		return strings.Join(strings.Fields(strings.ToLower(name)), " ")
+	}
 	var b strings.Builder
 	var it norm.Iter
 	it.InitString(norm.NFKD, name)
@@ -41,6 +45,15 @@ func Key(name string) string {
 	// ς is σ at the end of a word; lowering Σ never gives it.
 	lower := strings.ReplaceAll(strings.ToLower(b.String()), "ς", "σ")
 	return strings.Join(strings.Fields(lower), " ")
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 // Split returns the names in a credit, in order and each artist once. It
