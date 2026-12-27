@@ -43,7 +43,7 @@ func (h *Handler) GetArtist(w http.ResponseWriter, r *http.Request) {
 	}
 	page := ArtistPage{Artist: artist}
 	var err error
-	if page.Releases, err = h.library.ArtistReleases(r.Context(), artist.ID); err != nil {
+	if page.Releases, err = h.library.ArtistReleases(r.Context(), user.ID, artist.ID); err != nil {
 		writeInternalError(w, r, "artist songs", err)
 		return
 	}

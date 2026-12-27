@@ -4,11 +4,15 @@ from pathlib import Path
 
 import numpy as np
 import psycopg
+import pytest
 import soundfile as sf
 from mutagen.easyid3 import EasyID3
 from mutagen.flac import FLAC
 
 import db
+import folder_importer
+import genre_audio
+from audio_metadata import parse_disc_tag
 from library_scan import scan_library
 from library_scan.options import ScanOptions
 from library_scan.plan import plan_scan
@@ -349,3 +353,123 @@ def test_moved_song_takes_the_release_of_its_new_folder(db_url, tmp_path):
     assert tid == track_id
     assert folder == str(tmp_path / "New")
     assert release_count(db_url) == 2
+
+
+# Disc numbers (#178)
+
+
+@pytest.mark.parametrize(
+    "value, want",
+    [
+        ("1", 1), ("01", 1), (" 2 ", 2), ("1/2", 1), ("02/02", 2), ("2 of 3", 2), ("12", 12),
+        ("Disc 2", 2), ("CD1", 1), ("disk 03", 3),
+        # The sides of a record: A comes before B.
+        ("A", 1), ("b", 2),
+        ("", None), (None, None), ("0", None), ("0/2", None), ("00", None), ("-1", None), ("/2", None),
+        ("Bonus", None), ("AB", None), ("1234", None), ("99999999999", None), ("1.5", None), ("x2", None),
+    ],
+)
+def test_parse_disc_tag(value, want):
+    assert parse_disc_tag(value) == want
+
+
+def write_mp3(path: Path, **tags) -> Path:
+    _freq[0] += 7.0
+    _tone(path, 1.0, _freq[0], "MP3")
+    f = EasyID3()
+    f["title"], f["artist"], f["album"] = path.stem, "Artist", "Album"
+    for key, value in tags.items():
+        f[key] = value
+    f.save(path)
+    return path
+
+
+def disc_numbers(url: str) -> dict:
+    with psycopg.connect(url) as conn:
+        return {Path(p).stem: d for p, d in conn.execute("SELECT path, disc_number FROM tracks").fetchall()}
+
+
+def test_scan_stores_disc_numbers(db_url, tmp_path):
+    root = tmp_path / "A"
+    write_song(root / "flac.flac", "1", "Artist", "Album", discnumber="1/2")
+    write_song(root / "disc.flac", "2", "Artist", "Album", disc="2")
+    write_song(root / "empty.flac", "3", "Artist", "Album", discnumber="", disc="3")
+    write_song(root / "side.flac", "4", "Artist", "Album", discnumber="B", tracknumber="B1")
+    write_song(root / "zero.flac", "5", "Artist", "Album", discnumber="0")
+    write_song(root / "huge.flac", "6", "Artist", "Album", discnumber="99999999999")
+    write_song(root / "none.flac", "7", "Artist", "Album")
+    write_mp3(root / "mp3.mp3", discnumber="02/02")
+    write_mp3(root / "mp3none.mp3")
+    scan(tmp_path)
+    assert disc_numbers(db_url) == {
+        "flac": 1, "disc": 2, "empty": 3, "side": 2, "zero": None, "huge": None, "none": None,
+        "mp3": 2, "mp3none": None,
+    }
+
+
+def test_rescan_reads_disc_numbers_without_a_new_analysis(db_url, tmp_path, monkeypatch):
+    """The first scan after the update reads every file's tags again. Files
+    that did not change keep their audio analysis, and what a failed analysis
+    left behind is not tried again."""
+    write_song(tmp_path / "A" / "1.flac", "One", "Artist", "Album", discnumber="1")
+    write_song(tmp_path / "A" / "2.flac", "Two", "Artist", "Album", discnumber="2")
+    scan(tmp_path)
+    analysed = "2026-01-02T00:00:00+00:00"
+    with psycopg.connect(db_url) as conn:
+        # As a scan before the update left them: one analysed, one failed.
+        conn.execute("UPDATE tracks SET disc_number = NULL, tags_version = 1")
+        conn.execute(
+            "INSERT INTO audio_features (track_id, analyzed_at) SELECT id, %s FROM tracks WHERE path LIKE '%%1.flac'",
+            (analysed,),
+        )
+        conn.execute(
+            "INSERT INTO track_audio_genres (track_id, model_version, activations, analyzed_at)"
+            " SELECT id, %s, '{}', %s FROM tracks WHERE path LIKE '%%1.flac'",
+            (genre_audio.MODEL_VERSION, analysed),
+        )
+        conn.execute(
+            "INSERT INTO track_analysis_failures (track_id, kind, model_version, error)"
+            " SELECT id, kind, %s, 'broken' FROM tracks, unnest(ARRAY['features', 'genre']) kind WHERE path LIKE '%%2.flac'",
+            (genre_audio.MODEL_VERSION,),
+        )
+        before = conn.execute("SELECT id FROM tracks ORDER BY path").fetchall()
+
+    class Model:
+        def analyze(self, path):
+            raise AssertionError(f"analysed {path}")
+
+    def no_analysis(path, **_):
+        raise AssertionError(f"analysed {path}")
+
+    monkeypatch.setattr(folder_importer, "analyze_file", no_analysis)
+    monkeypatch.setattr(folder_importer, "get_analyzers", lambda: ["loudness"])
+    monkeypatch.setattr(folder_importer.genre_audio, "get_model", lambda: Model())
+    with db.get_conn() as conn:
+        plan = plan_scan(conn, tmp_path, genre_version=genre_audio.MODEL_VERSION)
+    assert sum(len(files) for files in plan.folders.values()) == 2
+    result = folder_importer.import_folder(str(tmp_path / "A"), files=plan.folders[str(tmp_path / "A")])
+
+    assert (result.imported, result.scanned, result.failed_paths) == (2, 0, [])
+    assert disc_numbers(db_url) == {"1": 1, "2": 2}
+    with psycopg.connect(db_url) as conn:
+        assert conn.execute("SELECT id FROM tracks ORDER BY path").fetchall() == before
+        for table in ("audio_features", "track_audio_genres"):
+            assert conn.execute(f"SELECT analyzed_at = %s FROM {table}", (analysed,)).fetchall() == [(True,)]
+        assert conn.execute("SELECT count(*) FROM track_analysis_failures").fetchone()[0] == 2
+    with db.get_conn() as conn:
+        assert plan_scan(conn, tmp_path, genre_version=genre_audio.MODEL_VERSION).empty
+
+
+def test_moved_song_keeps_its_disc_number(db_url, tmp_path):
+    """A file that moved before its disc was read takes it from the new row:
+    its tags are not read a second time."""
+    song = write_song(tmp_path / "Old" / "1.flac", "Song", "Artist", "Album", discnumber="2")
+    scan(tmp_path)
+    with psycopg.connect(db_url) as conn:
+        track_id = conn.execute("UPDATE tracks SET disc_number = NULL, tags_version = 1 RETURNING id").fetchone()[0]
+    moved = tmp_path / "New" / "1.flac"
+    moved.parent.mkdir()
+    song.rename(moved)
+    scan(tmp_path)
+    with psycopg.connect(db_url) as conn:
+        assert conn.execute("SELECT id, disc_number FROM tracks").fetchall() == [(track_id, 2)]

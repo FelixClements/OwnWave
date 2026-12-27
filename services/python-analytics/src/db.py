@@ -435,6 +435,7 @@ def upsert_tracks_batch(conn: psycopg.Connection, records: List[dict]) -> None:
             rec.get("album_id"),
             rec["title"],
             rec.get("track_number"),
+            rec.get("disc_number"),
             rec.get("duration"),
             rec.get("sample_rate"),
             rec.get("channels"),
@@ -453,15 +454,16 @@ def upsert_tracks_batch(conn: psycopg.Connection, records: List[dict]) -> None:
         cur.executemany(
             """
             INSERT INTO tracks
-                (path, artist_id, album_id, title, track_number, duration_seconds,
+                (path, artist_id, album_id, title, track_number, disc_number, duration_seconds,
                  sample_rate, channels, file_size, file_mtime, genre_tag,
                  release_id, isrc, mb_recording_id, mb_artist_ids, tags_version, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
             ON CONFLICT (path) DO UPDATE SET
                 artist_id = EXCLUDED.artist_id,
                 album_id = EXCLUDED.album_id,
                 title = EXCLUDED.title,
                 track_number = EXCLUDED.track_number,
+                disc_number = EXCLUDED.disc_number,
                 duration_seconds = EXCLUDED.duration_seconds,
                 sample_rate = EXCLUDED.sample_rate,
                 channels = EXCLUDED.channels,

@@ -10,7 +10,8 @@ from mutagen.mp3 import MP3
 # tracks store the version they were read with, and a scan re-reads every
 # file whose track has an older one, even when the file did not change.
 # 1: album artist, ISRC, MusicBrainz ids, release type, compilation (#134).
-TAGS_VERSION = 1
+# 2: disc number (#178).
+TAGS_VERSION = 2
 
 _MB_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
@@ -62,6 +63,7 @@ def read_tags(path: str) -> dict[str, Any]:
         tags["date"] = get("date")
         tags["genre"] = get_all("genre")
         tags["tracknumber"] = get("tracknumber")
+        tags["discnumber"] = get("discnumber") or get("disc")
         tags["albumartist"] = get("albumartist") or get("album artist")
         tags["isrc"] = _isrc(get("isrc"))
         # MUSICBRAINZ_TRACKID names the recording, not the release track.

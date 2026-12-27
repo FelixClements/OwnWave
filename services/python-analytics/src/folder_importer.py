@@ -29,6 +29,7 @@ from audio_metadata import (
     get_duration,
     get_sample_info,
     is_supported_audio_file,
+    parse_disc_tag,
     parse_int_tag,
 )
 
@@ -249,6 +250,7 @@ def _build_track_record(
         "album_id": album_id,
         "title": tags.get("title") or file_path.stem,
         "track_number": parse_int_tag(tags.get("tracknumber")),
+        "disc_number": parse_disc_tag(tags.get("discnumber")),
         "duration": get_duration(path_str),
         "sample_rate": sample_rate,
         "channels": channels,

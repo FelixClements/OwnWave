@@ -56,39 +56,49 @@ type HistoryEntry struct {
 	StationID *string   `json:"station_id"`
 	PlayedAt  time.Time `json:"played_at"`
 	// Artists are the credited artists in Artist.
-	Artists []artists.Ref `json:"artists,omitempty"`
+	Artists         []artists.Ref `json:"artists,omitempty"`
+	DurationSeconds *float64      `json:"duration_seconds,omitempty"`
+	ReleaseID       *string       `json:"release_id,omitempty"`
+	library.Taste
 }
 
-func (s *Service) ListHistory(ctx context.Context, userID string, limit int) ([]HistoryEntry, error) {
-	if limit <= 0 {
-		limit = 50
+// ListHistory returns the user's plays, newest first, and how many there
+// are in all. The page is cut before the joins: a history only grows.
+func (s *Service) ListHistory(ctx context.Context, userID string, limit, offset int) (entries []HistoryEntry, total int, err error) {
+	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM listening_history WHERE user_id = $1::uuid`, userID).Scan(&total); err != nil {
+		return nil, 0, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT t.id::text, t.title, a.name, al.title, h.station_id::text, h.played_at
-		FROM listening_history h
+		SELECT t.id::text, t.title, a.name, al.title, h.station_id::text, h.played_at, t.duration_seconds, r.id::text
+		FROM (
+			SELECT * FROM listening_history WHERE user_id = $1::uuid
+			ORDER BY played_at DESC, id LIMIT $2 OFFSET $3
+		) h
 		JOIN tracks t ON h.track_id = t.id
 		LEFT JOIN artists a ON t.artist_id = a.id
 		LEFT JOIN albums al ON t.album_id = al.id
-		WHERE h.user_id = $1::uuid
-		ORDER BY h.played_at DESC
-		LIMIT $2
-	`, userID, limit)
+		`+library.ReleaseJoin+`
+		ORDER BY h.played_at DESC, h.id
+	`, userID, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	entries := make([]HistoryEntry, 0)
+	entries = make([]HistoryEntry, 0)
 	for rows.Next() {
 		var e HistoryEntry
-		if err := rows.Scan(&e.TrackID, &e.Title, &e.Artist, &e.Album, &e.StationID, &e.PlayedAt); err != nil {
-			return nil, err
+		if err := rows.Scan(&e.TrackID, &e.Title, &e.Artist, &e.Album, &e.StationID, &e.PlayedAt, &e.DurationSeconds, &e.ReleaseID); err != nil {
+			return nil, 0, err
 		}
 		entries = append(entries, e)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return entries, artists.Attach(ctx, s.pool, entries, func(e *HistoryEntry) (string, *[]artists.Ref) { return e.TrackID, &e.Artists })
+	if err := artists.Attach(ctx, s.pool, entries, func(e *HistoryEntry) (string, *[]artists.Ref) { return e.TrackID, &e.Artists }); err != nil {
+		return nil, 0, err
+	}
+	return entries, total, library.AttachTaste(ctx, s.pool, userID, entries, func(e *HistoryEntry) (string, *library.Taste) { return e.TrackID, &e.Taste })
 }
 
 // PlayedCount is the number of distinct tracks the user has played on a station.
@@ -121,36 +131,22 @@ func (s *Service) DeleteFeedback(ctx context.Context, userID, trackID, feedback 
 	return err
 }
 
-func (s *Service) ListFeedback(ctx context.Context, userID, feedback string, limit int) ([]library.Track, error) {
-	if limit <= 0 {
-		limit = 100
+// ListFeedback returns the files the user liked or banned, newest first, and
+// how many there are in all.
+func (s *Service) ListFeedback(ctx context.Context, userID, feedback string, limit, offset int) (tracks []library.Track, total int, err error) {
+	if err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM track_feedback WHERE user_id = $1::uuid AND feedback = $2
+	`, userID, feedback).Scan(&total); err != nil {
+		return nil, 0, err
 	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT t.id::text, t.title, a.name, al.title
-		FROM track_feedback f
-		JOIN tracks t ON f.track_id = t.id
-		LEFT JOIN artists a ON t.artist_id = a.id
-		LEFT JOIN albums al ON t.album_id = al.id
-		WHERE f.user_id = $1::uuid AND f.feedback = $2
-		ORDER BY f.created_at DESC
-		LIMIT $3
-	`, userID, feedback, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	tracks := make([]library.Track, 0)
-	for rows.Next() {
-		var t library.Track
-		if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album); err != nil {
-			return nil, err
-		}
-		tracks = append(tracks, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return tracks, library.AttachArtists(ctx, s.pool, tracks)
+	tracks, err = library.QueryTracks(ctx, s.pool, userID, `
+		JOIN (
+			SELECT * FROM track_feedback WHERE user_id = $1::uuid AND feedback = $2
+			ORDER BY created_at DESC, id LIMIT $3 OFFSET $4
+		) f ON f.track_id = t.id
+		ORDER BY f.created_at DESC, f.id
+	`, userID, feedback, limit, offset)
+	return tracks, total, err
 }
 
 // HiddenTrack is a song a user hid on a station.

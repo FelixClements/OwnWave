@@ -15,17 +15,27 @@ import (
 	"ownwave/api/internal/streaming"
 )
 
-func (h *Handler) ListTracks(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+// maxPage caps a page of songs.
+const maxPage = 200
+
+// pageParams reads ?limit= and ?offset=; a value that cannot be one counts
+// as left out.
+func pageParams(r *http.Request, defaultLimit int) (limit, offset int) {
+	limit, _ = strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ = strconv.Atoi(r.URL.Query().Get("offset"))
 	if limit <= 0 {
-		limit = 100
+		limit = defaultLimit
 	}
-	if limit > 200 {
-		limit = 200
+	return min(limit, maxPage), max(offset, 0)
+}
+
+func (h *Handler) ListTracks(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.currentUser(w, r)
+	if !ok {
+		return
 	}
-	tracks, err := h.library.ListTracks(r.Context(), limit, offset, q)
+	limit, offset := pageParams(r, 100)
+	tracks, err := h.library.ListTracks(r.Context(), user.ID, limit, offset, r.URL.Query().Get("q"))
 	if err != nil {
 		writeInternalError(w, r, "list tracks", err)
 		return
@@ -33,8 +43,12 @@ func (h *Handler) ListTracks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"tracks": tracks})
 }
 func (h *Handler) Search(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.currentUser(w, r)
+	if !ok {
+		return
+	}
 	q := r.URL.Query().Get("q")
-	results, err := h.library.Search(r.Context(), q)
+	results, err := h.library.Search(r.Context(), user.ID, q)
 	if err != nil {
 		writeInternalError(w, r, "search", err)
 		return
@@ -154,12 +168,13 @@ func (h *Handler) ListHistory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	entries, err := h.listening.ListHistory(r.Context(), user.ID, 50)
+	limit, offset := pageParams(r, 50)
+	entries, total, err := h.listening.ListHistory(r.Context(), user.ID, limit, offset)
 	if err != nil {
 		writeInternalError(w, r, "list history", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"history": entries})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"history": entries, "total": total})
 }
 func (h *Handler) ListFeedback(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.currentUser(w, r)
@@ -171,12 +186,13 @@ func (h *Handler) ListFeedback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "feedback must be like or ban", http.StatusBadRequest)
 		return
 	}
-	tracks, err := h.listening.ListFeedback(r.Context(), user.ID, feedback, 100)
+	limit, offset := pageParams(r, 100)
+	tracks, total, err := h.listening.ListFeedback(r.Context(), user.ID, feedback, limit, offset)
 	if err != nil {
 		writeInternalError(w, r, "list feedback", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"tracks": tracks})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"tracks": tracks, "total": total})
 }
 func (h *Handler) GetTrack(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUIDParam(w, r, "id")

@@ -8,6 +8,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"ownwave/api/internal/artists"
@@ -28,11 +29,16 @@ type Track struct {
 	Artist          *string  `json:"artist,omitempty"`
 	Album           *string  `json:"album,omitempty"`
 	Path            string   `json:"-"`
+	DiscNumber      *int     `json:"disc_number,omitempty"`
 	TrackNumber     *int     `json:"track_number,omitempty"`
 	DurationSeconds *float64 `json:"duration_seconds,omitempty"`
 	SampleRate      *int     `json:"sample_rate,omitempty"`
 	Channels        *int     `json:"channels,omitempty"`
 	Loudness        *float64 `json:"loudness,omitempty"`
+	// ReleaseID is the release of this file, which for a song with several
+	// copies need not be the only one it is on.
+	ReleaseID *string `json:"release_id,omitempty"`
+	Taste
 	// Artists are the credited artists in Artist.
 	Artists []artists.Ref `json:"artists,omitempty"`
 }
@@ -59,47 +65,54 @@ func (s *Service) GetTrackByID(ctx context.Context, id string) (Track, error) {
 	return t, err
 }
 
-func (s *Service) ListTracks(ctx context.Context, limit, offset int, q string) ([]Track, error) {
+// trackColumns are the columns Track.columns reads, from tracks t with
+// trackJoins.
+const (
+	trackColumns = `t.id::text, t.title, a.name, al.title, t.path, t.disc_number, t.track_number,
+		t.duration_seconds, t.sample_rate, t.channels, r.id::text`
+	trackJoins = `
+		LEFT JOIN artists a ON a.id = t.artist_id
+		LEFT JOIN albums al ON al.id = t.album_id
+		` + ReleaseJoin
+)
+
+func (t *Track) columns() []any {
+	return []any{&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.DiscNumber, &t.TrackNumber,
+		&t.DurationSeconds, &t.SampleRate, &t.Channels, &t.ReleaseID}
+}
+
+// QueryTracks lists tracks t as the user sees them: with their release,
+// credited artists and the user's taste. rest is the query after the joins
+// to artists a, albums al and releases r, such as "WHERE t.id = $1".
+func QueryTracks(ctx context.Context, q artists.Querier, userID, rest string, args ...any) ([]Track, error) {
+	rows, err := q.Query(ctx, `SELECT `+trackColumns+` FROM tracks t`+trackJoins+` `+rest, args...)
+	if err != nil {
+		return nil, err
+	}
+	tracks := make([]Track, 0)
+	var t Track
+	if _, err := pgx.ForEachRow(rows, t.columns(), func() error { tracks = append(tracks, t); return nil }); err != nil {
+		return nil, err
+	}
+	return tracks, attach(ctx, q, userID, tracks)
+}
+
+// attach fills in what does not come from the tracks' own query.
+func attach(ctx context.Context, q artists.Querier, userID string, tracks []Track) error {
+	if err := artists.Attach(ctx, q, tracks, func(t *Track) (string, *[]artists.Ref) { return t.ID, &t.Artists }); err != nil {
+		return err
+	}
+	return AttachTaste(ctx, q, userID, tracks, func(t *Track) (string, *Taste) { return t.ID, &t.Taste })
+}
+
+func (s *Service) ListTracks(ctx context.Context, userID string, limit, offset int, q string) ([]Track, error) {
 	args := []any{limit, offset}
 	where := ""
 	if q != "" {
 		where = `WHERE t.title ILIKE $3 OR a.name ILIKE $3 OR al.title ILIKE $3`
 		args = append(args, "%"+q+"%")
 	}
-	query := `
-		SELECT t.id::text, t.title, a.name, al.title, t.path, t.track_number,
-		       t.duration_seconds, t.sample_rate, t.channels
-		FROM tracks t
-		LEFT JOIN artists a ON t.artist_id = a.id
-		LEFT JOIN albums al ON t.album_id = al.id
-		` + where + `
-		ORDER BY t.title
-		LIMIT $1 OFFSET $2
-	`
-	rows, err := s.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	tracks := make([]Track, 0)
-	for rows.Next() {
-		var t Track
-		if err := rows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album, &t.Path,
-			&t.TrackNumber, &t.DurationSeconds, &t.SampleRate, &t.Channels); err != nil {
-			return nil, err
-		}
-		tracks = append(tracks, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return tracks, AttachArtists(ctx, s.pool, tracks)
-}
-
-// AttachArtists fills in the credited artists of tracks.
-func AttachArtists(ctx context.Context, q artists.Querier, tracks []Track) error {
-	return artists.Attach(ctx, q, tracks, func(t *Track) (string, *[]artists.Ref) { return t.ID, &t.Artists })
+	return QueryTracks(ctx, s.pool, userID, where+` ORDER BY t.title, t.id LIMIT $1 OFFSET $2`, args...)
 }
 
 func (s *Service) ListAlbums(ctx context.Context) ([]Album, error) {
@@ -123,7 +136,7 @@ func (s *Service) ListAlbums(ctx context.Context) ([]Album, error) {
 	return albums, rows.Err()
 }
 
-func (s *Service) Search(ctx context.Context, query string) (SearchResults, error) {
+func (s *Service) Search(ctx context.Context, userID, query string) (SearchResults, error) {
 	results := SearchResults{
 		Tracks:  make([]Track, 0),
 		Albums:  make([]Album, 0),
@@ -160,29 +173,11 @@ func (s *Service) Search(ctx context.Context, query string) (SearchResults, erro
 		return results, err
 	}
 
-	trackRows, err := s.pool.Query(ctx, `
-		SELECT t.id::text, t.title, a.name, al.title
-		FROM tracks t
-		LEFT JOIN artists a ON t.artist_id = a.id
-		LEFT JOIN albums al ON t.album_id = al.id
+	results.Tracks, err = QueryTracks(ctx, s.pool, userID, `
 		WHERE to_tsvector('simple', coalesce(t.title, '') || ' ' || coalesce(a.name, '') || ' ' || coalesce(al.title, '')) @@ plainto_tsquery('simple', $1)
 		LIMIT 20
 	`, tsquery)
-	if err != nil {
-		return results, err
-	}
-	defer trackRows.Close()
-	for trackRows.Next() {
-		var t Track
-		if err := trackRows.Scan(&t.ID, &t.Title, &t.Artist, &t.Album); err != nil {
-			return results, err
-		}
-		results.Tracks = append(results.Tracks, t)
-	}
-	if err := trackRows.Err(); err != nil {
-		return results, err
-	}
-	return results, AttachArtists(ctx, s.pool, results.Tracks)
+	return results, err
 }
 
 func (s *Service) CountTracks(ctx context.Context) (int, error) {
