@@ -12,6 +12,12 @@ type AuthValue = {
   logout: () => Promise<void>;
 };
 
+/** Runs before the server is asked to end the session, for a last request that needs it. */
+let beforeLogout: () => Promise<void> = async () => {};
+export function setBeforeLogout(fn: () => Promise<void>) {
+  beforeLogout = fn;
+}
+
 const AuthContext = createContext<AuthValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -55,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await refresh();
     },
     logout: async () => {
+      await beforeLogout();
       await call(api.POST('/api/logout')).catch(() => {});
       qc.clear();
       qc.setQueryData(keys.me, null);

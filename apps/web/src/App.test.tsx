@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '@/lib/auth';
 import { AppRoutes } from './App';
-import type { ArtistPage, Playlist, QueueTrack, Station, Track } from '@/api/types';
+import type { ArtistPage, Listen, Playlist, QueueTrack, Station, Track } from '@/api/types';
 
 type Handler = (body: unknown, url: URL) => unknown;
 
@@ -1064,6 +1064,183 @@ describe('App', () => {
       await user.click(screen.getByRole('button', { name: 'Back' }));
       await user.click(screen.getByRole('button', { name: 'Back' }));
       expect(await screen.findByRole('button', { name: 'Start station' })).toBeInTheDocument();
+    });
+  });
+
+  describe('listens', () => {
+    const other: Station = { ...station, id: 's2', name: 'Other' };
+    const songs = (prefix: string) => Array.from({ length: 10 }, (_, i) => ({ id: `${prefix}${i}`, title: `Title ${prefix}${i}`, liked: false }));
+
+    /** An audio element whose sound the tests turn on. */
+    class TestAudio extends EventTarget {
+      static all: TestAudio[] = [];
+      src = '';
+      currentTime = 0;
+      duration = NaN;
+      paused = true;
+      volume = 1;
+      preload = '';
+      constructor() {
+        super();
+        TestAudio.all.push(this);
+      }
+      load() {}
+      async play() {
+        this.paused = false;
+      }
+      pause() {
+        if (this.paused) return;
+        this.paused = true;
+        this.dispatchEvent(new Event('pause'));
+      }
+    }
+
+    let skew: number;
+    beforeEach(() => {
+      skew = 0;
+      TestAudio.all = [];
+      vi.stubGlobal('Audio', TestAudio);
+      const real = performance.now.bind(performance);
+      vi.spyOn(performance, 'now').mockImplementation(() => real() + skew);
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    const playingAudio = () => TestAudio.all.find((a) => !a.paused)!;
+    const hear = (seconds: number) => {
+      playingAudio().dispatchEvent(new Event('playing'));
+      skew += seconds * 1000;
+    };
+    const pageEvent = (type: string, persisted: boolean) => window.dispatchEvent(Object.assign(new Event(type), { persisted }));
+
+    async function playing(extra: Record<string, Handler> = {}) {
+      const calls = signedIn({
+        'GET /api/stations': () => ({ stations: [station, other] }),
+        'GET /api/stations/s1/queue': () => ({ queue: songs('a') }),
+        'GET /api/stations/s2/queue': () => ({ queue: songs('b') }),
+        'POST /api/listens': () => undefined,
+        'POST /api/tracks/{id}/played': () => undefined,
+        'POST /api/tracks/{id}/feedback': () => undefined,
+        'POST /api/stations/{id}/hidden-tracks': () => undefined,
+        'POST /api/logout': () => undefined,
+        ...extra,
+      });
+      renderAt('/');
+      const user = userEvent.setup();
+      await user.click((await screen.findAllByRole('button', { name: 'Play Bunker Techno' }))[0]);
+      await waitFor(() => expect(playingAudio()?.src).toContain('/a0?'));
+      const sent = () =>
+        calls.filter((c) => c.path === '/api/listens').flatMap((c) => (c.body as { listens: Listen[] }).listens);
+      const press = async (name: string) => user.click(screen.getAllByRole('button', { name })[0]);
+      return { calls, sent, press };
+    }
+
+    it('reports a song the user leaves, with the seconds heard and its station', async () => {
+      const { calls, sent, press } = await playing();
+      hear(12);
+      await press('Next');
+      await waitFor(() => expect(sent()).toHaveLength(1));
+      const [listen] = sent();
+      expect(listen).toMatchObject({ track_id: 'a0', end_reason: 'next', from_type: 'station', from_id: 's1' });
+      expect(listen.seconds_heard).toBeGreaterThanOrEqual(12);
+      expect(listen.seconds_heard).toBeLessThan(17);
+      // It may be the last thing the page sends.
+      const request = vi.mocked(fetch).mock.calls.map(([r]) => r as Request).find((r) => r.url.endsWith('/api/listens'));
+      expect(request?.keepalive).toBe(true);
+      expect(calls.some((c) => c.path.endsWith('/played'))).toBe(false);
+    });
+
+    it('a ban of the playing song ends its listen as removed', async () => {
+      const { sent, press } = await playing();
+      hear(5);
+      await press('Open now playing');
+      await press('Never play Title a0');
+      await waitFor(() => expect(sent()).toMatchObject([{ track_id: 'a0', end_reason: 'removed' }]));
+    });
+
+    it('keeps songs of the old station apart from the new one that is still loading', async () => {
+      let answer: (v: unknown) => void = () => {};
+      const { sent, press } = await playing({ 'GET /api/stations/s2/queue': () => new Promise((resolve) => (answer = resolve)) });
+      hear(200);
+      await press('Play Other');
+      playingAudio().dispatchEvent(new Event('ended'));
+      hear(3); // the next song of the old station
+      answer({ queue: songs('b') });
+      await waitFor(() => expect(playingAudio().src).toContain('/b0?'));
+      hear(4);
+      await press('Next');
+      await waitFor(() => expect(sent()).toHaveLength(3));
+      expect(sent()).toMatchObject([
+        { track_id: 'a0', end_reason: 'finished', from_id: 's1' },
+        { track_id: 'a1', end_reason: 'replaced', from_id: 's1' },
+        { track_id: 'b0', end_reason: 'next', from_id: 's2' },
+      ]);
+    });
+
+    it('reports the song when the page closes, also a paused one', async () => {
+      const { sent, press } = await playing();
+      hear(20);
+      await press('Pause');
+      skew += 60_000;
+      pageEvent('pagehide', false);
+      await waitFor(() => expect(sent()).toMatchObject([{ track_id: 'a0', end_reason: 'stopped' }]));
+      expect(sent()[0].seconds_heard).toBeLessThan(25);
+      cleanup();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sent()).toHaveLength(1);
+    });
+
+    it('when the page comes back, only what is heard from then on is a new listen', async () => {
+      const { sent, press } = await playing();
+      hear(20);
+      pageEvent('pagehide', true);
+      await waitFor(() => expect(sent()).toHaveLength(1));
+      skew += 3_600_000;
+      pageEvent('pageshow', true); // the browser kept the song going
+      skew += 10_000;
+      await press('Next');
+      await waitFor(() => expect(sent()).toHaveLength(2));
+      expect(sent()[1]).toMatchObject({ track_id: 'a0', end_reason: 'next' });
+      expect(sent()[1].id).not.toBe(sent()[0].id);
+      expect(sent()[1].seconds_heard).toBeLessThan(15);
+
+      hear(20);
+      pageEvent('pagehide', true);
+      await waitFor(() => expect(sent()).toHaveLength(3));
+      playingAudio().pause(); // this time the browser stopped it
+      pageEvent('pageshow', true);
+      await press('Next');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sent()).toHaveLength(3);
+    });
+
+    it('signing out reports the song while the server still knows the user', async () => {
+      const { calls, sent } = await playing();
+      hear(20);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Account: felix' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Log out' }));
+      await waitFor(() => expect(calls.some((c) => c.path === '/api/logout')).toBe(true));
+      expect(sent()).toMatchObject([{ track_id: 'a0', end_reason: 'stopped' }]);
+      const paths = calls.map((c) => c.path);
+      expect(paths.indexOf('/api/listens')).toBeLessThan(paths.indexOf('/api/logout'));
+      cleanup();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sent()).toHaveLength(1);
+    });
+
+    it('drops a report that failed, and sends none once the session is gone', async () => {
+      let refuse: () => void = () => {};
+      const { sent, press } = await playing({
+        'POST /api/listens': () => new Promise((_, reject) => (refuse = () => reject(401))),
+      });
+      hear(20);
+      await press('Next');
+      hear(20); // this one ends when the refusal signs the user out
+      await waitFor(() => expect(sent()).toHaveLength(1));
+      refuse();
+      expect(await screen.findByRole('button', { name: 'Log in' })).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(sent()).toMatchObject([{ track_id: 'a0' }]);
     });
   });
 });

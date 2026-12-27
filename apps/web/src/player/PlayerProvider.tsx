@@ -1,13 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, call } from '@/api/client';
-import type { QueueTrack, Station } from '@/api/types';
+import type { Listen, QueueTrack, Station } from '@/api/types';
 import { useQueryClient } from '@tanstack/react-query';
+import { setBeforeLogout } from '@/lib/auth';
 import { fetchQueue, keys, useFeedback, useHideTrack } from '@/lib/queries';
 import { getSettings, streamQuality, useSettings } from '@/lib/settings';
 import { PlayerEngine } from './engine';
+import { ListenTracker, type PlayedFrom } from './listens';
 
 /** A play counts (history, "recently played last") after this many seconds or half the track. */
 const PLAY_COUNTS_AFTER = 30;
+
+/** A queued song and what it is played from, so songs of several sources can share a queue. */
+type QueuedTrack = QueueTrack & { from: PlayedFrom };
+const queued = (tracks: QueueTrack[], from: PlayedFrom): QueuedTrack[] => tracks.map((t) => ({ ...t, from }));
 
 export type NowPlaying = {
   station: Pick<Station, 'id' | 'name'> | null;
@@ -85,15 +91,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /** The station more tracks are being fetched for. */
   const fetching = useRef<string | null>(null);
 
-  const engineRef = useRef<PlayerEngine<QueueTrack> | null>(null);
+  const [listens] = useState(() => new ListenTracker());
+  /** Reports a listen, at most once: a failed report is dropped (issue #201 may send it later). */
+  async function report(listen: Listen | null) {
+    // Signed out: the server would only refuse it.
+    if (!listen || !qc.getQueryData(keys.me)) return;
+    // keepalive: the page may be closing.
+    await call(api.POST('/api/listens', { body: { listens: [listen] }, keepalive: true })).catch(() => {});
+  }
+
+  const engineRef = useRef<PlayerEngine<QueuedTrack> | null>(null);
   if (!engineRef.current && typeof Audio !== 'undefined') {
-    engineRef.current = new PlayerEngine<QueueTrack>((t) => streamUrl(t.id), {
+    engineRef.current = new PlayerEngine<QueuedTrack>((t) => streamUrl(t.id), {
       onTrack: (track) => {
         counted.current = null;
+        listens.song(track.id, track.from);
         time.set(0, track.duration_seconds ?? 0);
         setLikes((l) => (track.id in l ? l : { ...l, [track.id]: track.liked }));
         sync();
       },
+      onEnd: (reason) => void report(listens.end(reason)),
+      onSound: (on) => listens.sound(on),
       onPlaying: (playing) => setState((s) => (s.playing === playing ? s : { ...s, playing })),
       onTime: (position, duration) => {
         time.set(position, duration);
@@ -124,7 +142,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     try {
       const more = await fetchQueue(station.id);
       if (stationRef.current?.id !== station.id) return; // another station plays by now
-      engineRef.current?.append(more);
+      engineRef.current?.append(queued(more, { type: 'station', id: station.id }));
       sync();
     } catch {
       // Retried at the next track change.
@@ -139,6 +157,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [engine, settings.volume, settings.crossfade]);
 
   useEffect(() => () => engine?.dispose(), [engine]);
+
+  // The page may close now, or come back later from the browser's cache. It
+  // cannot know, so the listen ends here. If the song goes on after all, the
+  // rest of it is a listen of its own: no second is lost or sent twice.
+  useEffect(() => {
+    const leave = () => void report(listens.end('stopped'));
+    const comeBack = (e: PageTransitionEvent) => e.persisted && engine?.sounding && listens.sound(true);
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('pageshow', comeBack);
+    setBeforeLogout(() => report(listens.end('stopped')));
+    return () => {
+      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('pageshow', comeBack);
+      setBeforeLogout(async () => {});
+    };
+  }, [engine, listens]);
 
   const playStation = useCallback(
     async (station: Pick<Station, 'id' | 'name'>, shown?: QueueTrack[]) => {
@@ -159,7 +193,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           setState((s) => ({ ...s, loading: false, error: 'This station has no tracks yet.' }));
           return;
         }
-        engine.load(queue, 0, true);
+        engine.load(queued(queue, { type: 'station', id: station.id }), 0, true);
         setState((s) => ({ ...s, loading: false }));
       } catch (e) {
         setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : 'Could not load the station' }));

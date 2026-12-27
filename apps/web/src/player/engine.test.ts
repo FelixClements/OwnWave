@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOOKAHEAD, PlayerEngine, type AudioLike } from './engine';
+import { ListenTracker } from './listens';
 
 class FakeAudio implements AudioLike {
   src = '';
@@ -51,6 +52,41 @@ function setup() {
   const engine = new PlayerEngine<T>((t) => `/api/stream/${t.id}`, events, [a, b]);
   const playing = () => (a.src.endsWith(engine.current?.id ?? '?') && !a.paused ? a : b);
   return { a, b, engine, events, playing };
+}
+
+/**
+ * An engine with a ListenTracker, wired as in PlayerProvider. The clock and
+ * the positions are apart on purpose: only the clock counts.
+ */
+function listening() {
+  let ms = 0;
+  const tracker = new ListenTracker(() => ms);
+  const heard: [string, number, string][] = [];
+  const elements = [new FakeAudio(), new FakeAudio()] as [FakeAudio, FakeAudio];
+  const engine: PlayerEngine<T> = new PlayerEngine<T>(
+    (t) => t.id,
+    {
+      onTrack: (t) => tracker.song(t.id, { type: 'station', id: 's1' }),
+      onSound: (on) => tracker.sound(on),
+      onEnd: (reason) => {
+        const l = tracker.end(reason);
+        if (l) heard.push([l.track_id, l.seconds_heard, l.end_reason]);
+      },
+    },
+    elements,
+  );
+  const active = () => (engine as unknown as { active: FakeAudio }).active;
+  return {
+    engine,
+    heard,
+    active,
+    /** The active element makes sound for that long. */
+    hear: (seconds: number) => {
+      active().emit('playing');
+      ms += seconds * 1000;
+    },
+    wait: (seconds: number) => (ms += seconds * 1000),
+  };
 }
 
 describe('PlayerEngine', () => {
@@ -298,6 +334,158 @@ describe('PlayerEngine', () => {
       engine.remove('1');
       expect(engine.current?.id).toBe('3');
       expect(engine.upcoming).toEqual([]);
+    });
+  });
+
+  describe('listens', () => {
+    it('ends a song that played out as finished, and one the user skipped as next', () => {
+      const { engine, heard, hear, active } = listening();
+      engine.load(tracks('1', '2', '3', '4'));
+      hear(200);
+      active().emit('ended');
+      expect(heard).toEqual([['1', 200, 'finished']]);
+      hear(12);
+      engine.next();
+      expect(heard.slice(1)).toEqual([['2', 12, 'next']]);
+      engine.next(); // 3 had not made a sound yet
+      expect(heard).toHaveLength(2);
+    });
+
+    it('goes on with the same listen when previous only restarts the song', () => {
+      const { engine, heard, hear, active } = listening();
+      engine.load(tracks('1', '2', '3'));
+      engine.next();
+      hear(10);
+      active().at(10);
+      engine.previous();
+      expect(heard).toEqual([]);
+      hear(2);
+      active().at(2);
+      engine.previous();
+      expect(engine.current?.id).toBe('1');
+      expect(heard).toEqual([['2', 12, 'previous']]);
+    });
+
+    it('counts neither a pause nor a stall nor the part jumped over', () => {
+      const { engine, heard, hear, wait, active } = listening();
+      engine.load(tracks('1', '2'));
+      hear(10);
+      engine.pause();
+      wait(500);
+      engine.play();
+      wait(3); // buffering before it sounds again
+      hear(5);
+      engine.seek(180);
+      active().emit('waiting');
+      wait(4);
+      hear(20);
+      active().emit('ended');
+      expect(heard).toEqual([['1', 35, 'finished']]);
+    });
+
+    it('a crossfade finishes the old song, and only the new one counts from then on', () => {
+      const { engine, heard, hear, wait, active } = listening();
+      engine.setCrossfade(4);
+      engine.load(tracks('1', '2', '3'));
+      hear(196);
+      const old = active();
+      old.at(196);
+      expect(heard).toEqual([['1', 196, 'finished']]);
+      hear(2);
+      old.emit('waiting'); // the old song says nothing about the new one
+      wait(2);
+      vi.advanceTimersByTime(5000);
+      expect(old.paused).toBe(true);
+      wait(6);
+      old.emit('ended');
+      engine.next();
+      expect(heard.slice(1)).toEqual([['2', 10, 'next']]);
+    });
+
+    it('counts a pause during a crossfade as a pause', () => {
+      const { engine, heard, hear, wait, active } = listening();
+      engine.setCrossfade(4);
+      engine.load(tracks('1', '2', '3'));
+      hear(196);
+      active().at(196);
+      hear(1);
+      engine.pause();
+      wait(100);
+      engine.next();
+      expect(heard.slice(1)).toEqual([['2', 1, 'next']]);
+    });
+
+    it('removing the current song ends it as removed; another song ends nothing', () => {
+      const { engine, heard, hear } = listening();
+      engine.load(tracks('1', '2', '3', '4'));
+      hear(8);
+      engine.remove('3');
+      expect(heard).toEqual([]);
+      engine.remove('1');
+      expect(heard).toEqual([['1', 8, 'removed']]);
+      expect(engine.current?.id).toBe('2');
+    });
+
+    it('loading something else ends the song as replaced, and dispose as stopped, once', () => {
+      const { engine, heard, hear } = listening();
+      engine.load(tracks('1', '2'));
+      hear(8);
+      engine.load(tracks('3', '4'));
+      expect(heard).toEqual([['1', 8, 'replaced']]);
+      hear(9);
+      engine.dispose();
+      engine.dispose();
+      expect(heard.slice(1)).toEqual([['3', 9, 'stopped']]);
+    });
+
+    it('a song that fails is a listen only if it was heard', () => {
+      const { engine, heard, hear, active } = listening();
+      engine.load(tracks('1', '2', '3'));
+      active().emit('error');
+      expect(heard).toEqual([]);
+      hear(40);
+      active().emit('error');
+      expect(heard).toEqual([['2', 40, 'stopped']]);
+      expect(engine.current?.id).toBe('3');
+    });
+
+    it('counts one song queued twice in a row as two listens', () => {
+      const { engine, heard, hear, active } = listening();
+      engine.load(tracks('1'));
+      engine.append(tracks('1'));
+      hear(200);
+      active().emit('ended');
+      hear(50);
+      engine.next();
+      expect(heard).toEqual([
+        ['1', 200, 'finished'],
+        ['1', 50, 'next'],
+      ]);
+    });
+
+    it('reports the last song of the queue once', () => {
+      const { engine, heard, hear, active } = listening();
+      engine.load(tracks('1'));
+      hear(200);
+      active().emit('ended');
+      expect(engine.current).toBeNull();
+      engine.next();
+      engine.load(tracks('2'));
+      engine.dispose();
+      expect(heard).toEqual([['1', 200, 'finished']]);
+    });
+
+    it('knows whether the current song makes a sound right now', () => {
+      const { engine, hear, active } = listening();
+      engine.load(tracks('1', '2'));
+      expect(engine.sounding).toBe(false);
+      hear(1);
+      expect(engine.sounding).toBe(true);
+      active().emit('waiting');
+      expect(engine.sounding).toBe(false);
+      hear(1);
+      active().paused = true; // paused by the browser, before it says so
+      expect(engine.sounding).toBe(false);
     });
   });
 });
