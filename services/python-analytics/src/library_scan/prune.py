@@ -101,31 +101,33 @@ def prune_library(
         for old, moved in pairs:
             # Drop the freshly imported duplicate, then point the old row
             # (which owns history and feedback) at the new location. The
-            # release and ids come from the new file: a release without a
-            # MusicBrainz id belongs to the file's folder.
+            # release, ids and disc come from the new file: a release without
+            # a MusicBrainz id belongs to the file's folder.
             cur.execute(
                 """
                 DELETE FROM tracks WHERE id = %s
                 RETURNING path, file_size, file_mtime, release_id, isrc,
-                          mb_recording_id, mb_artist_ids, tags_version
+                          mb_recording_id, mb_artist_ids, tags_version, disc_number
                 """,
                 (moved["id"],),
             )
-            path, file_size, file_mtime, release_id, isrc, mb_recording_id, mb_artist_ids, tags_version = (
-                cur.fetchone()
-            )
+            (
+                path, file_size, file_mtime, release_id, isrc, mb_recording_id, mb_artist_ids,
+                tags_version, disc_number,
+            ) = cur.fetchone()
             cur.execute(
                 """
                 UPDATE tracks t
                 SET path = %s, file_size = %s, file_mtime = %s, release_id = %s, isrc = %s,
-                    mb_recording_id = %s, mb_artist_ids = %s, tags_version = %s, updated_at = NOW()
+                    mb_recording_id = %s, mb_artist_ids = %s, tags_version = %s, disc_number = %s,
+                    updated_at = NOW()
                 FROM (SELECT release_id FROM tracks WHERE id = %s) old
                 WHERE t.id = %s
                 RETURNING old.release_id
                 """,
                 (
                     path, file_size, file_mtime, release_id, isrc, mb_recording_id, mb_artist_ids,
-                    tags_version, old["id"], old["id"],
+                    tags_version, disc_number, old["id"], old["id"],
                 ),
             )
             refresh_releases(conn, {release_id, cur.fetchone()[0]})
