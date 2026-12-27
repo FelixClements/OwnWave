@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"ownwave/api/internal/artists"
+	"ownwave/api/internal/library"
 	"ownwave/api/internal/spotify"
 )
 
@@ -72,7 +73,11 @@ type Item struct {
 	LocalArtist    *string   `json:"local_artist,omitempty"`
 	// LocalArtists are the credited artists in LocalArtist.
 	LocalArtists []artists.Ref `json:"local_artists,omitempty"`
-	MatchMethod  *string       `json:"match_method,omitempty"`
+	// DurationSeconds, ReleaseID and Taste (ItemsFor) are the local file's too.
+	DurationSeconds *float64 `json:"duration_seconds,omitempty"`
+	ReleaseID       *string  `json:"release_id,omitempty"`
+	library.Taste
+	MatchMethod *string `json:"match_method,omitempty"`
 	// Manual is true when an admin set the match: picked the local file
 	// (with TrackID) or marked it as having none (without).
 	Manual bool `json:"manual"`
@@ -148,11 +153,13 @@ func (s *Service) Items(ctx context.Context, id string, filter ItemFilter) ([]It
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT pi.spotify_track_id, pi.title, pi.artists, pi.duration_ms, pi.first_seen_at, pi.last_seen_at,
-		       m.track_id::text, t.title, a.name, m.method, COALESCE(m.manual, FALSE), pi.hidden
+		       m.track_id::text, t.title, a.name, t.duration_seconds, r.id::text,
+		       m.method, COALESCE(m.manual, FALSE), pi.hidden
 		FROM playlist_items pi
 		LEFT JOIN spotify_track_matches m ON m.spotify_track_id = pi.spotify_track_id
 		LEFT JOIN tracks t ON t.id = m.track_id
 		LEFT JOIN artists a ON a.id = t.artist_id
+		`+library.ReleaseJoin+`
 		WHERE pi.playlist_id = $1::uuid `+status+`
 		ORDER BY pi.first_seen_at DESC, pi.title
 	`, id)
@@ -164,7 +171,8 @@ func (s *Service) Items(ctx context.Context, id string, filter ItemFilter) ([]It
 	for rows.Next() {
 		var it Item
 		if err := rows.Scan(&it.SpotifyTrackID, &it.Title, &it.Artists, &it.DurationMS, &it.FirstSeenAt, &it.LastSeenAt,
-			&it.TrackID, &it.LocalTitle, &it.LocalArtist, &it.MatchMethod, &it.Manual, &it.Hidden); err != nil {
+			&it.TrackID, &it.LocalTitle, &it.LocalArtist, &it.DurationSeconds, &it.ReleaseID,
+			&it.MatchMethod, &it.Manual, &it.Hidden); err != nil {
 			return nil, err
 		}
 		if it.TrackID == nil {
@@ -180,6 +188,20 @@ func (s *Service) Items(ctx context.Context, id string, filter ItemFilter) ([]It
 			return "", &it.LocalArtists
 		}
 		return *it.TrackID, &it.LocalArtists
+	})
+}
+
+// ItemsFor is Items with what the user thinks of each local file's song.
+func (s *Service) ItemsFor(ctx context.Context, userID, id string, filter ItemFilter) ([]Item, error) {
+	items, err := s.Items(ctx, id, filter)
+	if err != nil {
+		return nil, err
+	}
+	return items, library.AttachTaste(ctx, s.pool, userID, items, func(it *Item) (string, *library.Taste) {
+		if it.TrackID == nil {
+			return "", &it.Taste
+		}
+		return *it.TrackID, &it.Taste
 	})
 }
 

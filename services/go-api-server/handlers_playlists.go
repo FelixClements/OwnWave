@@ -29,6 +29,10 @@ func (h *Handler) ListPlaylists(w http.ResponseWriter, r *http.Request) {
 // tracks with no local file (the missing list), ?items=matched only the
 // shown ones with a file, ?items=hidden only the hidden ones.
 func (h *Handler) GetPlaylist(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.currentUser(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseUUIDParam(w, r, "id")
 	if !ok {
 		return
@@ -45,7 +49,7 @@ func (h *Handler) GetPlaylist(w http.ResponseWriter, r *http.Request) {
 		writePlaylistError(w, r, "get playlist", err)
 		return
 	}
-	items, err := h.playlists.Items(r.Context(), id, filter)
+	items, err := h.playlists.ItemsFor(r.Context(), user.ID, id, filter)
 	if err != nil {
 		writeInternalError(w, r, "playlist items", err)
 		return

@@ -313,7 +313,8 @@ func (h *Handler) SearchStations(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"query": stations.CleanQuery(q), "results": hits})
 }
 
-// coverCandidates bounds how many tracks are tried for a station or artist cover.
+// coverCandidates bounds how many tracks are tried for a station, artist or release
+// cover.
 const coverCandidates = 8
 
 // GetStationCover returns the station's cover: the playlist's cover for a

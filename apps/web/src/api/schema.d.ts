@@ -364,7 +364,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Liked or banned tracks */
+        /** Liked or banned tracks, newest first */
         get: operations["listFeedback"];
         put?: never;
         post?: never;
@@ -515,6 +515,52 @@ export interface paths {
          *     an unknown artist.
          */
         get: operations["getArtistCover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/releases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A release with its songs in order
+         * @description The songs are the release's own files, also where the best copy of a
+         *     song is on another release; several files of one song count once, by
+         *     the best of them. They are in order of disc, track number and file
+         *     path, so songs of one disc are next to each other. disc_number is
+         *     on all of them or on none.
+         */
+        get: operations["getRelease"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/releases/{id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cover art of one of the release's songs
+         * @description Rate limited to 300 per minute per IP, together with the other
+         *     covers. 204 when none of the songs tried has cover art; 404 only for
+         *     an unknown release.
+         */
+        get: operations["getReleaseCover"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1519,6 +1565,8 @@ export interface components {
             /** @description Each artist the artist text credits, in its order; left out when none is known yet */
             artists?: components["schemas"]["CreditedArtist"][];
             album?: string;
+            /** @description Disc of the release, from 1; left out when unknown */
+            disc_number?: number;
             track_number?: number;
             /** Format: double */
             duration_seconds?: number;
@@ -1529,6 +1577,12 @@ export interface components {
              * @description Integrated loudness in LUFS
              */
             loudness?: number;
+            /** @description The release this file is on, for /api/releases/{id}; left out when it has none */
+            release_id?: string;
+            /** @description In lists: the user liked the song, through any of its copies */
+            liked?: boolean;
+            /** @description In lists: the user banned the song, through any of its copies; left out in a station's queue, which has no banned songs */
+            banned?: boolean;
         };
         QueueTrack: components["schemas"]["Track"] & {
             position: number;
@@ -1595,6 +1649,14 @@ export interface components {
             station_id?: string | null;
             /** Format: date-time */
             played_at: string;
+            /** Format: double */
+            duration_seconds?: number;
+            /** @description The release this file is on; left out when it has none */
+            release_id?: string;
+            /** @description The user liked the song, through any of its copies */
+            liked?: boolean;
+            /** @description The user banned the song, through any of its copies */
+            banned?: boolean;
         };
         Album: {
             id: string;
@@ -1631,7 +1693,23 @@ export interface components {
             id?: string;
             /** @description Left out for the songs without a release */
             title?: string;
-            /** @description By track number; each song by its best copy */
+            /** @description By disc, then track number; each song by its best copy */
+            songs: components["schemas"]["Track"][];
+        };
+        ReleasePage: {
+            id: string;
+            title: string;
+            /** @description Left out when the files name none */
+            album_artist?: string;
+            /** @description Its songs come from several artists */
+            is_compilation: boolean;
+            /** @description Songs on the release, several files of one song counted once */
+            song_count: number;
+            /**
+             * Format: double
+             * @description Length of all songs together
+             */
+            duration_seconds: number;
             songs: components["schemas"]["Track"][];
         };
         Station: {
@@ -2006,6 +2084,17 @@ export interface components {
             local_artist?: string;
             /** @description Each artist the local_artist text credits, in its order; left out when none is known yet */
             local_artists?: components["schemas"]["CreditedArtist"][];
+            /**
+             * Format: double
+             * @description Of the local file; this and the next three are absent when missing
+             */
+            duration_seconds?: number;
+            /** @description The release the local file is on; left out when it has none */
+            release_id?: string;
+            /** @description The user liked the song, through any of its copies */
+            liked?: boolean;
+            /** @description The user banned the song, through any of its copies */
+            banned?: boolean;
             /** @enum {string} */
             match_method?: "exact" | "fuzzy" | "manual";
             /** @description An admin set the match: picked track_id, or marked it as having no local file when track_id is absent */
@@ -2648,7 +2737,10 @@ export interface operations {
     };
     listHistory: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2663,6 +2755,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         history?: components["schemas"]["HistoryEntry"][];
+                        /** @description Plays in all */
+                        total?: number;
                     };
                 };
             };
@@ -2672,6 +2766,8 @@ export interface operations {
         parameters: {
             query: {
                 feedback: "like" | "ban";
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -2679,7 +2775,19 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: components["responses"]["Tracks"];
+            /** @description Tracks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        tracks: components["schemas"]["Track"][];
+                        /** @description Liked or banned tracks in all */
+                        total?: number;
+                    };
+                };
+            };
         };
     };
     listTracks: {
@@ -2837,6 +2945,47 @@ export interface operations {
         };
     };
     getArtistCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            204: components["responses"]["NoCover"];
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Release */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleasePage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getReleaseCover: {
         parameters: {
             query?: never;
             header?: never;

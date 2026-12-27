@@ -108,18 +108,13 @@ func (s *Service) GetArtist(ctx context.Context, id string) (Artist, error) {
 }
 
 // ArtistReleases returns the songs that credit the artist, by release: the
-// release with the most of them first, its songs by track number. Songs
-// without a release come last; the scan files songs without an album tag
-// under "Unknown Album", which is none.
-func (s *Service) ArtistReleases(ctx context.Context, artistID string) ([]Release, error) {
+// release with the most of them first, its songs in the order of its page.
+// Songs without a release come last.
+func (s *Service) ArtistReleases(ctx context.Context, userID, artistID string) ([]Release, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT r.id::text, r.title, t.id::text, t.title, a.name, al.title, t.path, t.track_number,
-		       t.duration_seconds, t.sample_rate, t.channels
+		SELECT r.title, `+trackColumns+`
 		FROM track_credits tc
-		JOIN tracks t ON t.id = tc.track_id
-		LEFT JOIN artists a ON a.id = t.artist_id
-		LEFT JOIN albums al ON al.id = t.album_id
-		LEFT JOIN releases r ON r.id = t.release_id AND (r.mb_release_id IS NOT NULL OR r.title <> 'Unknown Album')
+		JOIN tracks t ON t.id = tc.track_id`+trackJoins+`
 		WHERE tc.artist_id = $1::uuid AND `+bestCopy+`
 		ORDER BY r.id IS NULL, COUNT(*) OVER (PARTITION BY r.id) DESC, r.title, r.id,
 		         t.track_number NULLS LAST, t.title, t.id
@@ -129,12 +124,11 @@ func (s *Service) ArtistReleases(ctx context.Context, artistID string) ([]Releas
 	}
 	releases, songs := []Release{}, []Track{}
 	var counts []int
-	var r Release
+	var title *string
 	var t Track
-	if _, err := pgx.ForEachRow(rows, []any{&r.ID, &r.Title, &t.ID, &t.Title, &t.Artist, &t.Album, &t.Path, &t.TrackNumber,
-		&t.DurationSeconds, &t.SampleRate, &t.Channels}, func() error {
-		if n := len(releases); n == 0 || !sameID(releases[n-1].ID, r.ID) {
-			releases, counts = append(releases, r), append(counts, 0)
+	if _, err := pgx.ForEachRow(rows, append([]any{&title}, t.columns()...), func() error {
+		if n := len(releases); n == 0 || !sameID(releases[n-1].ID, t.ReleaseID) {
+			releases, counts = append(releases, Release{ID: t.ReleaseID, Title: title}), append(counts, 0)
 		}
 		counts[len(counts)-1]++
 		songs = append(songs, t)
@@ -142,11 +136,14 @@ func (s *Service) ArtistReleases(ctx context.Context, artistID string) ([]Releas
 	}); err != nil {
 		return nil, err
 	}
-	if err := AttachArtists(ctx, s.pool, songs); err != nil {
+	if err := attach(ctx, s.pool, userID, songs); err != nil {
 		return nil, err
 	}
 	for i, n := range counts {
 		releases[i].Songs, songs = songs[:n:n], songs[n:]
+		if releases[i].ID != nil {
+			sortByDisc(releases[i].Songs)
+		}
 	}
 	return releases, nil
 }

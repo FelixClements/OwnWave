@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"ownwave/api/internal/artists"
+	"ownwave/api/internal/library"
 )
 
 // QueuePageSize caps one queue response; the client refetches when it reaches
@@ -33,7 +34,8 @@ type QueueTrack struct {
 	Position              int      `json:"position"`
 	Liked                 bool     `json:"liked"`
 	// Artists are the credited artists in Artist.
-	Artists []artists.Ref `json:"artists,omitempty"`
+	Artists   []artists.Ref `json:"artists,omitempty"`
+	ReleaseID *string       `json:"release_id,omitempty"`
 	// Similar marks a similar song of an artist station.
 	Similar bool `json:"similar,omitempty"`
 }
@@ -70,7 +72,7 @@ func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueT
 func (s *Service) queuePool(ctx context.Context, userID string, st Station) ([]queued, error) {
 	def, args := st.Definition(), sqlArgs{userID, st.ID}
 	rows, err := s.pool.Query(ctx, `
-		SELECT t.id::text, t.title, a.name, al.title, t.track_number,
+		SELECT t.id::text, t.title, a.name, al.title, r.id::text, t.track_number,
 		       t.duration_seconds, t.sample_rate, t.channels,
 		       COALESCE(af.bpm, 0), COALESCE(af.key, ''), COALESCE(af.energy, 0), COALESCE(af.valence, 0), af.loudness,
 		       COALESCE(af.outro_start_seconds, 0), COALESCE(af.ideal_crossfade_seconds, 0),
@@ -82,6 +84,7 @@ func (s *Service) queuePool(ctx context.Context, userID string, st Station) ([]q
 		LEFT JOIN audio_features af ON af.track_id = t.id
 		LEFT JOIN artists a ON t.artist_id = a.id
 		LEFT JOIN albums al ON t.album_id = al.id
+		`+library.ReleaseJoin+`
 		LEFT JOIN (
 			SELECT hs.song_id AS song, MAX(h.played_at) AS last_played
 			FROM listening_history h
@@ -99,7 +102,7 @@ func (s *Service) queuePool(ctx context.Context, userID string, st Station) ([]q
 	for rows.Next() {
 		var it queued
 		q := &it.track
-		if err := rows.Scan(&q.ID, &q.Title, &q.Artist, &q.Album,
+		if err := rows.Scan(&q.ID, &q.Title, &q.Artist, &q.Album, &q.ReleaseID,
 			&q.TrackNumber, &q.DurationSeconds, &q.SampleRate, &q.Channels,
 			&q.BPM, &q.Key, &q.Energy, &q.Valence, &q.Loudness,
 			&q.OutroStartSeconds, &q.IdealCrossfadeSeconds,

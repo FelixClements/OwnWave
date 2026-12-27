@@ -317,6 +317,9 @@ paths:
       operationId: listHistory
       tags: [playback]
       summary: The user's recent plays, newest first
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
       responses:
         "200":
           description: History
@@ -324,16 +327,29 @@ paths:
             application/json:
               schema:
                 type: object
-                properties: { history: { type: array, items: { $ref: "#/components/schemas/HistoryEntry" } } }
+                properties:
+                  history: { type: array, items: { $ref: "#/components/schemas/HistoryEntry" } }
+                  total: { type: integer, description: Plays in all }
   /api/feedback:
     get:
       operationId: listFeedback
       tags: [playback]
-      summary: Liked or banned tracks
+      summary: Liked or banned tracks, newest first
       parameters:
         - { name: feedback, in: query, required: true, schema: { type: string, enum: [like, ban] } }
+        - { name: limit, in: query, schema: { type: integer, default: 100, maximum: 200 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
       responses:
-        "200": { $ref: "#/components/responses/Tracks" }
+        "200":
+          description: Tracks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tracks]
+                properties:
+                  tracks: { type: array, items: { $ref: "#/components/schemas/Track" } }
+                  total: { type: integer, description: Liked or banned tracks in all }
 
   # --- library ------------------------------------------------------------
   /api/tracks:
@@ -432,6 +448,37 @@ paths:
         Rate limited to 300 per minute per IP, together with the other
         covers. 204 when none of the songs tried has cover art; 404 only for
         an unknown artist.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Image" }
+        "204": { $ref: "#/components/responses/NoCover" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/releases/{id}:
+    get:
+      operationId: getRelease
+      tags: [library]
+      summary: A release with its songs in order
+      description: |
+        The songs are the release's own files, also where the best copy of a
+        song is on another release; several files of one song count once, by
+        the best of them. They are in order of disc, track number and file
+        path, so songs of one disc are next to each other. disc_number is
+        on all of them or on none.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { description: Release, content: { application/json: { schema: { $ref: "#/components/schemas/ReleasePage" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/releases/{id}/cover:
+    get:
+      operationId: getReleaseCover
+      tags: [library]
+      summary: Cover art of one of the release's songs
+      description: |
+        Rate limited to 300 per minute per IP, together with the other
+        covers. 204 when none of the songs tried has cover art; 404 only for
+        an unknown release.
       parameters: [{ $ref: "#/components/parameters/id" }]
       responses:
         "200": { $ref: "#/components/responses/Image" }
@@ -1387,11 +1434,15 @@ components:
         artist: { type: string }
         artists: { type: array, items: { $ref: "#/components/schemas/CreditedArtist" }, description: "Each artist the artist text credits, in its order; left out when none is known yet" }
         album: { type: string }
+        disc_number: { type: integer, description: "Disc of the release, from 1; left out when unknown" }
         track_number: { type: integer }
         duration_seconds: { type: number, format: double }
         sample_rate: { type: integer }
         channels: { type: integer }
         loudness: { type: number, format: double, description: Integrated loudness in LUFS }
+        release_id: { type: string, description: "The release this file is on, for /api/releases/{id}; left out when it has none" }
+        liked: { type: boolean, description: "In lists: the user liked the song, through any of its copies" }
+        banned: { type: boolean, description: "In lists: the user banned the song, through any of its copies; left out in a station's queue, which has no banned songs" }
     QueueTrack:
       allOf:
         - $ref: "#/components/schemas/Track"
@@ -1447,6 +1498,10 @@ components:
         album: { type: [string, "null"] }
         station_id: { type: [string, "null"] }
         played_at: { type: string, format: date-time }
+        duration_seconds: { type: number, format: double }
+        release_id: { type: string, description: "The release this file is on; left out when it has none" }
+        liked: { type: boolean, description: "The user liked the song, through any of its copies" }
+        banned: { type: boolean, description: "The user banned the song, through any of its copies" }
     Album:
       type: object
       required: [id, title]
@@ -1484,7 +1539,18 @@ components:
       properties:
         id: { type: string, description: Left out for the songs without a release }
         title: { type: string, description: Left out for the songs without a release }
-        songs: { type: array, items: { $ref: "#/components/schemas/Track" }, description: "By track number; each song by its best copy" }
+        songs: { type: array, items: { $ref: "#/components/schemas/Track" }, description: "By disc, then track number; each song by its best copy" }
+    ReleasePage:
+      type: object
+      required: [id, title, is_compilation, song_count, duration_seconds, songs]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        album_artist: { type: string, description: Left out when the files name none }
+        is_compilation: { type: boolean, description: Its songs come from several artists }
+        song_count: { type: integer, description: "Songs on the release, several files of one song counted once" }
+        duration_seconds: { type: number, format: double, description: Length of all songs together }
+        songs: { type: array, items: { $ref: "#/components/schemas/Track" } }
     Station:
       type: object
       required: [id, name, shared, kind, all_playlists, playlist_ids, genres, main_genres, enhance, track_count, updated_at]
@@ -1818,6 +1884,10 @@ components:
         local_title: { type: string }
         local_artist: { type: string }
         local_artists: { type: array, items: { $ref: "#/components/schemas/CreditedArtist" }, description: "Each artist the local_artist text credits, in its order; left out when none is known yet" }
+        duration_seconds: { type: number, format: double, description: "Of the local file; this and the next three are absent when missing" }
+        release_id: { type: string, description: "The release the local file is on; left out when it has none" }
+        liked: { type: boolean, description: "The user liked the song, through any of its copies" }
+        banned: { type: boolean, description: "The user banned the song, through any of its copies" }
         match_method: { type: string, enum: [exact, fuzzy, manual] }
         manual: { type: boolean, description: "An admin set the match: picked track_id, or marked it as having no local file when track_id is absent" }
         hidden: { type: boolean, description: Left out of the playlist's stations and picks }
