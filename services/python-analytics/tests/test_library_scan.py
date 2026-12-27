@@ -434,3 +434,45 @@ def test_finished_scan_keeps_its_totals_without_its_folder_jobs(db_url, tmp_path
     assert listed["folders"] == done["folders"]
     assert listed["stats"]["failed_files"] == 1
     assert listed["stats"]["imported"] == done["stats"]["imported"] > 0
+
+
+def test_personal_playlist_entries_follow_their_file(db_url, tmp_path):
+    """A moved file keeps its place on a personal playlist, a deleted one
+    leaves it (docs/adr/0012)."""
+    names = ["a", "b", "c"]
+    files = [
+        write_flac(tmp_path / "Artist" / f"{name}.flac", name, freq=440.0 + 110 * i, seconds=1.0 + i)
+        for i, name in enumerate(names)
+    ]
+    scan(tmp_path)
+    ids = [tracks(db_url)[str(path)] for path in files]
+    with psycopg.connect(db_url) as conn:
+        playlist = conn.execute(
+            """
+            WITH u AS (INSERT INTO users (username, password_hash) VALUES ('u', 'x') RETURNING id)
+            INSERT INTO personal_playlists (user_id, name) SELECT id, 'List' FROM u RETURNING id
+            """
+        ).fetchone()[0]
+        for position, track_id in enumerate(ids):
+            conn.execute(
+                "INSERT INTO personal_playlist_entries (playlist_id, track_id, position) VALUES (%s, %s, %s)",
+                (playlist, track_id, position),
+            )
+
+    def entries():
+        with psycopg.connect(db_url) as conn:
+            return conn.execute(
+                "SELECT id, track_id, position FROM personal_playlist_entries ORDER BY position"
+            ).fetchall()
+
+    before = entries()
+    moved = tmp_path / "Elsewhere" / "renamed.flac"
+    moved.parent.mkdir()
+    files[1].rename(moved)
+    scan(tmp_path)
+    assert tracks(db_url)[str(moved)] == ids[1]
+    assert entries() == before
+
+    files[0].unlink()
+    scan(tmp_path)
+    assert entries() == before[1:]

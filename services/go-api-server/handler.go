@@ -14,6 +14,7 @@ import (
 	"ownwave/api/internal/auth"
 	"ownwave/api/internal/library"
 	"ownwave/api/internal/listening"
+	"ownwave/api/internal/personal"
 	"ownwave/api/internal/pipeline"
 	"ownwave/api/internal/playlists"
 	"ownwave/api/internal/settings"
@@ -30,6 +31,7 @@ type Handler struct {
 	listening    *listening.Service
 	settings     *settings.Service
 	playlists    *playlists.Service
+	personal     *personal.Service
 	stations     *stations.Service
 	pipeline     *pipeline.Runner
 	stream       *streaming.Server
@@ -89,6 +91,7 @@ func NewHandler(pool *pgxpool.Pool, cfg Config) *Handler {
 		listening:    listening.NewService(pool),
 		settings:     settings.NewService(pool),
 		playlists:    playlistService,
+		personal:     personal.NewService(pool),
 		stations:     stationService,
 		pipeline:     pipeline.New(pool, playlistService, artists.NewService(pool), stationService),
 		stream:       streaming.New(streaming.Config{MusicDir: cfg.MusicDir, FFmpegPath: cfg.FFmpegPath}),

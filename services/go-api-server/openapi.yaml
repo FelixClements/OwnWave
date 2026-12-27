@@ -29,6 +29,7 @@ tags:
   - name: playback
   - name: stations
   - name: playlists
+  - name: personal playlists
   - name: genres
   - name: admin
 
@@ -495,11 +496,11 @@ paths:
     get:
       operationId: search
       tags: [library]
-      summary: Search songs, artists, releases and albums
+      summary: Search songs, artists, releases, albums and personal playlists
       description: |
         Finds songs by title, artists and release, artists by name, releases
-        by title and album artist, and albums by title. At most 20 of each,
-        best match first.
+        by title and album artist, albums by title, and the user's own
+        personal playlists by name. At most 20 of each, best match first.
 
         Every word of the query must start a word in one of those texts, so
         "daft one more" finds One More Time by Daft Punk. Case, accents and
@@ -525,6 +526,7 @@ paths:
                   albums: { type: array, items: { $ref: "#/components/schemas/Album" } }
                   artists: { type: array, items: { $ref: "#/components/schemas/Artist" } }
                   releases: { type: array, items: { $ref: "#/components/schemas/ReleaseHit" } }
+                  personal_playlists: { type: array, items: { $ref: "#/components/schemas/PersonalPlaylistHit" }, description: "Left out by servers from before personal playlists" }
 
   # --- stations -----------------------------------------------------------
   /api/stations:
@@ -798,6 +800,221 @@ paths:
             image/webp: { schema: { type: string, format: binary } }
         "204": { $ref: "#/components/responses/NoCover" }
         "404": { $ref: "#/components/responses/Error" }
+
+  # --- personal playlists -------------------------------------------------
+  /api/personal-playlists:
+    get:
+      operationId: listPersonalPlaylists
+      tags: [personal playlists]
+      summary: The user's own playlists, the last used first
+      description: |
+        A personal playlist is made by one user from library songs, and only
+        that user can see it. Anybody else, admins too, gets the 404 of a
+        playlist that does not exist, on every endpoint here.
+
+        Compare `version` with the one of an earlier answer to see which
+        playlists have other songs or another order.
+      responses:
+        "200":
+          description: Personal playlists
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [playlists]
+                properties: { playlists: { type: array, items: { $ref: "#/components/schemas/PersonalPlaylist" } } }
+    post:
+      operationId: createPersonalPlaylist
+      tags: [personal playlists]
+      summary: Make an empty playlist
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/PersonalPlaylistName" } } } }
+      responses:
+        "201": { description: Made, content: { application/json: { schema: { $ref: "#/components/schemas/PersonalPlaylist" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/personal-playlists/{id}:
+    get:
+      operationId: getPersonalPlaylist
+      tags: [personal playlists]
+      summary: A personal playlist with a page of its songs, in its order
+      description: |
+        `playlist.song_count` is how many entries there are in all. Playlist
+        and page are of one moment: when `playlist.version` differs from that
+        of the page before, the playlist changed in between.
+
+        Songs the user banned stay on the playlist and have `banned` set.
+      parameters:
+        - { $ref: "#/components/parameters/id" }
+        - { name: limit, in: query, schema: { type: integer, default: 100, maximum: 200 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: Playlist and entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [playlist, entries]
+                properties:
+                  playlist: { $ref: "#/components/schemas/PersonalPlaylist" }
+                  entries: { type: array, items: { $ref: "#/components/schemas/PersonalPlaylistEntry" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: renamePersonalPlaylist
+      tags: [personal playlists]
+      summary: Give a personal playlist another name
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/PersonalPlaylistName" } } } }
+      responses:
+        "200": { description: Renamed, content: { application/json: { schema: { $ref: "#/components/schemas/PersonalPlaylist" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deletePersonalPlaylist
+      tags: [personal playlists]
+      summary: Delete a personal playlist
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/personal-playlists/{id}/cover:
+    get:
+      operationId: getPersonalPlaylistCover
+      tags: [personal playlists]
+      summary: Cover art of the first song that has any
+      description: |
+        Rate limited to 300 per minute per IP, together with the other
+        covers. 204 when none of the first 50 songs has cover art.
+
+        The answer may be cached, "no cover" for a day. Add the playlist's
+        version to the address (`?v=…`) to get the new cover after a change.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Image" }
+        "204": { $ref: "#/components/responses/NoCover" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/personal-playlists/{id}/entries:
+    post:
+      operationId: addToPersonalPlaylist
+      tags: [personal playlists]
+      summary: Add songs
+      description: |
+        Adds the songs together, in the order given, at the end or at the
+        place asked for. If the entry in `after` is gone, they go to the end.
+
+        A song that is on the playlist already, through any of its copies, is
+        left out and reported in `already_there`. So is a song that came
+        before in the same request. To add them anyway, send those again with
+        `allow_duplicates`. Songs that are not in the library are left out and
+        reported in `missing`.
+
+        To undo, remove the entries in `added`.
+
+        409 when the playlist would have more than 10,000 songs; none is
+        added then. 503 when a library scan is deleting one of the songs and
+        does not finish within 5 seconds.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/PersonalPlaylistSongs"
+                - type: object
+                  properties:
+                    allow_duplicates: { type: boolean, default: false, description: Add songs that are on the playlist once more }
+      responses:
+        "200":
+          description: What became of each song
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [playlist, added, already_there, missing]
+                properties:
+                  playlist: { $ref: "#/components/schemas/PersonalPlaylist" }
+                  added:
+                    type: array
+                    description: The new entries, in order
+                    items:
+                      type: object
+                      required: [id, track_id]
+                      properties: { id: { type: string }, track_id: { type: string } }
+                  already_there: { type: array, items: { type: string }, description: Track ids that were left out because the song is on the playlist }
+                  missing: { type: array, items: { type: string }, description: Track ids the library does not have }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/personal-playlists/{id}/entries/remove:
+    post:
+      operationId: removeFromPersonalPlaylist
+      tags: [personal playlists]
+      summary: Remove entries
+      description: |
+        A POST, because not every client can send a DELETE with a body.
+
+        Entries that are gone already are no error, and are not in `removed`.
+
+        To undo, add each item of `removed` as it is, with `allow_duplicates`
+        set. The songs then have their old places again, as new entries.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entry_ids]
+              properties: { entry_ids: { type: array, items: { type: string }, minItems: 1, maxItems: 1000 } }
+      responses:
+        "200":
+          description: Removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [playlist, removed]
+                properties:
+                  playlist: { $ref: "#/components/schemas/PersonalPlaylist" }
+                  removed:
+                    type: array
+                    description: What was removed, in order; entries that were next to each other are one item
+                    items: { $ref: "#/components/schemas/PersonalPlaylistSongs" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/personal-playlists/{id}/entries/{entryId}/position:
+    put:
+      operationId: movePersonalPlaylistEntry
+      tags: [personal playlists]
+      summary: Move an entry behind another one, or to the front
+      description: |
+        404 when the entry is gone, 409 when the one in `after` is. Nothing
+        moves then: read the playlist again.
+      parameters:
+        - { $ref: "#/components/parameters/id" }
+        - { name: entryId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: One of the two
+              properties:
+                after: { type: string, description: The entry to follow }
+                first: { type: boolean, description: "true: to the front" }
+      responses:
+        "200": { description: Moved, content: { application/json: { schema: { $ref: "#/components/schemas/PersonalPlaylist" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 
   # --- genres -------------------------------------------------------------
   /api/genres:
@@ -1462,7 +1679,7 @@ components:
         release_id: { type: string, description: "The release this file is on, for /api/releases/{id}; left out when it has none" }
         liked: { type: boolean, description: "In lists: the user liked the song, through any of its copies" }
         banned: { type: boolean, description: "In lists: the user banned the song, through any of its copies; left out in a station's queue, which has no banned songs" }
-        match_rank: { type: integer, description: "In answers to a search: how well it matches, lower is better, and comparable between songs, artists and releases. 0: the name is the text. 1: the name starts with it. 2: the text stands further on, or in what goes with the name such as a song's artist. 3: every word starts a word somewhere. 4: the same with a typo" }
+        match_rank: { type: integer, description: "In answers to a search: how well it matches, lower is better, and comparable between songs, artists, releases and personal playlists. 0: the name is the text. 1: the name starts with it. 2: the text stands further on, or in what goes with the name such as a song's artist. 3: every word starts a word somewhere. 4: the same with a typo" }
     QueueTrack:
       allOf:
         - $ref: "#/components/schemas/Track"
@@ -1741,6 +1958,49 @@ components:
         last_synced_at: { type: string, format: date-time }
         last_sync_error: { type: string }
         has_cover: { type: boolean, description: "Its Spotify cover is downloaded: GET /api/playlists/{id}/cover" }
+    PersonalPlaylist:
+      type: object
+      description: A playlist the user made from library songs. Nobody else sees it
+      required: [id, name, song_count, duration_seconds, created_at, updated_at, last_used_at, version]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        song_count: { type: integer, description: "Its entries, those with a banned song too" }
+        duration_seconds: { type: number, format: double, description: Length of all songs together }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time, description: "When the user last changed its name or songs. Not moved when a file leaves the library: use version for that" }
+        last_used_at: { type: string, format: date-time, description: "When songs were last added, or when it was made" }
+        version: { type: string, description: "Differs whenever its songs or their order do, also after a file left the library. Only compare it: is it the same or not" }
+    PersonalPlaylistName:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: "1 to 100 characters after spaces around it are taken off, without control characters. Two playlists may have the same name" }
+    PersonalPlaylistEntry:
+      type: object
+      description: A song on a personal playlist. It has an id of its own, because a song can be on it twice
+      required: [id, added_at, track]
+      properties:
+        id: { type: string }
+        added_at: { type: string, format: date-time }
+        track: { $ref: "#/components/schemas/Track", description: "The file that was added, which need not be the song's best copy" }
+    PersonalPlaylistSongs:
+      type: object
+      description: Songs and their place on a personal playlist
+      required: [track_ids]
+      properties:
+        track_ids: { type: array, items: { type: string }, minItems: 1, maxItems: 1000 }
+        after: { type: string, description: The entry they follow }
+        first: { type: boolean, description: "true: they are at the front. Without this and after: at the end" }
+    PersonalPlaylistHit:
+      type: object
+      description: One of the user's personal playlists that answers a search
+      required: [id, name, song_count, match_rank]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        song_count: { type: integer }
+        match_rank: { type: integer, description: "How well it matches, as on Track" }
     PlaylistPick:
       type: object
       required: [track_id, title, hits, similarity]

@@ -21,13 +21,16 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 // parseUUIDParam returns the {name} URL param, writing 400 if it isn't a UUID.
+// It returns it as Postgres writes it: uuid.Parse also takes forms, such as
+// "urn:uuid:…", that Postgres refuses.
 func parseUUIDParam(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
 	v := chi.URLParam(r, name)
-	if _, err := uuid.Parse(v); err != nil {
+	id, err := uuid.Parse(v)
+	if err != nil {
 		http.Error(w, "invalid "+name, http.StatusBadRequest)
 		return "", false
 	}
-	return v, true
+	return id.String(), true
 }
 
 func writeInternalError(w http.ResponseWriter, r *http.Request, msg string, err error) {

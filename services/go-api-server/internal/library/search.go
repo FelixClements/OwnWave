@@ -34,22 +34,32 @@ type ReleaseHit struct {
 	MatchRank int `json:"match_rank"`
 }
 
-// SearchResults are the best matches of each kind, best first.
-type SearchResults struct {
-	Tracks   []Track      `json:"tracks"`
-	Albums   []Album      `json:"albums"`
-	Artists  []Artist     `json:"artists"`
-	Releases []ReleaseHit `json:"releases"`
+// PersonalPlaylistHit is one of the user's own personal playlists that
+// answers a search.
+type PersonalPlaylistHit struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	SongCount int    `json:"song_count"`
+	MatchRank int    `json:"match_rank"`
 }
 
-// Search finds songs, albums, artists and releases by what a user typed, at
-// most maxHits of each.
+// SearchResults are the best matches of each kind, best first.
+type SearchResults struct {
+	Tracks            []Track               `json:"tracks"`
+	Albums            []Album               `json:"albums"`
+	Artists           []Artist              `json:"artists"`
+	Releases          []ReleaseHit          `json:"releases"`
+	PersonalPlaylists []PersonalPlaylistHit `json:"personal_playlists"`
+}
+
+// Search finds songs, albums, artists, releases and the user's personal
+// playlists by what a user typed, at most maxHits of each.
 //
 // A song is listed once, by its best copy, but its other copies count for
 // finding it: it may be known from a release that only one of those is on.
 // Songs the user banned are found too.
 func (s *Service) Search(ctx context.Context, userID, query string) (SearchResults, error) {
-	results := SearchResults{Tracks: []Track{}, Albums: []Album{}, Artists: []Artist{}, Releases: []ReleaseHit{}}
+	results := SearchResults{Tracks: []Track{}, Albums: []Album{}, Artists: []Artist{}, Releases: []ReleaseHit{}, PersonalPlaylists: []PersonalPlaylistHit{}}
 	q := search.Parse(query)
 	if q.Empty() {
 		return results, nil
@@ -84,6 +94,14 @@ func (s *Service) Search(ctx context.Context, userID, query string) (SearchResul
 	for _, h := range best(found, maxHits) {
 		rank := int(h.match.Rank)
 		results.Artists = append(results.Artists, Artist{ID: h.id.String(), Name: h.name.Name, SongCount: h.songs, MatchRank: &rank})
+	}
+	if found, err = s.personalPlaylistHits(ctx, userID, q); err != nil {
+		return results, err
+	}
+	for _, h := range best(found, maxHits) {
+		results.PersonalPlaylists = append(results.PersonalPlaylists, PersonalPlaylistHit{
+			ID: h.id.String(), Name: h.name.Name, SongCount: h.songs, MatchRank: int(h.match.Rank),
+		})
 	}
 	return results, nil
 }
@@ -388,6 +406,35 @@ func (s *Service) artistHits(ctx context.Context, f *finder) ([]hit, error) {
 	err := s.each(ctx, `
 		SELECT tc.artist_id, COUNT(*)::int FROM track_credits tc WHERE tc.artist_id = ANY($1::uuid[]) AND `+bestCopy+`
 		GROUP BY tc.artist_id
+	`, []any{ids}, []any{&id, &songs}, func() {
+		h := found[id]
+		h.songs = songs
+		hits = append(hits, h)
+	})
+	return hits, err
+}
+
+// personalPlaylistHits finds the user's personal playlists by name. The names
+// stay out of the text cache, which is shared by all users.
+func (s *Service) personalPlaylistHits(ctx context.Context, userID string, q *search.Query) ([]hit, error) {
+	found := map[pgtype.UUID]hit{}
+	var ids []pgtype.UUID
+	var id pgtype.UUID
+	var title string
+	if err := s.each(ctx, `SELECT id, name FROM personal_playlists WHERE user_id = $1::uuid`, []any{userID}, []any{&id, &title}, func() {
+		text := search.NewText(title)
+		if m := q.Match(q.Look(text)); m.Rank != search.None {
+			found[id] = hit{id: id, name: text, match: m}
+			ids = append(ids, id)
+		}
+	}); err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	var hits []hit
+	var songs int
+	err := s.each(ctx, `
+		SELECT p.id, (SELECT COUNT(*) FROM personal_playlist_entries e WHERE e.playlist_id = p.id)::int
+		FROM personal_playlists p WHERE p.id = ANY($1::uuid[])
 	`, []any{ids}, []any{&id, &songs}, func() {
 		h := found[id]
 		h.songs = songs

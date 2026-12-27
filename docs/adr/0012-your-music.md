@@ -1,0 +1,131 @@
+# 0012: Your music: personal playlists, saved releases and followed artists
+
+Status: accepted, 2026-12-27. Personal playlists are built on the server (issue #186, migration 043). Their pages (#187, #188), saved releases and followed artists (#189 to #191) follow.
+
+## Context
+
+Playlists come from Spotify, and only admins can add them. Users want
+playlists of their own, and to keep the releases and artists they care about
+(roadmap, #173).
+
+"Playlist" is a loaded word in the code. Sync, matching, library picks, "all
+playlists" stations, suggestions and SoulLite all read the `playlists` table,
+and each of them would do something wrong with a playlist that one user made.
+
+A playlist is also the first thing in OwnWave that several devices of one user
+change at the same time, while a library scan may be deleting its songs.
+
+## Decision
+
+1. **A personal playlist is made by one user, seen only by that user, and holds
+   library songs.** A Spotify playlist stays shared and managed by admins.
+2. **It has its own tables**, `personal_playlists` and
+   `personal_playlist_entries`, so nothing that reads `playlists` can see it.
+3. **Following an artist does not look for releases outside the library.**
+4. **Anybody else gets the 404 of a playlist that does not exist**, admins
+   included, on every endpoint.
+5. **An entry has its own id.** Moving and removing name entries, never places
+   in the list, so they stay right when another device changed it. A song can
+   be on a playlist twice.
+6. **A move says which entry to follow, or "first".** If the entry to move is
+   gone, or the one to follow, nothing moves and the client reads the playlist
+   again.
+7. **Songs are added together, in the order given.** Those on the playlist
+   already are reported and left out, unless the client asks to add them anyway.
+   A song counts as on it through any of its copies, and one that comes twice in
+   a request is on it the second time. Songs that are not in the library are
+   reported and left out.
+8. **At most 10,000 songs on a playlist, and 1000 in one request.** An addition
+   that does not fit is refused as a whole.
+9. **An entry shows and plays the file that was added**, not the song's best
+   copy. Liked songs and Spotify playlists do the same. A like, ban or play of it
+   counts for the song as everywhere (ADR 0002).
+10. **An entry goes when its file leaves the library**, also when the song has
+    another copy. A moved file keeps its entries (ADR 0005).
+11. **Banned songs stay on the playlist and are marked.** Clients pass over them
+    (ADR 0010).
+12. **Last used is when songs were last added**, or when the playlist was made.
+    The list is in that order. It is there for "Add to playlist", and a playlist
+    that is only played or sorted is not what the user is filling.
+13. **A version tells whether the entries changed**, whoever changed them. A
+    station made from a playlist (#196) and downloads (#203) need that. It says
+    that something changed, not what: a client compares the entry ids.
+14. **Two playlists may have the same name.** A name has 1 to 100 characters.
+15. **The cover is that of the first song that has one**, of the first 50.
+16. **Search finds the user's own playlists by name**, ranked as in
+    [ADR 0011](0011-search-results.md). The clients decide where they show them.
+
+## How the server does it
+
+- **Changes to one playlist take turns.** Each starts by locking the playlist's
+  row, for that user. That is also the check that it is theirs, in the
+  transaction of the change.
+- **Positions are numbers with room between them** (2^32). An added or moved
+  entry gets a number between its neighbours, so a move writes one entry. After
+  about 32 moves to the same spot there is no room left, and all entries are
+  numbered again. Two entries can never have one position: the database checks.
+- **A change never waits for a library scan while it holds something.** A scan
+  deletes many files at once and with them their entries, in an order nobody
+  knows. If a change waited for one of those while it held another, both would
+  wait for ever, and Postgres would end one of them, maybe the scan. So a change
+  asks for songs and entries without waiting. If one is taken, it lets go of all,
+  and starts again 50 ms later. After 5 seconds it gives up with a 503.
+- **The version is a counter and the number of entries.** The counter goes up
+  with each change by the user. When the database deletes entries, the counter
+  stays, but there are fewer: no two states share both. So deleting a file need
+  not write to the playlists it was on, which would make a scan wait for them.
+  `updated_at` is only for changes by the user.
+- **Reading** is by page, up to 200 songs by offset, like the other lists.
+  Playlist and page come from one moment, so their version belongs to the page.
+- **Undo.** An addition answers with the new entries, which can be removed. A
+  removal answers with what it took away as runs of songs, each with the entry
+  it followed. Sending those back as an addition, with duplicates allowed, puts
+  them in their old place. They are new entries. If the entry they followed is
+  gone too, they go to the end: a song that is not where it was is better than a
+  song that is lost.
+
+On a copy of the live library (9527 files), with 300 playlists of 100 songs and
+one of 10,000, the list of all of them takes 15 ms. Of the long one, a page
+takes 20 to 23 ms, all pages one after another 1.1 s, a move 15 to 19 ms, and a
+move that numbers all entries again about 150 ms. Search takes 10 to 20 ms more.
+
+## Considered options
+
+- **Rows in `playlists` with an owner.** One table less, but every query on it,
+  now and later, would have to leave personal ones out. One that forgets shows
+  them to everyone.
+- **Positions 1, 2, 3.** A move in a playlist of 10,000 would write up to 10,000
+  rows.
+- **Moving by index.** Two devices would move the wrong song.
+- **Show the best copy.** The page of the release a user added from would then
+  play another file than the playlist, and entries would change by themselves
+  after a scan.
+- **Move an entry to another copy when its file goes.** Kinder, but likes, bans,
+  hides and history do not do it either (ADR 0002). It should come for all of
+  them or none.
+- **Keep removed entries for a while**, so that undo brings back the same ones.
+  Every reader would have to leave them out, and something would have to clean
+  them up.
+- **Refuse to add when the entry to follow is gone**, as a move does. An undo
+  would then fail when it is needed.
+- **A trigger that writes a date to the playlist when an entry goes.** The scan
+  would then lock playlists while changes lock songs.
+- **Names that are unique per user.** One more way to fail, for something the
+  user can see and change.
+
+## Not planned
+
+Shared or collaborative playlists, folders, public links and own cover pictures.
+
+## Consequences
+
+- A song whose file was replaced by a better one, in another folder and of
+  another size, leaves personal playlists.
+- A file that is added to a playlist during a scan that has just imported it
+  under a new path can lose that entry: when the scan sees that the file was only
+  moved, it keeps the old track and drops the new one. The entries of the old
+  track stay.
+- A playlist can hold a song twice without the user having asked for it, when a
+  scan finds later that two files are copies.
+- The cover can be out of date for as long as a browser keeps it. Clients add
+  the version to its address.
