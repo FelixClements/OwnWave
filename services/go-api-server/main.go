@@ -283,6 +283,7 @@ func newRouter(h *Handler, webDir string) http.Handler {
 				r.Get("/stations/{id}/cover", h.GetStationCover)
 				r.Get("/artists/{id}/cover", h.GetArtistCover)
 				r.Get("/releases/{id}/cover", h.GetReleaseCover)
+				r.Get("/personal-playlists/{id}/cover", h.GetPersonalPlaylistCover)
 			})
 
 			r.Get("/tracks", h.ListTracks)
@@ -306,6 +307,15 @@ func newRouter(h *Handler, webDir string) http.Handler {
 			r.Get("/playlists/{id}", h.GetPlaylist)
 			r.Get("/playlists/{id}/cover", h.GetPlaylistCover)
 			r.Get("/playlists/{id}/picks", h.ListPlaylistPicks)
+
+			r.Get("/personal-playlists", h.ListPersonalPlaylists)
+			r.Post("/personal-playlists", h.CreatePersonalPlaylist)
+			r.Get("/personal-playlists/{id}", h.GetPersonalPlaylist)
+			r.Put("/personal-playlists/{id}", h.RenamePersonalPlaylist)
+			r.Delete("/personal-playlists/{id}", h.DeletePersonalPlaylist)
+			r.Post("/personal-playlists/{id}/entries", h.AddToPersonalPlaylist)
+			r.Post("/personal-playlists/{id}/entries/remove", h.RemoveFromPersonalPlaylist)
+			r.Put("/personal-playlists/{id}/entries/{entryId}/position", h.MovePersonalPlaylistEntry)
 
 			r.Get("/stations", h.ListStations)
 			r.Get("/stations/genres", h.ListStationGenres)

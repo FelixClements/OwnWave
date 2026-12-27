@@ -584,10 +584,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Search songs, artists, releases and albums
+         * Search songs, artists, releases, albums and personal playlists
          * @description Finds songs by title, artists and release, artists by name, releases
-         *     by title and album artist, and albums by title. At most 20 of each,
-         *     best match first.
+         *     by title and album artist, albums by title, and the user's own
+         *     personal playlists by name. At most 20 of each, best match first.
          *
          *     Every word of the query must start a word in one of those texts, so
          *     "daft one more" finds One More Time by Daft Punk. Case, accents and
@@ -871,6 +871,161 @@ export interface paths {
          */
         get: operations["getPlaylistCover"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personal-playlists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The user's own playlists, the last used first
+         * @description A personal playlist is made by one user from library songs, and only
+         *     that user can see it. Anybody else, admins too, gets the 404 of a
+         *     playlist that does not exist, on every endpoint here.
+         *
+         *     Compare `version` with the one of an earlier answer to see which
+         *     playlists have other songs or another order.
+         */
+        get: operations["listPersonalPlaylists"];
+        put?: never;
+        /** Make an empty playlist */
+        post: operations["createPersonalPlaylist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personal-playlists/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A personal playlist with a page of its songs, in its order
+         * @description `playlist.song_count` is how many entries there are in all. Playlist
+         *     and page are of one moment: when `playlist.version` differs from that
+         *     of the page before, the playlist changed in between.
+         *
+         *     Songs the user banned stay on the playlist and have `banned` set.
+         */
+        get: operations["getPersonalPlaylist"];
+        /** Give a personal playlist another name */
+        put: operations["renamePersonalPlaylist"];
+        post?: never;
+        /** Delete a personal playlist */
+        delete: operations["deletePersonalPlaylist"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personal-playlists/{id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cover art of the first song that has any
+         * @description Rate limited to 300 per minute per IP, together with the other
+         *     covers. 204 when none of the first 50 songs has cover art.
+         *
+         *     The answer may be cached, "no cover" for a day. Add the playlist's
+         *     version to the address (`?v=…`) to get the new cover after a change.
+         */
+        get: operations["getPersonalPlaylistCover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personal-playlists/{id}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add songs
+         * @description Adds the songs together, in the order given, at the end or at the
+         *     place asked for. If the entry in `after` is gone, they go to the end.
+         *
+         *     A song that is on the playlist already, through any of its copies, is
+         *     left out and reported in `already_there`. So is a song that came
+         *     before in the same request. To add them anyway, send those again with
+         *     `allow_duplicates`. Songs that are not in the library are left out and
+         *     reported in `missing`.
+         *
+         *     To undo, remove the entries in `added`.
+         *
+         *     409 when the playlist would have more than 10,000 songs; none is
+         *     added then. 503 when a library scan is deleting one of the songs and
+         *     does not finish within 5 seconds.
+         */
+        post: operations["addToPersonalPlaylist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personal-playlists/{id}/entries/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove entries
+         * @description A POST, because not every client can send a DELETE with a body.
+         *
+         *     Entries that are gone already are no error, and are not in `removed`.
+         *
+         *     To undo, add each item of `removed` as it is, with `allow_duplicates`
+         *     set. The songs then have their old places again, as new entries.
+         */
+        post: operations["removeFromPersonalPlaylist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/personal-playlists/{id}/entries/{entryId}/position": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Move an entry behind another one, or to the front
+         * @description 404 when the entry is gone, 409 when the one in `after` is. Nothing
+         *     moves then: read the playlist again.
+         */
+        put: operations["movePersonalPlaylistEntry"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1602,7 +1757,7 @@ export interface components {
             liked?: boolean;
             /** @description In lists: the user banned the song, through any of its copies; left out in a station's queue, which has no banned songs */
             banned?: boolean;
-            /** @description In answers to a search: how well it matches, lower is better, and comparable between songs, artists and releases. 0: the name is the text. 1: the name starts with it. 2: the text stands further on, or in what goes with the name such as a song's artist. 3: every word starts a word somewhere. 4: the same with a typo */
+            /** @description In answers to a search: how well it matches, lower is better, and comparable between songs, artists, releases and personal playlists. 0: the name is the text. 1: the name starts with it. 2: the text stands further on, or in what goes with the name such as a song's artist. 3: every word starts a word somewhere. 4: the same with a typo */
             match_rank?: number;
         };
         QueueTrack: components["schemas"]["Track"] & {
@@ -1920,6 +2075,60 @@ export interface components {
             last_sync_error?: string;
             /** @description Its Spotify cover is downloaded: GET /api/playlists/{id}/cover */
             has_cover: boolean;
+        };
+        /** @description A playlist the user made from library songs. Nobody else sees it */
+        PersonalPlaylist: {
+            id: string;
+            name: string;
+            /** @description Its entries, those with a banned song too */
+            song_count: number;
+            /**
+             * Format: double
+             * @description Length of all songs together
+             */
+            duration_seconds: number;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the user last changed its name or songs. Not moved when a file leaves the library: use version for that
+             */
+            updated_at: string;
+            /**
+             * Format: date-time
+             * @description When songs were last added, or when it was made
+             */
+            last_used_at: string;
+            /** @description Differs whenever its songs or their order do, also after a file left the library. Only compare it: is it the same or not */
+            version: string;
+        };
+        PersonalPlaylistName: {
+            /** @description 1 to 100 characters after spaces around it are taken off, without control characters. Two playlists may have the same name */
+            name: string;
+        };
+        /** @description A song on a personal playlist. It has an id of its own, because a song can be on it twice */
+        PersonalPlaylistEntry: {
+            id: string;
+            /** Format: date-time */
+            added_at: string;
+            /** @description The file that was added, which need not be the song's best copy */
+            track: components["schemas"]["Track"];
+        };
+        /** @description Songs and their place on a personal playlist */
+        PersonalPlaylistSongs: {
+            track_ids: string[];
+            /** @description The entry they follow */
+            after?: string;
+            /** @description true: they are at the front. Without this and after: at the end */
+            first?: boolean;
+        };
+        /** @description One of the user's personal playlists that answers a search */
+        PersonalPlaylistHit: {
+            id: string;
+            name: string;
+            song_count: number;
+            /** @description How well it matches, as on Track */
+            match_rank: number;
         };
         PlaylistPick: {
             track_id: string;
@@ -3058,6 +3267,8 @@ export interface operations {
                         albums?: components["schemas"]["Album"][];
                         artists?: components["schemas"]["Artist"][];
                         releases?: components["schemas"]["ReleaseHit"][];
+                        /** @description Left out by servers from before personal playlists */
+                        personal_playlists?: components["schemas"]["PersonalPlaylistHit"][];
                     };
                 };
             };
@@ -3456,6 +3667,269 @@ export interface operations {
             };
             204: components["responses"]["NoCover"];
             404: components["responses"]["Error"];
+        };
+    };
+    listPersonalPlaylists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Personal playlists */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        playlists: components["schemas"]["PersonalPlaylist"][];
+                    };
+                };
+            };
+        };
+    };
+    createPersonalPlaylist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalPlaylistName"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalPlaylist"];
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    getPersonalPlaylist: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Playlist and entries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        playlist: components["schemas"]["PersonalPlaylist"];
+                        entries: components["schemas"]["PersonalPlaylistEntry"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    renamePersonalPlaylist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalPlaylistName"];
+            };
+        };
+        responses: {
+            /** @description Renamed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalPlaylist"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deletePersonalPlaylist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getPersonalPlaylistCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            204: components["responses"]["NoCover"];
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    addToPersonalPlaylist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalPlaylistSongs"] & {
+                    /**
+                     * @description Add songs that are on the playlist once more
+                     * @default false
+                     */
+                    allow_duplicates?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description What became of each song */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        playlist: components["schemas"]["PersonalPlaylist"];
+                        /** @description The new entries, in order */
+                        added: {
+                            id: string;
+                            track_id: string;
+                        }[];
+                        /** @description Track ids that were left out because the song is on the playlist */
+                        already_there: string[];
+                        /** @description Track ids the library does not have */
+                        missing: string[];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    removeFromPersonalPlaylist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    entry_ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        playlist: components["schemas"]["PersonalPlaylist"];
+                        /** @description What was removed, in order; entries that were next to each other are one item */
+                        removed: components["schemas"]["PersonalPlaylistSongs"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    movePersonalPlaylistEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The entry to follow */
+                    after?: string;
+                    /** @description true: to the front */
+                    first?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Moved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalPlaylist"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listGenres: {

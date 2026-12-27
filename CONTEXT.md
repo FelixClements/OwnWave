@@ -36,6 +36,24 @@ _Avoid_: artist radio, artist mix, seed station
 A library song that sounds like the artist's songs but does not credit the artist.
 _Avoid_: library pick (that is a playlist's), recommendation, related song
 
+### Playlists
+
+**Spotify playlist**:
+A playlist on Spotify that an admin added. Everyone sees it, stations can be built from it, and it follows Spotify: songs it lists need not be in the library.
+_Avoid_: playlist (when a personal one could be meant), shared playlist
+
+**Personal playlist**:
+A playlist one user made from library songs. Nobody else sees it, not even an admin, and nothing that works with Spotify playlists knows of it.
+_Avoid_: private playlist, custom playlist, user playlist
+
+**Entry** (of a personal playlist):
+One place on it, with a song. A song that was added twice has two entries.
+_Avoid_: item (that is a Spotify playlist's), track, row
+
+**Last used** (of a personal playlist):
+When songs were last added to it, or when it was made. Playing, sorting and renaming it do not count.
+_Avoid_: last changed, recently played
+
 ### Playback
 
 **Queue**:

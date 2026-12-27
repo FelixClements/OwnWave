@@ -74,6 +74,8 @@ Python).
 | `track_copies` | `internal/playlists/copies.go` (#112, migration 028) |
 | `credited_artists` | `internal/artists/sync.go` (#164, migration 039) |
 | `track_credits` | `internal/artists/sync.go` (#164, migration 039) |
+| `personal_playlists` | `internal/personal/playlists.go`, `internal/personal/changes.go` (#186, migration 043) |
+| `personal_playlist_entries` | `internal/personal/changes.go` (#186, migration 043) |
 
 ### `app_state`, split by key
 
@@ -106,7 +108,7 @@ writes them, so they need no owner. This settles the ⚠ unverified entries in
 ### Contract: Python keeps a track's id when its file moves
 
 Go keys listening history, listens, likes and bans, playlist matches, hidden
-tracks and copies by `tracks.id`. So when a file moves or is renamed, Python
+tracks, copies and the entries of personal playlists by `tracks.id`. So when a file moves or is renamed, Python
 must keep the old row and update its path. It must not delete the track and
 import it again under a new id.
 
