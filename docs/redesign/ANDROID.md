@@ -106,7 +106,7 @@ apps/android/
   ✅   MediaIds.kt            station:/track: media ids, ownwave://track/<id> URIs
   ✅   StationQueue.kt        refill, dedupe, rounds of small stations; pure Kotlin
   ✅   ItemExtras.kt          credited artists and the similar mark on a MediaItem, for the phone UI
-  ✅   PlayReporter.kt        30 s or half-track rule -> POST /played
+  ✅   PlayReporter.kt        30 s or half-track rule -> POST /played, listens -> POST /listens
   ✅   QualityPolicy.kt       network -> Quality
   ✅   StreamResolver.kt      ownwave://track/<id> -> https URL with current quality
   ✅   Commands.kt            LIKE / BAN session commands
@@ -153,6 +153,7 @@ The plan:
   - A station of 50 songs or fewer has nothing left to append at some point. It then starts another round: the songs that waited longest come first, so each song returns only after all the others. A station of one song repeats it. The rules are those of the web player (`engine.ts`).
 - **Quality:** `QualityPolicy` checks `NET_CAPABILITY_NOT_METERED`. Defaults are `high` (Opus 160) on Wi-Fi and `normal` (Opus 96) on mobile data. Both can be changed in Settings. `original` is only offered for Wi-Fi.
 - **Plays:** `PlayReporter` posts `POST /api/tracks/{id}/played {station_id}` once per item, after 30 s or half the track (the same rule as the web player).
+- **Listens:** every song that made a sound is also reported once when it ends or is left, with `POST /api/listens` (issue #177). `PlayReporter` counts the seconds from `onIsPlayingChanged`, so pauses, buffering, lost audio focus and jumps add nothing, and Media3's transition reason says how it ended. A report that fails is dropped, and so is the listen that is running when Android kills the app; #201 adds sending later.
 - **Like and ban:** custom `SessionCommand`s, shown through `setMediaButtonPreferences` (heart and block icons) in the notification and in Auto. Ban calls `POST /feedback {ban}`, removes the item and skips. Like toggles between `POST` and `DELETE`.
 - **Buffering:** `DefaultLoadControl` with a modest buffer (about 30 s minimum, 120 s maximum). It is enough for tunnels in the car without fetching a whole track over mobile data. The first play of a track in a new quality streams while the server transcodes it (no Content-Length), so the seek bar may be unknown until the transcode is cached.
 - **Audio focus and noisy audio:** `setAudioAttributes(..., handleAudioFocus = true)` and `setHandleAudioBecomingNoisy(true)`.

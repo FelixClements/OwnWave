@@ -56,8 +56,12 @@ class AppContainer(context: Context) {
     val stationRepository = StationRepository(apis)
     val playbackRepository = PlaybackRepository(apis)
 
+    /** Set by the player: its last report has to go out while the token still works. */
+    var beforeSignOut: suspend (Session) -> Unit = {}
+
     /** Revokes the device token when the server is reachable, then forgets the session. The player stops itself. */
     suspend fun signOut(session: Session) {
+        beforeSignOut(session)
         accountRepository.logout(session)
         sessionStore.clear()
     }

@@ -1,5 +1,6 @@
 package io.github.felixclements.ownwave.data
 
+import io.github.felixclements.ownwave.api.models.Listen
 import io.github.felixclements.ownwave.auth.Session
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
@@ -11,6 +12,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
 class PlaybackRepositoryTest {
     private val server = MockWebServer()
@@ -67,6 +70,31 @@ class PlaybackRepositoryTest {
         assertEquals("POST", request.method)
         assertEquals("/api/tracks/$track/played", request.url.encodedPath)
         assertEquals("""{"station_id":"$station"}""", request.body!!.utf8())
+    }
+
+    @Test fun `a listen is posted as the server reads it, and not retried`() = runTest {
+        enqueue(500)
+        val listen = Listen(
+            id = "44444444-4444-4444-4444-444444444444",
+            trackId = track,
+            // A whole minute: the seconds must be there all the same.
+            startedAt = OffsetDateTime.of(2026, 12, 27, 10, 0, 0, 0, ZoneOffset.UTC),
+            secondsHeard = 12.5,
+            endReason = Listen.EndReason.NEXT,
+            fromType = "station",
+            fromId = station,
+        )
+        assertFalse(repo.recordListen(session, listen))
+        assertEquals(1, server.requestCount)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/listens", request.url.encodedPath)
+        assertEquals(
+            """{"listens":[{"id":"44444444-4444-4444-4444-444444444444","track_id":"$track",""" +
+                """"started_at":"2026-12-27T10:00:00Z","seconds_heard":12.5,"end_reason":"next",""" +
+                """"from_type":"station","from_id":"$station"}]}""",
+            request.body!!.utf8(),
+        )
     }
 
     @Test fun `like posts and unlike deletes`() = runTest {

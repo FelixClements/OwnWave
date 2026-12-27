@@ -12,7 +12,10 @@ object MediaIds {
     const val SCHEME = "ownwave"
     const val ROOT = "root"
 
-    data class TrackRef(val trackId: String, val stationId: String?)
+    data class TrackRef(val trackId: String, val stationId: String?) {
+        /** For its listen. This app only queues stations; a bare track can only come from another controller. */
+        val from: PlayedFrom get() = if (stationId != null) PlayedFrom("station", stationId) else PlayedFrom("library")
+    }
 
     fun station(stationId: String) = "station:$stationId"
 

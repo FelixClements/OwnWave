@@ -40,6 +40,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import io.github.felixclements.ownwave.MainActivity
 import io.github.felixclements.ownwave.R
 import io.github.felixclements.ownwave.api.models.CreditedArtist
+import io.github.felixclements.ownwave.api.models.Listen
 import io.github.felixclements.ownwave.api.models.QueueTrack
 import io.github.felixclements.ownwave.artwork.ArtworkUris
 import io.github.felixclements.ownwave.auth.Session
@@ -56,6 +57,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
 /**
@@ -66,6 +69,7 @@ import java.io.IOException
  *   swaps it for the station's queue. A voice request ("play techno on OwnWave") plays the best search hit.
  * - Track URIs are `ownwave://track/<id>`; [StreamResolver] picks the URL and quality when each one loads.
  * - The queue refills itself near the end ([StationQueue]) and plays are reported after 30 s ([PlayReporter]).
+ * - Every song that made a sound is reported once more when it ends or is left, as a listen ([PlayReporter]).
  * - Auto browses `/api/browse` through [BrowseTree]; covers are `content://` URIs served by the artwork provider.
  * - The last station, track and position are saved ([ResumePoint]) so playback can resume after the app stopped.
  * - Signing out (or a 401, which signs out) stops playback and clears the queue and the resume point.
@@ -145,6 +149,11 @@ class PlaybackService : MediaLibraryService() {
             .setMediaButtonPreferences(buttons(liked = false))
             .build()
 
+        app.beforeSignOut = { session ->
+            val listen = withContext(Dispatchers.Main.immediate) { playReporter.end(Listen.EndReason.STOPPED) }
+            // Without a connection, signing out should not wait long for this.
+            if (listen != null) withTimeoutOrNull(LAST_REPORT_MS) { app.playbackRepository.recordListen(session, listen) }
+        }
         scope.launch {
             app.sessionStore.state.collect { if (it is SessionState.SignedOut) stopAndClear() }
         }
@@ -153,6 +162,8 @@ class PlaybackService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = librarySession
 
     override fun onDestroy() {
+        endListen(Listen.EndReason.STOPPED)
+        container.beforeSignOut = {}
         scope.cancel()
         librarySession?.run {
             player.release()
@@ -169,6 +180,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun stopAndClear() {
         stationId = null // first, so stopping does not save a resume point
+        endListen(Listen.EndReason.STOPPED)
         player.stop()
         player.clearMediaItems()
         liked.clear()
@@ -251,6 +263,7 @@ class PlaybackService : MediaLibraryService() {
 
     /** Skips the playing track and drops all its copies: a small station has it queued more than once. */
     private fun dropFromQueue(trackId: String) {
+        endListen(Listen.EndReason.REMOVED)
         for (i in player.mediaItemCount - 1 downTo 0) {
             if (trackIdAt(i) == trackId) player.removeMediaItem(i)
         }
@@ -391,16 +404,49 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { container.playbackRepository.recordPlay(s, track.trackId, track.stationId) }
     }
 
+    /**
+     * Reports the listen that ends here, if the song was heard. Only the first end of a listen counts,
+     * so a caller that knows the reason better than the player's events calls this before it changes
+     * the queue. Sent once, and dropped when that fails. In the app's scope, because the service may
+     * be stopping.
+     */
+    private fun endListen(reason: Listen.EndReason) {
+        val listen = playReporter.end(reason) ?: return
+        val s = session ?: return
+        container.appScope.launch { container.playbackRepository.recordListen(s, listen) }
+    }
+
     // --- Player and session callbacks ------------------------------------------------------------
 
     private inner class PlayerEvents : Player.Listener {
+        private var wentBack = false
+
+        /** Comes right before the transition when the player goes to another item. */
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            wentBack = newPosition.mediaItemIndex < oldPosition.mediaItemIndex
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            endListen(endReason(reason, wentBack))
+            val track = mediaItem?.mediaId?.let(MediaIds::parseTrack)
+            playReporter.song(track?.trackId, track?.from)
+            playReporter.sound(player.isPlaying) // a gapless change never stops playing
             publishLikeState()
             maybeRefill()
             saveResumePoint()
         }
 
+        /** The last item played out: there is no transition then. */
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) endListen(Listen.EndReason.FINISHED)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playReporter.sound(isPlaying)
             if (isPlaying) {
                 skippedErrors = 0
                 startProgressChecks()
@@ -422,6 +468,7 @@ class PlaybackService : MediaLibraryService() {
                 error.errorCode in PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED..PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
             if (session == null || !skippable || skippedErrors >= MAX_SKIPPED_ERRORS || !player.hasNextMediaItem()) return
             skippedErrors++
+            endListen(Listen.EndReason.STOPPED)
             player.removeMediaItem(player.currentMediaItemIndex)
             player.prepare()
             player.play()
@@ -661,6 +708,7 @@ class PlaybackService : MediaLibraryService() {
         const val START_BUFFER_MS = 2_500
         const val REBUFFER_MS = 5_000
         const val PROGRESS_CHECK_MS = 1_000L
+        const val LAST_REPORT_MS = 3_000L
         const val MAX_SKIPPED_ERRORS = 3
         const val TAG = "PlaybackService"
 
