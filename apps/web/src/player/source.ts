@@ -1,4 +1,4 @@
-import type { Station, Track } from '@/api/types';
+import type { QueueTrack, Station, Track } from '@/api/types';
 import type { PlayedFrom } from './listens';
 
 /**
@@ -13,6 +13,16 @@ export type Source = PlayedFrom & {
 
 export const stationSource = (s: Pick<Station, 'id' | 'name'>): Source => ({ type: 'station', id: s.id, name: s.name, href: `/station/${s.id}` });
 
+/** A song in the player, and what it is played from: queued songs come from anywhere. */
+export type PlayerSong = Track &
+  Pick<QueueTrack, 'similar'> & {
+    from: Source;
+    /** Its row, when it plays from a list. */
+    key?: string;
+    /** Set on a queued song, and tells it from the same song queued again. */
+    queued?: number;
+  };
+
 /** A song as a row of a list. The key tells rows apart: a song can be in a list twice. */
 export type ListSong = Track & { key: string; /** In a list of plays. */ played_at?: string };
 
@@ -23,8 +33,8 @@ export type LoadSongs = (offset: number, limit: number) => Promise<{ rows: ListS
 export type SongList = {
   source: Source;
   songs: readonly ListSong[];
-  /** How to read on, unless the songs are the whole list. */
-  rest?: { offset: number; load: LoadSongs };
+  /** How to read on, unless the songs are the whole list. The key finds `load` again after a reload (`songPages`). */
+  rest?: { offset: number; load: LoadSongs; key?: readonly unknown[] };
   /** The rows are plays, not songs: each song plays only once. */
   once?: boolean;
 };
@@ -40,19 +50,20 @@ export class ListReader {
   /** Whether there may be songs to come. */
   more: boolean;
   private offset: number;
-  private readonly rows = new Set<string>();
+  /** Every row read, and the place in the list it was at. */
+  private readonly rows = new Map<string, number>();
   private readonly ids = new Set<string>();
 
   /** `from`: the row to start at, which plays even if it is banned. */
   constructor(
-    private readonly list: SongList,
+    readonly list: SongList,
     private readonly banned: (song: ListSong) => boolean,
     from?: string,
   ) {
     const at = Math.max(0, list.songs.findIndex((s) => s.key === from));
     // What follows comes first, so that a song that is there twice is not left out of it.
-    const following = this.fresh(list.songs.slice(at), from);
-    const before = this.fresh(list.songs.slice(0, at));
+    const following = this.fresh(list.songs.slice(at), at, from);
+    const before = this.fresh(list.songs.slice(0, at), 0);
     this.songs = [...before, ...following];
     this.index = before.length;
     this.more = !!list.rest;
@@ -67,7 +78,7 @@ export class ListReader {
     while (this.more && this.list.rest) {
       const page = await this.list.rest.load(this.offset, MAX_PAGE);
       const known = this.rows.size;
-      const songs = this.fresh(page.rows);
+      const songs = this.fresh(page.rows, this.offset);
       this.offset += page.rows.length;
       this.more = page.more && this.rows.size > known;
       if (songs.length) return songs;
@@ -75,10 +86,17 @@ export class ListReader {
     return [];
   }
 
-  private fresh(rows: readonly ListSong[], from?: string): ListSong[] {
-    return rows.filter((s) => {
+  /** Where to read on after a reload: behind the row with this key, or behind all that was read. */
+  rest(after?: string): { offset: number; key: readonly unknown[] } | undefined {
+    const { rest } = this.list;
+    if (!rest?.key || (!this.more && after === undefined)) return undefined;
+    return { offset: after === undefined ? this.offset : (this.rows.get(after) ?? -1) + 1, key: rest.key };
+  }
+
+  private fresh(rows: readonly ListSong[], at: number, from?: string): ListSong[] {
+    return rows.filter((s, i) => {
       if (this.rows.has(s.key)) return false;
-      this.rows.add(s.key);
+      this.rows.set(s.key, at + i);
       if ((this.list.once && this.ids.has(s.id)) || (s.key !== from && this.banned(s))) return false;
       this.ids.add(s.id);
       return true;
@@ -92,6 +110,18 @@ export function shuffled<T>(items: readonly T[]): T[] {
   for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/** The items of both in random order, but those of each in the order they have. */
+export function interleaved<T>(a: readonly T[], b: readonly T[]): T[] {
+  const out: T[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    // Each place goes to one of the items that are left, all with the same chance.
+    out.push(Math.random() * (a.length - i + b.length - j) < a.length - i ? a[i++] : b[j++]);
   }
   return out;
 }

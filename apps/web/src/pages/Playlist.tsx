@@ -1,14 +1,16 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { Eye, EyeOff, ExternalLink, Link2, Radio, RefreshCw, RotateCcw, Trash2, Unlink, X } from 'lucide-react';
 import type { PlaylistItem, PlaylistPick } from '@/api/types';
 import { useAuth } from '@/lib/auth';
 import { formatDuration, plural, timeAgo } from '@/lib/format';
+import { showMessage } from '@/lib/message';
 import { usePlaylist, usePlaylistActions, usePlaylistItemActions, usePlaylistPicks, useRemovePick, useTrackPicker } from '@/lib/queries';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
-import type { ListSong, SongList } from '@/player/source';
+import type { ListSong, SongList, Source } from '@/player/source';
 import { ArtistLinks, HeroBody, HeroHeader, playlistCover, useArtColor } from '@/components/media';
+import { useSongMenu, type MenuAnchor, type MenuItem } from '@/components/song-menu';
 import { ListButtons, ListError, SongNumber, SongRow, useSongList, type RowState } from '@/components/songs';
 import { StationEditor } from '@/components/StationEditor';
 import { Art, Button, Empty, ErrorText, IconButton, Input, Modal, Spinner, Tabs } from '@/components/ui';
@@ -39,7 +41,7 @@ function ItemActions({ item, playlistId, onPick }: { item: PlaylistItem; playlis
   const error = setMatch.error ?? resetMatch.error ?? setHidden.error;
   if (item.hidden) {
     return (
-      <span className="flex items-center justify-end gap-1">
+      <span className="hidden items-center justify-end gap-1 md:flex">
         <IconButton label={`Show ${item.title} again`} size="sm" disabled={busy} onClick={() => setHidden.mutate({ ...ids, hidden: false })}>
           <Eye className="h-4 w-4" />
         </IconButton>
@@ -47,7 +49,7 @@ function ItemActions({ item, playlistId, onPick }: { item: PlaylistItem; playlis
     );
   }
   return (
-    <span className="flex items-center justify-end gap-1" title={error instanceof Error ? error.message : undefined}>
+    <span className="hidden items-center justify-end gap-1 md:flex" title={error instanceof Error ? error.message : undefined}>
       <IconButton label={item.track_id ? `Change the file for ${item.title}` : `Pick the file for ${item.title}`} size="sm" disabled={busy} onClick={() => onPick(item)}>
         <Link2 className="h-4 w-4" />
       </IconButton>
@@ -66,6 +68,22 @@ function ItemActions({ item, playlistId, onPick }: { item: PlaylistItem; playlis
       </IconButton>
     </span>
   );
+}
+
+/** The same as entries of the song menu, which is all a phone has of them. */
+function useItemMenu(playlistId: string, onPick: (item: PlaylistItem) => void): (item: PlaylistItem) => MenuItem[] {
+  const { setMatch, resetMatch, setHidden } = usePlaylistItemActions();
+  const failed = { onError: (e: Error) => showMessage(e.message) };
+  return (item) => {
+    const ids = { playlistId, spotifyTrackId: item.spotify_track_id };
+    if (item.hidden) return [{ label: 'Show in this playlist again', icon: Eye, onSelect: () => setHidden.mutate({ ...ids, hidden: false }, failed) }];
+    return [
+      { label: item.track_id ? 'Change the file' : 'Pick the file', icon: Link2, onSelect: () => onPick(item) },
+      ...(item.track_id ? [{ label: 'Wrong match: not in your library', icon: Unlink, onSelect: () => setMatch.mutate({ ...ids, trackId: null }, failed) }] : []),
+      ...(item.manual ? [{ label: 'Match automatically again', icon: RotateCcw, onSelect: () => resetMatch.mutate(ids, failed) }] : []),
+      { label: "Hide from this playlist's stations", icon: EyeOff, onSelect: () => setHidden.mutate({ ...ids, hidden: true }, failed) },
+    ];
+  };
 }
 
 /** Search the library and pick the local file a playlist track plays. */
@@ -149,7 +167,7 @@ const ItemRow = memo(function ItemRow({
       className={clsx(
         'grid items-center gap-4 px-4 py-2 text-sm',
         onPick
-          ? 'grid-cols-[2rem_minmax(0,1fr)_auto_auto] md:grid-cols-[2rem_minmax(0,3fr)_minmax(0,2fr)_6rem_4rem_auto]'
+          ? 'grid-cols-[2rem_minmax(0,1fr)_auto] md:grid-cols-[2rem_minmax(0,3fr)_minmax(0,2fr)_6rem_4rem_auto]'
           : 'grid-cols-[2rem_minmax(0,1fr)_auto] md:grid-cols-[2rem_minmax(0,3fr)_minmax(0,2fr)_6rem_4rem]',
       )}
     >
@@ -192,12 +210,20 @@ const ItemRow = memo(function ItemRow({
   );
 });
 
-function PickRow({ pick, index, mark, onRemove, removing }: { pick: PlaylistPick; index: number; mark: RowState['mark']; onRemove?: () => void; removing: boolean }) {
+const PickRow = memo(function PickRow({
+  pick,
+  index,
+  mark,
+  onMenu,
+  onRemove,
+  removing,
+}: Pick<RowState, 'mark' | 'onMenu'> & { pick: PlaylistPick; index: number; onRemove?: (trackId: string) => void; removing: boolean }) {
   return (
     <SongRow
       song={{ key: pick.track_id, title: pick.title, artist: pick.artist }}
       mark={mark}
       pauses={false}
+      onMenu={onMenu}
       className="grid grid-cols-[2rem_minmax(0,1fr)_auto_auto] items-center gap-4 px-4 py-2 text-sm"
     >
       <SongNumber n={index} mark={mark} pauses={false} />
@@ -212,7 +238,7 @@ function PickRow({ pick, index, mark, onRemove, removing }: { pick: PlaylistPick
       </span>
       <span className="text-right tabular-nums text-muted">{pick.duration_seconds ? formatDuration(pick.duration_seconds) : ''}</span>
       {onRemove ? (
-        <IconButton label={`Remove ${pick.title} from this playlist's picks`} size="sm" disabled={removing} onClick={onRemove}>
+        <IconButton label={`Remove ${pick.title} from this playlist's picks`} size="sm" disabled={removing} onClick={() => onRemove(pick.track_id)}>
           <X className="h-4 w-4" />
         </IconButton>
       ) : (
@@ -220,11 +246,16 @@ function PickRow({ pick, index, mark, onRemove, removing }: { pick: PlaylistPick
       )}
     </SongRow>
   );
-}
+});
 
-function Picks({ playlistId, canRemove }: { playlistId: string; canRemove: boolean }) {
+function Picks({ playlistId, source, canRemove }: { playlistId: string; source: Source; canRemove: boolean }) {
   const picks = usePlaylistPicks(playlistId, true);
   const remove = useRemovePick();
+  const { mutate } = remove;
+  const onRemove = useCallback((trackId: string) => mutate({ playlistId, trackId }), [mutate, playlistId]);
+  const { onMenu } = useSongList(
+    useMemo(() => ({ source, songs: (picks.data ?? []).map((p) => ({ ...p, id: p.track_id, key: p.track_id })) }), [source, picks.data]),
+  );
   const player = usePlayer();
   const mark = player.playing ? 'playing' : 'paused';
   if (picks.isLoading) return <Spinner />;
@@ -241,7 +272,8 @@ function Picks({ playlistId, canRemove }: { playlistId: string; canRemove: boole
               index={i + 1}
               mark={pick.track_id === player.track?.id ? mark : undefined}
               removing={remove.isPending}
-              onRemove={canRemove ? () => remove.mutate({ playlistId, trackId: pick.track_id }) : undefined}
+              onMenu={onMenu}
+              onRemove={canRemove ? onRemove : undefined}
             />
           ))}
         </>
@@ -271,11 +303,22 @@ export function PlaylistPage() {
     [id, all.data],
   );
   const { markOf, pauses, onPlay } = useSongList(list);
+  const isAdmin = !!user?.is_admin;
+  const showMenu = useSongMenu();
+  const itemMenu = useItemMenu(id, setPicking);
+  const menu = (key: string, anchor: MenuAnchor) => {
+    const item = all.data?.items.find((i) => i.spotify_track_id === key);
+    if (!item) return;
+    const song = item.track_id ? itemSong(item) : undefined;
+    showMenu({ title: item.title, song, from: list.source, extra: isAdmin ? itemMenu(item) : [] }, anchor);
+  };
+  const latest = useRef(menu);
+  latest.current = menu;
+  const onMenu = useCallback((key: string, anchor: MenuAnchor) => latest.current(key, anchor), []);
 
   if (all.isLoading) return <Spinner />;
   if (!all.data) return <Empty title="Playlist not found" />;
   const p = all.data.playlist;
-  const isAdmin = !!user?.is_admin;
   const items = all.data.items.filter((i) =>
     tab === 'hidden' ? i.hidden : !i.hidden && (tab === 'matched' ? !!i.track_id : !i.track_id),
   );
@@ -353,7 +396,7 @@ export function PlaylistPage() {
           <p className="mb-3 text-[13px] text-muted">Songs left out of this playlist's stations. Syncs keep them hidden.</p>
         )}
         {tab === 'picks' ? (
-          <Picks playlistId={p.id} canRemove={!!user?.is_admin} />
+          <Picks playlistId={p.id} source={list.source} canRemove={!!user?.is_admin} />
         ) : items.length ? (
           items.map((it, i) => (
             <ItemRow
@@ -366,6 +409,8 @@ export function PlaylistPage() {
               mark={markOf(it.spotify_track_id)}
               pauses={pauses(it.spotify_track_id)}
               onPlay={tab === 'matched' ? onPlay : undefined}
+              // Without a local file there is nothing in it for a listener.
+              onMenu={it.track_id || isAdmin ? onMenu : undefined}
             />
           ))
         ) : (

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
 import { Search as SearchIcon, X } from 'lucide-react';
@@ -69,7 +69,7 @@ function BrowseGenres() {
 }
 
 /** A song that was found. It plays by itself: the others only match the text. */
-function Hit({ song, album, ...state }: RowState & { song: ListSong; album?: boolean }) {
+const Hit = memo(function Hit({ song, album, ...state }: RowState & { song: ListSong; album?: boolean }) {
   return (
     <SongRow as="li" song={song} {...state} className="flex items-center gap-3 p-2">
       <SongArt id={song.id} name={song.album || song.title} {...state} />
@@ -82,7 +82,7 @@ function Hit({ song, album, ...state }: RowState & { song: ListSong; album?: boo
       </div>
     </SongRow>
   );
-}
+});
 
 export function SearchPage() {
   const { text: q, setText: setQ, query } = useSearchText();
@@ -100,7 +100,7 @@ export function SearchPage() {
     }),
     [query, found],
   );
-  const { markOf, pauses, onPlay } = useSongList(list, { only: true });
+  const { markOf, pauses, onPlay, onMenu } = useSongList(list, { only: true });
   const tracks = list.songs;
   const artists = library.data?.artists ?? [];
   const searching = query.length > 1;
@@ -148,7 +148,7 @@ export function SearchPage() {
                 ) : (
                   <ul>
                     {tracks.slice(0, 4).map((t) => (
-                      <Hit key={t.key} song={t} album mark={markOf(t.key)} pauses={pauses(t.key)} onPlay={onPlay} />
+                      <Hit key={t.key} song={t} album mark={markOf(t.key)} pauses={pauses(t.key)} onPlay={onPlay} onMenu={onMenu} />
                     ))}
                   </ul>
                 )}
@@ -169,7 +169,7 @@ export function SearchPage() {
               <p className="mb-3 text-sm text-muted">No station plays these yet: add a playlist that has them.</p>
               <ul className="grid gap-1 md:grid-cols-2">
                 {tracks.slice(0, 20).map((t) => (
-                  <Hit key={t.key} song={t} mark={markOf(t.key)} pauses={pauses(t.key)} onPlay={onPlay} />
+                  <Hit key={t.key} song={t} mark={markOf(t.key)} pauses={pauses(t.key)} onPlay={onPlay} onMenu={onMenu} />
                 ))}
               </ul>
             </Section>

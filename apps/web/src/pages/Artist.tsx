@@ -1,14 +1,14 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { ApiError } from '@/api/client';
-import type { ArtistPage as Artist, ArtistRelease } from '@/api/types';
+import type { ArtistPage as Artist, ArtistRelease, Track } from '@/api/types';
 import { formatDuration, plural } from '@/lib/format';
 import { useArtist, useGenreNames, useSaveStation } from '@/lib/queries';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
 import { stationSource, type SongList } from '@/player/source';
 import { ArtistLinks, HeroBody, HeroHeader, artistCover, useArtColor } from '@/components/media';
-import { ListButtons, ListError, SongNumber, SongRow, useSongList } from '@/components/songs';
+import { ListButtons, ListError, SongNumber, SongRow, useSongList, type RowState } from '@/components/songs';
 import { Art, Button, Empty, ErrorText, PlayButton, PlayGlyph, Spinner } from '@/components/ui';
 
 /** How many releases, and how many songs of each, show before the buttons for more. */
@@ -59,6 +59,26 @@ function Actions({ artist, list }: { artist: Artist; list: SongList }) {
   );
 }
 
+const Row = memo(function Row({ song, n, ...state }: RowState & { song: Track; n: number }) {
+  return (
+    <SongRow
+      as="li"
+      song={{ ...song, key: song.id }}
+      {...state}
+      className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-4 px-3 py-2 text-sm"
+    >
+      <SongNumber n={n} {...state} />
+      <span className="min-w-0">
+        <span className={clsx('block truncate font-medium', state.mark && 'text-accent')}>{song.title}</span>
+        <span className="block truncate text-[13px] text-muted">
+          <ArtistLinks artists={song.artists} text={song.artist} />
+        </span>
+      </span>
+      <span className="text-[13px] tabular-nums text-muted">{formatDuration(song.duration_seconds)}</span>
+    </SongRow>
+  );
+});
+
 function Release({ release, rows }: { release: ArtistRelease; rows: ReturnType<typeof useSongList> }) {
   const [all, setAll] = useState(false);
   const title = release.title ?? 'Songs without a release';
@@ -74,27 +94,9 @@ function Release({ release, rows }: { release: ArtistRelease; rows: ReturnType<t
         </div>
       </div>
       <ol>
-        {songs.map((t, i) => {
-          const state = { mark: rows.markOf(t.id), pauses: rows.pauses(t.id), onPlay: rows.onPlay };
-          return (
-            <SongRow
-              key={t.id}
-              as="li"
-              song={{ ...t, key: t.id }}
-              {...state}
-              className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-4 px-3 py-2 text-sm"
-            >
-              <SongNumber n={i + 1} {...state} />
-              <span className="min-w-0">
-                <span className={clsx('block truncate font-medium', state.mark && 'text-accent')}>{t.title}</span>
-                <span className="block truncate text-[13px] text-muted">
-                  <ArtistLinks artists={t.artists} text={t.artist} />
-                </span>
-              </span>
-              <span className="text-[13px] tabular-nums text-muted">{formatDuration(t.duration_seconds)}</span>
-            </SongRow>
-          );
-        })}
+        {songs.map((t, i) => (
+          <Row key={t.id} song={t} n={i + 1} mark={rows.markOf(t.id)} pauses={rows.pauses(t.id)} onPlay={rows.onPlay} onMenu={rows.onMenu} />
+        ))}
       </ol>
       {more > 0 && (
         <Button size="sm" variant="ghost" aria-label={`Show ${more} more of ${title}`} onClick={() => setAll(true)}>

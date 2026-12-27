@@ -1,13 +1,16 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
-import { ChevronLeft, ChevronRight, Home, Library, ListMusic, LogOut, Plus, Search, Settings, Shield, Volume2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Home, Keyboard, Library, ListMusic, LogOut, Plus, Search, Settings, Shield, Volume2 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { plural } from '@/lib/format';
 import { useStations } from '@/lib/queries';
 import { usePlayer } from '@/player/PlayerProvider';
 import { stationCover } from './media';
+import { Messages } from './Messages';
 import { NowPlaying, PlayerBar } from './player-ui';
+import { Shortcuts } from './Shortcuts';
+import { SongMenuProvider } from './song-menu';
 import { StationEditor } from './StationEditor';
 import { Art, IconButton } from './ui';
 
@@ -115,7 +118,7 @@ function Sidebar() {
   );
 }
 
-function UserMenu() {
+function UserMenu({ onShortcuts }: { onShortcuts: () => void }) {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -151,6 +154,10 @@ function UserMenu() {
               <Shield className="h-4 w-4" /> Admin
             </button>
           )}
+          {/* A phone has no keys for them. */}
+          <button role="menuitem" type="button" className={clsx(item, 'hidden md:flex')} onClick={() => (setOpen(false), onShortcuts())}>
+            <Keyboard className="h-4 w-4" /> Keyboard shortcuts
+          </button>
           <button role="menuitem" type="button" className={clsx(item, 'border-t border-line')} onClick={() => void logout()}>
             <LogOut className="h-4 w-4" /> Log out
           </button>
@@ -161,7 +168,7 @@ function UserMenu() {
 }
 
 /** Sticky bar over the page: back/forward and the account menu; darkens on scroll. */
-function TopBar({ scrolled }: { scrolled: boolean }) {
+function TopBar({ scrolled, onShortcuts }: { scrolled: boolean; onShortcuts: () => void }) {
   const navigate = useNavigate();
   return (
     <div className={clsx('sticky top-0 z-30 flex h-16 items-center justify-between px-4 transition-colors md:px-8', scrolled && 'bg-panel/95 backdrop-blur')}>
@@ -176,7 +183,7 @@ function TopBar({ scrolled }: { scrolled: boolean }) {
           <ChevronRight className="h-5 w-5" />
         </IconButton>
       </div>
-      <UserMenu />
+      <UserMenu onShortcuts={onShortcuts} />
     </div>
   );
 }
@@ -205,29 +212,34 @@ function MobileNav() {
 export function Shell() {
   const mainRef = useRef<HTMLElement>(null);
   const [scrolled, setScrolled] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
   const location = useLocation();
   useEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0;
   }, [location.pathname]);
   return (
-    <div className="flex h-dvh flex-col gap-2 bg-base p-0 md:p-2">
-      <div className="flex min-h-0 flex-1 gap-2">
-        <Sidebar />
-        <main
-          ref={mainRef}
-          onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 40)}
-          className="relative min-h-0 flex-1 overflow-y-auto bg-panel md:rounded-lg"
-        >
-          <TopBar scrolled={scrolled} />
-          <div className="px-4 pb-10 md:px-8">
-            <Outlet />
-          </div>
-        </main>
+    <SongMenuProvider>
+      <div className="flex h-dvh flex-col gap-2 bg-base p-0 md:p-2">
+        <div className="flex min-h-0 flex-1 gap-2">
+          <Sidebar />
+          <main
+            ref={mainRef}
+            onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 40)}
+            className="relative min-h-0 flex-1 overflow-y-auto bg-panel md:rounded-lg"
+          >
+            <TopBar scrolled={scrolled} onShortcuts={() => setShortcuts(true)} />
+            <div className="px-4 pb-10 md:px-8">
+              <Outlet />
+            </div>
+          </main>
+        </div>
+        <PlayerBar />
+        <MobileNav />
+        <NowPlaying />
+        <Messages />
+        <Shortcuts help={shortcuts} onHelp={setShortcuts} />
       </div>
-      <PlayerBar />
-      <MobileNav />
-      <NowPlaying />
-    </div>
+    </SongMenuProvider>
   );
 }
 

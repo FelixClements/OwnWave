@@ -733,4 +733,792 @@ describe('PlayerEngine', () => {
       expect(engine.sounding).toBe(false);
     });
   });
+
+  /** The same helpers for what the user changes: queued songs, shuffle, repeat and a restored queue. */
+  const active = (engine: PlayerEngine<T>) => (engine as unknown as { active: FakeAudio }).active;
+  const standby = (engine: PlayerEngine<T>) => (engine as unknown as { standby: FakeAudio }).standby;
+  const ids = (list: readonly T[]) => list.map((t) => t.id);
+  const list = (more = false) => ({ more });
+  const played = (engine: PlayerEngine<T>, limit = 20) => {
+    const heard: string[] = [];
+    while (engine.playing && engine.current && heard.length < limit) {
+      heard.push(engine.current.id);
+      active(engine).at(10);
+      active(engine).emit('ended');
+    }
+    return heard;
+  };
+  /** What plays has to be what was loaded for it. */
+  const loadedRight = (engine: PlayerEngine<T>) => expect(active(engine).src).toBe(`/api/stream/${engine.current!.id}`);
+  /** An engine that says which songs it asked the server for. */
+  function counting(events: ConstructorParameters<typeof PlayerEngine<T>>[1] = {}) {
+    const requests: string[] = [];
+    const element = () => {
+      let url = '';
+      return Object.defineProperty(new FakeAudio(), 'src', { get: () => url, set: (v: string) => ((url = v), v && requests.push(v)) });
+    };
+    return { requests, engine: new PlayerEngine<T>((t) => t.id, events, [element(), element()]) };
+  }
+
+  describe('with queued songs', () => {
+    it.each(['a station', 'a list'])('plays them before %s goes on, in the order they were queued', (what) => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5'), 0, true, what === 'a list' ? list() : null);
+      engine.enqueue(tracks('a'));
+      engine.enqueue(tracks('b'));
+      engine.enqueue(tracks('c'), true);
+      expect(ids(engine.queued)).toEqual(['c', 'a', 'b']);
+      expect(ids(engine.upcoming)).toEqual(['c', 'a', 'b', '2', '3', '4', '5']);
+      expect(played(engine, 6)).toEqual(['1', 'c', 'a', 'b', '2', '3']);
+    });
+
+    it('plays a song queued while a station refills exactly once, as the next one', () => {
+      const { engine, events } = setup();
+      engine.load(tracks('1', '2', '3'));
+      expect(events.onNeedMore).toHaveBeenCalledTimes(1);
+      engine.enqueue(tracks('q'));
+      engine.append(tracks('4', 'q', '5', '6')); // the page has it as well
+      expect(ids(engine.upcoming)).toEqual(['q', '2', '3', '4', '5', '6']);
+      expect(played(engine, 7)).toEqual(['1', 'q', '2', '3', '4', '5', '6']);
+    });
+
+    it('keeps the station at its place for a refill that comes while a queued song plays', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2'));
+      engine.enqueue(tracks('q', 'r'));
+      engine.next();
+      expect(engine.current?.id).toBe('q');
+      engine.append(tracks('3', 'q', 'r', '4'));
+      expect(ids(engine.upcoming)).toEqual(['r', '2', '3', '4']);
+      expect(played(engine, 5)).toEqual(['q', 'r', '2', '3', '4']);
+    });
+
+    it('does not play a station song again that was queued', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5'));
+      engine.enqueue(tracks('4'));
+      expect(played(engine, 5)).toEqual(['1', '4', '2', '3', '5']);
+    });
+
+    it('keeps the songs of a small station apart in its next round, also after one was queued', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3'));
+      engine.enqueue(tracks('3'));
+      engine.next();
+      engine.append(tracks('3', '1', '2'));
+      const heard = played(engine, 7);
+      expect(heard.slice(0, 2)).toEqual(['3', '2']);
+      heard.forEach((id, i) => expect(heard.slice(i + 1, i + 3)).not.toContain(id));
+    });
+
+    it('plays a list song at its own place too: a list plays all its rows', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3'), 0, true, list());
+      engine.enqueue(tracks('3'));
+      expect(played(engine)).toEqual(['1', '3', '2', '3']);
+    });
+
+    it('plays a song that is queued twice twice, and takes out one of them at a time', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2'), 0, true, list());
+      const twice = tracks('q', 'q', 'q');
+      engine.enqueue(twice);
+      engine.dequeue(twice[1]);
+      expect(engine.queued).toEqual([twice[0], twice[2]]);
+      expect(played(engine)).toEqual(['1', 'q', 'q', '2']);
+    });
+
+    it('plays what is queued behind the last song of a list, and then the list is over', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2'), 1, true, list());
+      engine.enqueue(tracks('q'));
+      expect(played(engine)).toEqual(['2', 'q']);
+      expect(engine.current?.id).toBe('1');
+      expect(engine.playing).toBe(false);
+      engine.play();
+      expect(played(engine)).toEqual(['1', '2']); // q does not come back
+    });
+
+    it('plays them while a list waits for its next page, and goes on with the page', () => {
+      const { engine, events } = setup();
+      engine.load(tracks('1'), 0, true, list(true));
+      engine.next();
+      expect(engine.waiting).toBe(true);
+      engine.enqueue(tracks('q', 'r'));
+      expect(engine.current?.id).toBe('q');
+      expect(active(engine).paused).toBe(false);
+      engine.add(tracks('2', '3'), false);
+      expect(engine.current?.id).toBe('q');
+      expect(played(engine)).toEqual(['q', 'r', '2', '3']);
+      expect(events.onNeedMore).toHaveBeenCalled();
+    });
+
+    it('plays them after a page failed, and asks for it again at the end', () => {
+      const { engine, events } = setup();
+      engine.load(tracks('1'), 0, true, list(true));
+      engine.add([], true);
+      engine.enqueue(tracks('q'));
+      engine.next();
+      expect(engine.current?.id).toBe('q');
+      engine.add([], true);
+      const asked = events.onNeedMore.mock.calls.length;
+      engine.next();
+      expect(engine.waiting).toBe(true);
+      expect(events.onNeedMore).toHaveBeenCalledTimes(asked + 1);
+      engine.add(tracks('2'), false);
+      expect(engine.current?.id).toBe('2');
+      expect(engine.playing).toBe(true);
+    });
+
+    it('goes back over a queued song, and forward again the same way', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5'), 0, true, list());
+      engine.enqueue(tracks('q', 'r'));
+      const way = ['1', 'q', 'r', '2', '3'];
+      const go = (step: () => void) => (step(), engine.current!.id);
+      expect(way.slice(1).map(() => go(() => engine.next()))).toEqual(way.slice(1));
+      expect(way.slice(1).map(() => go(() => engine.previous()))).toEqual([...way].reverse().slice(1));
+      expect(ids(engine.queued)).toEqual(['q', 'r']);
+      expect(ids(engine.upcoming)).toEqual(['q', 'r', '2', '3', '4', '5']);
+      expect(way.slice(1).map(() => go(() => engine.next()))).toEqual(way.slice(1));
+      loadedRight(engine);
+    });
+
+    it('restarts a queued song that has played for a while, as any other', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2'));
+      engine.enqueue(tracks('q'));
+      engine.next();
+      active(engine).at(10);
+      engine.previous();
+      expect(engine.current?.id).toBe('q');
+      expect(engine.position).toBe(0);
+    });
+
+    it('bans a queued song everywhere, playing or not', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', 'q', '2'), 0, true, list());
+      engine.enqueue(tracks('q', 'r', 'q'));
+      engine.remove('q');
+      expect(ids(engine.upcoming)).toEqual(['r', '2']);
+      engine.next();
+      expect(engine.current?.id).toBe('r');
+      engine.remove('r');
+      expect(engine.current?.id).toBe('2');
+      expect(engine.playing).toBe(true);
+      engine.previous();
+      expect(engine.current?.id).toBe('1');
+    });
+
+    it('goes on with the queued songs when the playing one is banned', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3'), 1, true, list());
+      engine.enqueue(tracks('q'));
+      engine.remove('2');
+      expect(engine.current?.id).toBe('q');
+      expect(played(engine)).toEqual(['q', '3']);
+    });
+
+    it('takes a song off one source only when told so', () => {
+      const { engine } = setup();
+      const station = tracks('1', '2', '3', '4');
+      engine.load(station);
+      const own = tracks('2');
+      engine.enqueue(own);
+      engine.remove('2', (t) => station.includes(t));
+      expect(ids(engine.upcoming)).toEqual(['2', '3', '4']);
+    });
+
+    it('stay when something else is started, after the song that was clicked', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3', '4'));
+      engine.enqueue(tracks('q', 'r'));
+      engine.load(tracks('a', 'b', 'c'), 1, true, list());
+      expect(played(engine)).toEqual(['b', 'q', 'r', 'c']);
+      engine.play();
+      engine.enqueue(tracks('s', 't'));
+      engine.next();
+      expect(engine.current?.id).toBe('s');
+      engine.load(tracks('x', 'y'), 0, true, list());
+      expect(ids(engine.upcoming)).toEqual(['t', 'y']); // s was playing, so it had its turn
+    });
+
+    it('can be moved and cleared', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3', '4'));
+      const queued = tracks('a', 'b', 'c', 'd');
+      engine.enqueue(queued);
+      engine.move(queued[3], 0);
+      expect(ids(engine.queued)).toEqual(['d', 'a', 'b', 'c']);
+      engine.move(queued[3], 2);
+      expect(ids(engine.queued)).toEqual(['a', 'b', 'd', 'c']);
+      engine.move(queued[0], 99);
+      expect(ids(engine.queued)).toEqual(['b', 'd', 'c', 'a']);
+      engine.next(); // b plays now, so it is no longer there to move
+      engine.move(queued[1], 2);
+      engine.dequeue(queued[1]);
+      expect(engine.current?.id).toBe('b');
+      expect(ids(engine.queued)).toEqual(['d', 'c', 'a']);
+      engine.clear();
+      expect(ids(engine.upcoming)).toEqual(['2', '3', '4']);
+    });
+
+    it('come into an empty player, which waits for play, and leave it empty again', () => {
+      const { engine, events } = setup();
+      engine.enqueue(tracks('q'));
+      engine.enqueue(tracks('r'));
+      expect(engine.current?.id).toBe('q');
+      expect(engine.playing).toBe(false);
+      expect(active(engine).paused).toBe(true);
+      engine.play();
+      expect(played(engine)).toEqual(['q', 'r']);
+      expect(engine.current).toBeNull();
+      expect(engine.playing).toBe(false);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      expect(events.onNeedMore).not.toHaveBeenCalled();
+      engine.enqueue(tracks('s'));
+      expect(engine.current?.id).toBe('s');
+    });
+
+    it('are not lost when a source starts before they were ever played', () => {
+      const { engine } = setup();
+      engine.enqueue(tracks('q', 'r'));
+      engine.load(tracks('1', '2'), 0, true, list());
+      expect(played(engine)).toEqual(['1', 'q', 'r', '2']);
+    });
+
+    it('take a song out without a listen, a skip or a stop', () => {
+      const { engine, heard, hear } = listening();
+      engine.load(tracks('1', '2', '3', '4'));
+      hear(5);
+      const queued = tracks('q', 'r', 's');
+      engine.enqueue(queued);
+      engine.dequeue(queued[0]);
+      engine.move(queued[2], 0);
+      engine.clear();
+      expect(heard).toEqual([]);
+      expect(engine.playing).toBe(true);
+      engine.next();
+      expect(heard).toEqual([['1', 5, 'next']]);
+    });
+  });
+
+  describe('the preloaded song', () => {
+    const settle = () => vi.advanceTimersByTime(5000);
+    const edits: [string, (e: PlayerEngine<T>) => void][] = [
+      ['add', (e) => e.enqueue(tracks('q'))],
+      ['play next', (e) => (e.enqueue(tracks('q')), e.enqueue(tracks('r'), true))],
+      ['remove', (e) => (e.enqueue(tracks('q', 'r')), settle(), e.dequeue(e.queued[0]))],
+      ['reorder', (e) => (e.enqueue(tracks('q', 'r')), settle(), e.move(e.queued[1], 0))],
+      ['clear', (e) => (e.enqueue(tracks('q', 'r')), settle(), e.clear())],
+      ['shuffle on', (e) => e.shuffle(true)],
+      ['shuffle off', (e) => (e.shuffle(true), settle(), e.shuffle(false))],
+      ['repeat all at the end', (e) => (e.load(tracks('8', '9'), 1, true, list()), e.setRepeat('all'))],
+      ['repeat off at the end', (e) => (e.load(tracks('8', '9'), 1, true, list()), e.setRepeat('all'), settle(), e.setRepeat('off'))],
+      ['repeat one', (e) => e.setRepeat('one')],
+      ['ban', (e) => e.remove('2')],
+      ['ban of a queued song', (e) => (e.enqueue(tracks('q', '3')), settle(), e.remove('q'))],
+      ['the next page', (e) => (e.load(tracks('9'), 0, true, list(true)), e.add(tracks('10'), false))],
+      ['a shuffled next page', (e) => (e.shuffle(true), settle(), e.add(tracks('10', '11', '12', '13', '14'), false))],
+    ];
+
+    it.each(edits)('is the next one after %s', (_name, edit) => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5', '6'), 0, true, list());
+      active(engine).at(10);
+      edit(engine);
+      active(engine).at(20);
+      settle();
+      const next = engine.upcoming[0];
+      if (next) expect(standby(engine).src).toBe(`/api/stream/${next.id}`);
+      active(engine).at(199);
+      engine.next();
+      if (next) expect(engine.current).toBe(next);
+      loadedRight(engine);
+    });
+
+    it.each(edits)('is never a stale one right after %s', (_name, edit) => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5', '6'), 0, true, list());
+      active(engine).at(10);
+      edit(engine);
+      const next = engine.upcoming[0];
+      engine.next(); // before anything new was loaded
+      if (next) expect(engine.current).toBe(next);
+      loadedRight(engine);
+    });
+
+    it.each(edits.filter(([name]) => name !== 'repeat one'))('fades into the right song after %s', (_name, edit) => {
+      const { engine } = setup();
+      engine.setCrossfade(4);
+      engine.load(tracks('1', '2', '3', '4', '5', '6'), 0, true, list());
+      active(engine).at(10);
+      edit(engine);
+      const next = engine.upcoming[0];
+      const old = active(engine);
+      old.at(197);
+      if (!next) return expect(active(engine)).toBe(old);
+      expect(engine.current).toBe(next);
+      loadedRight(engine);
+      expect(active(engine).paused).toBe(false);
+      settle();
+      expect(old.paused).toBe(true);
+    });
+
+    it.each(edits)('is the next one after %s in the middle of a crossfade', (_name, edit) => {
+      const { engine } = setup();
+      engine.setCrossfade(4);
+      engine.load(tracks('0', '1', '2', '3', '4', '5', '6'), 0, true, list());
+      const old = active(engine);
+      old.at(197);
+      expect(engine.current?.id).toBe('1');
+      vi.advanceTimersByTime(1000);
+      const sounding = active(engine);
+      edit(engine);
+      if (active(engine) === sounding && !old.paused) expect(old.src).toBe('/api/stream/0'); // the old song fades on
+      active(engine).at(10);
+      settle();
+      active(engine).at(20);
+      const next = engine.upcoming[0];
+      if (next) expect(standby(engine).src).toBe(`/api/stream/${next.id}`);
+      engine.next();
+      loadedRight(engine);
+    });
+
+    it('is loaded twice at most for many changes in a row, and not for one behind it', () => {
+      const { engine, requests } = counting();
+      engine.load(tracks('1', '2', '3', '4', '5', '6'), 0, true, list());
+      active(engine).at(10);
+      expect(requests).toEqual(['1', '2']);
+      for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']) {
+        engine.enqueue(tracks(id), true);
+        active(engine).at(11);
+      }
+      settle();
+      active(engine).at(12);
+      expect(requests).toEqual(['1', '2', 'a', 'h']); // at once for the first, then for where it ended
+      const queued = [...engine.queued];
+      for (let i = 1; i < 8; i++) engine.move(queued[i], 0);
+      engine.move(queued[0], 0);
+      settle();
+      expect(requests).toHaveLength(6);
+      const extra = tracks('x');
+      engine.enqueue(extra);
+      engine.dequeue(extra[0]);
+      settle();
+      expect(requests).toHaveLength(6);
+    });
+
+    it('waits for the song to play on, however much is queued before that', () => {
+      const { engine, requests } = counting();
+      engine.load(tracks('1', '2', '3'), 0, true, list());
+      for (const id of ['a', 'b', 'c']) engine.enqueue(tracks(id), true);
+      settle();
+      expect(requests).toEqual(['1']);
+      active(engine).at(4);
+      expect(requests).toEqual(['1', 'c']);
+    });
+  });
+
+  describe('shuffle', () => {
+    const many = (n: number, from = 0) => tracks(...Array.from({ length: n }, (_, i) => `s${i + from}`));
+
+    it('mixes what is still to come, and off goes on in the order of the list', () => {
+      const { engine } = setup();
+      const songs = many(50);
+      engine.load(songs, 10, true, list());
+      engine.shuffle(true);
+      expect(engine.shuffled).toBe(true);
+      expect(engine.current).toBe(songs[10]);
+      expect(ids(engine.upcoming)).not.toEqual(ids(songs.slice(11)));
+      expect(ids(engine.upcoming).sort()).toEqual(ids(songs.slice(11)).sort());
+      engine.previous();
+      expect(engine.current).toBe(songs[9]); // what was heard before stays before
+      engine.next();
+      for (let i = 0; i < 5; i++) engine.next();
+      const at = songs.indexOf(engine.current!);
+      engine.shuffle(false);
+      expect(engine.shuffled).toBe(false);
+      expect(engine.current).toBe(songs[at]);
+      expect(ids(engine.upcoming)).toEqual(ids(songs.slice(at + 1)));
+    });
+
+    it('takes the whole list when it starts that way, and knows the order it came in', () => {
+      const { engine } = setup();
+      const songs = many(50);
+      engine.load(songs, 0, true, { more: false, shuffled: true });
+      expect(engine.shuffled).toBe(true);
+      const heard = played(engine, 51);
+      expect(heard).not.toEqual(ids(songs));
+      expect([...heard].sort()).toEqual(ids(songs).sort());
+      const first = engine.current!;
+      expect(first.id).toBe(heard[0]); // ready to start again
+      engine.shuffle(false);
+      expect(ids(engine.upcoming)).toEqual(ids(songs.slice(songs.indexOf(first) + 1)));
+    });
+
+    it('leaves queued songs in front and as they are, on and off', () => {
+      const { engine } = setup();
+      const songs = many(30);
+      engine.load(songs, 0, true, list());
+      engine.enqueue(tracks('q', 'r', 's'));
+      engine.shuffle(true);
+      expect(ids(engine.upcoming).slice(0, 3)).toEqual(['q', 'r', 's']);
+      engine.next();
+      expect(engine.current?.id).toBe('q');
+      engine.shuffle(false);
+      expect(ids(engine.upcoming)).toEqual(['r', 's', ...ids(songs.slice(1))]);
+    });
+
+    it('mixes in the pages that come later, and forgets none of them when it is off again', () => {
+      const { engine } = setup();
+      const songs = many(20);
+      engine.load(songs, 0, true, list(true));
+      engine.shuffle(true);
+      const rest = many(200, 20);
+      const before = ids(engine.upcoming);
+      engine.add(rest, false);
+      const after = ids(engine.upcoming);
+      expect(after.filter((id) => before.includes(id))).toEqual(before); // the songs that were there keep their order
+      expect(after.slice(0, 100).some((id) => ids(rest).includes(id))).toBe(true);
+      expect(after.slice(100).some((id) => before.includes(id))).toBe(true);
+      expect([...after].sort()).toEqual(ids([...songs.slice(1), ...rest]).sort());
+      engine.shuffle(false);
+      expect(ids(engine.upcoming)).toEqual(ids([...songs.slice(1), ...rest]));
+    });
+
+    it('adds a late page in order when it was switched off meanwhile', () => {
+      const { engine } = setup();
+      engine.load(many(5), 0, true, list(true));
+      engine.shuffle(true);
+      engine.shuffle(false);
+      engine.add(many(5, 5), false);
+      expect(ids(engine.upcoming)).toEqual(ids(many(9, 1)));
+    });
+
+    it('is not there for a station, and off for the next list', () => {
+      const { engine } = setup();
+      engine.load(many(30));
+      engine.shuffle(true);
+      expect(engine.shuffled).toBe(false);
+      expect(ids(engine.upcoming)).toEqual(ids(many(29, 1)));
+      engine.load(many(30), 0, true, list());
+      engine.shuffle(true);
+      engine.load(many(30), 0, true, list());
+      expect(engine.shuffled).toBe(false);
+    });
+
+    it('does not bring a banned song back when it is switched off', () => {
+      const { engine } = setup();
+      engine.load(many(10), 0, true, list());
+      engine.shuffle(true);
+      engine.remove('s5');
+      engine.shuffle(false);
+      expect(ids(engine.upcoming)).toEqual(ids(many(9, 1)).filter((id) => id !== 's5'));
+    });
+  });
+
+  describe('repeat', () => {
+    it('off ends a list, all starts it again from the first song', () => {
+      const { engine, events } = setup();
+      engine.load(tracks('1', '2', '3'), 1, true, list());
+      engine.setRepeat('all');
+      expect(ids(engine.upcoming)).toEqual(['3', '1', '2']);
+      expect(played(engine, 7)).toEqual(['2', '3', '1', '2', '3', '1', '2']);
+      engine.setRepeat('off');
+      expect(played(engine)).toEqual(['3']);
+      expect(engine.current?.id).toBe('1');
+      expect(events.onNeedMore).not.toHaveBeenCalled();
+    });
+
+    it('all does not bring back queued songs', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2'), 0, true, list());
+      engine.setRepeat('all');
+      engine.enqueue(tracks('q'));
+      expect(played(engine, 6)).toEqual(['1', 'q', '2', '1', '2', '1']);
+      engine.load(tracks('1', '2'), 1, true, list());
+      engine.enqueue(tracks('q'));
+      expect(played(engine, 4)).toEqual(['2', 'q', '1', '2']);
+    });
+
+    it('all plays every song once a round when shuffled, in a new order', () => {
+      const { engine } = setup();
+      const songs = tracks(...Array.from({ length: 30 }, (_, i) => `${i}`));
+      engine.load(songs, 0, true, { more: false, shuffled: true });
+      engine.setRepeat('all');
+      const heard = played(engine, 90);
+      const rounds = [0, 30, 60].map((n) => heard.slice(n, n + 30));
+      for (const r of rounds) expect(new Set(r).size).toBe(30);
+      expect(rounds[1]).not.toEqual(rounds[0]);
+      heard.forEach((id, i) => expect(heard[i + 1]).not.toBe(id));
+    });
+
+    it('all waits for the pages of a list that are still to come, also when one fails', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2'), 1, true, list(true));
+      engine.setRepeat('all');
+      engine.next();
+      expect(engine.waiting).toBe(true);
+      engine.add([], true); // failed
+      expect(engine.playing).toBe(false);
+      engine.play();
+      engine.add(tracks('3'), true);
+      expect(engine.current?.id).toBe('3');
+      engine.next();
+      engine.add([], false); // that was all
+      expect(engine.current?.id).toBe('1');
+      expect(engine.playing).toBe(true);
+    });
+
+    it('all is nothing to a station, and counts again for the next list', () => {
+      const { engine, events } = setup();
+      engine.setRepeat('all');
+      engine.load(tracks('1', '2'));
+      expect(ids(engine.upcoming)).toEqual(['2']);
+      engine.next();
+      engine.next();
+      expect(engine.current).toBeNull();
+      expect(events.onNeedMore).toHaveBeenCalled();
+      engine.load(tracks('1'), 0, true, list());
+      expect(played(engine, 3)).toEqual(['1', '1', '1']);
+    });
+
+    it.each(['a station', 'a list'])('one plays the same song again on %s, without loading it again', (what) => {
+      const { engine, requests } = counting();
+      engine.load(tracks('1', '2', '3', '4'), 0, true, what === 'a list' ? list() : null);
+      engine.setRepeat('one');
+      vi.advanceTimersByTime(5000);
+      expect(played(engine, 4)).toEqual(['1', '1', '1', '1']);
+      expect(engine.position).toBe(0);
+      expect(active(engine).paused).toBe(false);
+      expect(requests).toEqual(['1', '2']);
+      engine.next(); // the user goes on, and that one repeats
+      expect(played(engine, 3)).toEqual(['2', '2', '2']);
+    });
+
+    it('one repeats a queued song and the only song of a list', () => {
+      const { engine } = setup();
+      engine.setRepeat('one');
+      engine.load(tracks('1'), 0, true, list());
+      expect(played(engine, 3)).toEqual(['1', '1', '1']);
+      engine.enqueue(tracks('q'));
+      engine.next();
+      expect(played(engine, 3)).toEqual(['q', 'q', 'q']);
+      engine.setRepeat('off');
+      expect(played(engine)).toEqual(['q']);
+    });
+
+    it('one does not fade: the song plays to its end', () => {
+      const { engine } = setup();
+      engine.setCrossfade(4);
+      engine.load(tracks('1', '2'), 0, true, list());
+      engine.setRepeat('one');
+      const el = active(engine);
+      el.at(199);
+      expect(engine.current?.id).toBe('1');
+      expect(active(engine)).toBe(el);
+      el.emit('ended');
+      expect(engine.current?.id).toBe('1');
+      expect(el.currentTime).toBe(0);
+      expect(el.volume).toBe(1);
+    });
+
+    it('all fades from the last song into the first', () => {
+      const { engine } = setup();
+      engine.setCrossfade(4);
+      engine.load(tracks('1', '2', '3'), 2, true, list());
+      engine.setRepeat('all');
+      active(engine).at(197);
+      expect(engine.current?.id).toBe('1');
+      loadedRight(engine);
+    });
+
+    it('is a new listen each time', () => {
+      const { engine, heard, hear, active: element } = listening();
+      engine.load(tracks('1', '2'), 0, true, list());
+      engine.setRepeat('one');
+      for (const seconds of [200, 100]) {
+        hear(seconds);
+        element().emit('ended');
+      }
+      hear(7);
+      engine.next();
+      expect(heard).toEqual([
+        ['1', 200, 'finished'],
+        ['1', 100, 'finished'],
+        ['1', 7, 'next'],
+      ]);
+    });
+
+    it.each(['one', 'all'] as const)('%s does not try a song that cannot be played forever', (mode) => {
+      for (const songs of [tracks('1'), tracks('1', '2')]) {
+        const onGiveUp = vi.fn();
+        const { engine, requests } = counting({ onGiveUp });
+        engine.load(songs, 0, true, list());
+        engine.setRepeat(mode);
+        for (let i = 0; i < 20; i++) active(engine).emit('error');
+        expect(engine.playing).toBe(false);
+        expect(requests.length).toBeLessThanOrEqual(3);
+        expect(onGiveUp).toHaveBeenCalledTimes(1);
+      }
+    });
+  });
+
+  describe('giving up', () => {
+    function failing() {
+      const onGiveUp = vi.fn();
+      const { engine } = counting({ onGiveUp });
+      return { engine, onGiveUp, fail: (n = 1) => { for (let i = 0; i < n; i++) active(engine).emit('error'); } };
+    }
+
+    it('says so when a list stops after three songs in a row, and not for one that is passed over', () => {
+      const { engine, onGiveUp, fail } = failing();
+      engine.load(tracks('1', '2', '3', '4', '5', '6', '7'), 0, true, list());
+      fail(2);
+      active(engine).at(5);
+      expect(onGiveUp).not.toHaveBeenCalled();
+      engine.next();
+      fail(3);
+      expect(onGiveUp).toHaveBeenCalledTimes(1);
+      expect(engine.playing).toBe(false);
+    });
+
+    it('says so for a single song that cannot be played', () => {
+      const { engine, onGiveUp, fail } = failing();
+      engine.load(tracks('1'), 0, true, list());
+      fail(2);
+      expect(onGiveUp).toHaveBeenCalledTimes(1);
+      expect(engine.playing).toBe(false);
+    });
+
+    it('says so for queued songs in an otherwise empty player', () => {
+      const { engine, onGiveUp, fail } = failing();
+      engine.enqueue(tracks('q'));
+      engine.play();
+      fail();
+      expect(onGiveUp).toHaveBeenCalledTimes(1);
+      expect(engine.current).toBeNull();
+    });
+
+    it('is quiet when a list has simply ended', () => {
+      const { engine, onGiveUp, fail } = failing();
+      engine.load(tracks('1', '2'), 1, true, list());
+      active(engine).at(5);
+      active(engine).emit('ended');
+      fail(); // its first song has gone meanwhile, but nobody wants to hear it now
+      expect(onGiveUp).not.toHaveBeenCalled();
+    });
+
+    it('passes over queued songs that cannot be played on a station', () => {
+      const { engine, fail } = failing();
+      engine.load(tracks('1', '2', '3', '4'));
+      engine.enqueue(tracks('q', 'r', 's'));
+      engine.next();
+      fail(3);
+      expect(engine.current?.id).toBe('2');
+      expect(engine.playing).toBe(true);
+    });
+  });
+
+  describe('a restored queue', () => {
+    const saved = (extra: object = {}) => ({ source: tracks('1', '2', '3', '4', '5'), order: null, at: 1, detour: null, queued: tracks('q'), position: 75, list: list(), ...extra });
+
+    it('shows the song at its position, and asks the server for nothing until play', () => {
+      const onTime = vi.fn();
+      const onTrack = vi.fn();
+      const onNeedMore = vi.fn();
+      const { engine, requests } = counting({ onTime, onTrack, onNeedMore });
+      engine.restore(saved({ list: list(true), at: 4 }));
+      expect(engine.current?.id).toBe('5');
+      expect(engine.position).toBe(75);
+      expect(engine.playing).toBe(false);
+      expect(onTrack).toHaveBeenCalledTimes(1);
+      expect(onTime).toHaveBeenLastCalledWith(75, 200);
+      vi.advanceTimersByTime(10_000);
+      expect(requests).toEqual([]);
+      expect(onNeedMore).not.toHaveBeenCalled();
+      engine.play();
+      expect(requests).toEqual(['5', 'q']);
+      expect(onTrack).toHaveBeenCalledTimes(1);
+      expect(onNeedMore).toHaveBeenCalledTimes(1);
+    });
+
+    it('seeks before the song makes a sound', () => {
+      const { engine } = setup();
+      engine.restore(saved());
+      const el = active(engine);
+      let at = -1;
+      el.play.mockImplementationOnce(async () => {
+        at = el.currentTime;
+        el.paused = false;
+      });
+      engine.play();
+      expect(at).toBe(75);
+      // A browser that forgets a position set before it knows the song.
+      el.currentTime = 0;
+      el.emit('loadedmetadata');
+      expect(el.currentTime).toBe(75);
+      el.currentTime = 0; // the user goes back
+      el.emit('loadedmetadata');
+      expect(el.currentTime).toBe(0);
+    });
+
+    it('can be moved in, left and changed before it plays', () => {
+      const { engine } = setup();
+      engine.restore(saved());
+      engine.seek(120);
+      expect(engine.position).toBe(120);
+      engine.enqueue(tracks('r'));
+      expect(ids(engine.upcoming)).toEqual(['q', 'r', '3', '4', '5']);
+      engine.play();
+      expect(active(engine).currentTime).toBe(120);
+      expect(played(engine)).toEqual(['2', 'q', 'r', '3', '4', '5']);
+    });
+
+    it('goes on with the next song when this one is gone', () => {
+      const { engine } = setup();
+      engine.restore(saved());
+      engine.play();
+      active(engine).emit('error');
+      expect(engine.current?.id).toBe('q');
+      expect(engine.playing).toBe(true);
+      loadedRight(engine);
+    });
+
+    it('stays paused and silent when the song is taken out', () => {
+      const { engine, requests } = counting();
+      engine.restore(saved({ queued: [] }));
+      engine.remove('2');
+      expect(engine.current?.id).toBe('3');
+      expect(engine.position).toBe(0);
+      expect(engine.playing).toBe(false);
+      expect(requests).toEqual([]);
+      engine.play();
+      expect(requests).toEqual(['3']);
+    });
+
+    it('has its queued song and the order of a shuffled list', () => {
+      const { engine } = setup();
+      const [a, b, c, d] = tracks('a', 'b', 'c', 'd');
+      engine.restore(saved({ source: [c, a, d, b], order: [a, b, c, d], at: 0, detour: tracks('q')[0], queued: [] }));
+      expect(engine.current?.id).toBe('q');
+      expect(engine.shuffled).toBe(true);
+      expect(ids(engine.upcoming)).toEqual(['a', 'd', 'b']);
+      engine.shuffle(false);
+      expect(ids(engine.upcoming)).toEqual(['d']);
+    });
+
+    it('is no listen until it really plays', () => {
+      const { engine, heard, hear } = listening();
+      engine.restore(saved());
+      engine.load(tracks('9'), 0, true, list());
+      expect(heard).toEqual([]);
+      engine.restore(saved());
+      engine.play();
+      hear(3);
+      engine.next();
+      expect(heard).toEqual([['2', 3, 'next']]);
+    });
+  });
 });

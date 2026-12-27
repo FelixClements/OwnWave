@@ -1,26 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ArtistPage, HistoryEntry, Listen, PlaylistItem, Station, Track } from '@/api/types';
+import type { ArtistPage, HistoryEntry, Listen, PlaylistItem, Station } from '@/api/types';
 import { formatDuration } from '@/lib/format';
-import { TestAudio, playlist, renderAt, signedIn, station, type Handler } from '@/test-app';
+import { TestAudio, at, bar, finish, main, now, oxia, paged, playing, playlist, renderAt, settle, signedIn, song, songs, station, type Handler } from '@/test-app';
 
 // Counts how often rows are drawn: each shows its song's length.
 vi.mock('@/lib/format', async (original) => {
   const real = await original<typeof import('@/lib/format')>();
   return { ...real, formatDuration: vi.fn(real.formatDuration) };
 });
-
-const oxia = { id: 'a1', name: 'Oxia' };
-const song = (id: string, extra: Partial<Track> = {}): Track => ({ id, title: `Title ${id}`, artist: 'Oxia', artists: [oxia], duration_seconds: 321, liked: false, banned: false, ...extra });
-const songs = (prefix: string, n: number, from = 0) => Array.from({ length: n }, (_, i) => song(`${prefix}${i + from}`));
-
-/** Answers a list in pages, as the server does. */
-const paged = <T,>(name: string, rows: () => T[], defaultLimit = 100): Handler => (_body, url) => {
-  const limit = Math.min(200, Number(url.searchParams.get('limit') ?? defaultLimit));
-  const offset = Number(url.searchParams.get('offset') ?? 0);
-  return { [name]: rows().slice(offset, offset + limit), total: rows().length };
-};
 
 /** Reports only elements in view, which a test decides. */
 class TestObserver {
@@ -37,24 +26,8 @@ class TestObserver {
   }
 }
 
-const playing = () => TestAudio.all.find((a) => !a.paused);
-/** The song that plays, by the audio element. */
-const now = () => /stream\/([^?]+)/.exec(playing()?.src ?? '')?.[1];
-/** The playing song plays to its end. */
-const finish = () => act(() => void playing()!.dispatchEvent(new Event('ended')));
-const at = (seconds: number) =>
-  act(() => {
-    const audio = playing()!;
-    audio.duration = 321;
-    audio.currentTime = seconds;
-    audio.dispatchEvent(new Event('playing'));
-    audio.dispatchEvent(new Event('timeupdate'));
-  });
-const main = () => screen.getByRole('main');
-const bar = () => document.querySelector<HTMLElement>('[aria-label="Player"]')!;
 /** The rows marked as playing, as their text. */
 const marked = () => [...main().querySelectorAll('[aria-current="true"]')].map((el) => el.textContent);
-const settle = () => act(() => new Promise((r) => setTimeout(r, 30)));
 
 describe('playing lists', () => {
   let user: ReturnType<typeof userEvent.setup>;
@@ -642,11 +615,11 @@ describe('playing lists', () => {
     await user.keyboard('{Enter}');
     expect(now()).toBe('l0');
     const stops: string[] = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       await user.tab();
       stops.push(document.activeElement!.getAttribute('aria-label') ?? document.activeElement!.textContent!);
     }
-    expect(stops).toEqual(['Oxia', 'Akraa', 'Unlike Title l0', 'Play Title l1 by Oxia']);
+    expect(stops).toEqual(['Oxia', 'Akraa', 'Unlike Title l0', 'More for Title l0', 'Play Title l1 by Oxia']);
     await user.keyboard(' ');
     expect(now()).toBe('l1');
     // No control sits inside another.
