@@ -7,7 +7,7 @@ import { formatDuration, timeAgo } from '@/lib/format';
 import { feedbackPages, historyPages, trackPages, useSongPages, type SongPages } from '@/lib/queries';
 import { usePlayer } from '@/player/PlayerProvider';
 import type { ListSong, SongList, Source } from '@/player/source';
-import { ArtistLinks } from '@/components/media';
+import { ArtistLinks, ReleaseLink } from '@/components/media';
 import { ListButtons, ListError, MoreSongs, SongArt, SongRow, useSongList, type RowState } from '@/components/songs';
 import { Button, Empty, Spinner, Tabs } from '@/components/ui';
 
@@ -69,7 +69,9 @@ const Row = memo(function Row({
           </span>
         </span>
       </span>
-      <span className="hidden truncate text-muted md:block">{song.album}</span>
+      <span className="hidden truncate text-muted md:block">
+        <ReleaseLink song={song} />
+      </span>
       <span className="text-right text-[13px] tabular-nums text-muted">
         {right?.(song)}
         {action && (

@@ -54,6 +54,20 @@ _Avoid_: collection, playlist (that is one kind of list)
 A song the user put in the queue. It plays before the source goes on, and stays when another source is started.
 _Avoid_: up next, manual queue
 
+### Search
+
+**Match rank**:
+How well something fits the text of a search, from 0 (its name is the text) to 4 (only with a typo). It is comparable between songs, artists, releases and stations.
+_Avoid_: score, relevance
+
+**Top result**:
+The one result with the best match rank of any kind. On a tie a station goes first, then an artist, a release and a song. It is never a banned song.
+_Avoid_: best match, featured result
+
+**Recent search**:
+A text the user searched for on this device and used: they pressed Enter or one of its results. A pause while typing is none.
+_Avoid_: search history (the history counts songs)
+
 ### Listening
 
 **Listen**:

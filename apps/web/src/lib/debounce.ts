@@ -14,8 +14,9 @@ export function useDebounced<T>(value: T, ms = 250): T {
 /**
  * A text field for the page's ?q=, which follows a moment after the user
  * stops typing. A link to the page with another ?q= changes the field.
+ * `filter`: another part of the address, which goes when the text is cleared.
  */
-export function useSearchText() {
+export function useSearchText(filter?: string) {
   const [params, setParams] = useSearchParams();
   const query = (params.get('q') ?? '').trim();
   const [text, setText] = useState(query);
@@ -28,7 +29,7 @@ export function useSearchText() {
     if (typed === query) return;
     const next = new URLSearchParams(params);
     if (typed) next.set('q', typed);
-    else next.delete('q');
+    else for (const name of ['q', filter]) name && next.delete(name);
     setParams(next, { replace: true });
   }, [typed]);
   return { text, setText, query };

@@ -34,6 +34,19 @@ describe('a stored queue', () => {
     expect(savedQueue('a')).toBeNull();
   });
 
+  it('comes back from a release', () => {
+    const release: Source = { type: 'release', id: uuid(3), name: 'First', href: `/release/${uuid(3)}` };
+    saveQueue('a', queue({ source: release, queued: [{ ...song(9), from: release }] }));
+    expect(savedQueue('a')).toMatchObject({ source: release, queued: [{ from: release }] });
+  });
+
+  it('comes back when the version before releases had a page stored it', () => {
+    const before =
+      '{"v":1,"source":{"type":"artist","id":"a1","name":"Oxia","href":"/artist/a1"},"list":true,"songs":[{"id":"x1","title":"One","artist":"Oxia","artists":[{"id":"a1","name":"Oxia"}],"album":"First","duration_seconds":321,"release_id":"r1","liked":false,"banned":false,"key":"x1"},{"id":"x2","title":"Two","key":"x2"}],"at":1,"detour":null,"queued":[{"id":"x3","title":"Three","from":{"type":"liked","name":"Liked songs","href":"/library?tab=liked"}}],"position":12.5,"counted":true,"repeat":"all"}';
+    localStorage.setItem('ownwave.queue.a', before);
+    expect(savedQueue('a')).toEqual(JSON.parse(before));
+  });
+
   it('keeps 2000 songs of a longer list, and reads the rest again', () => {
     saveQueue('a', queue({ songs: songs(5000), at: 1000, rest: { offset: 5000, key: ['tracks', ''] } }), (s) => ({ offset: songs(5000).findIndex((x) => x.id === s.id) + 1, key: ['tracks', ''] }));
     const kept = savedQueue('a')!;
