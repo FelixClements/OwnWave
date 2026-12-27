@@ -109,3 +109,11 @@ fun endReason(@Player.MediaItemTransitionReason transition: Int, wentBack: Boole
     Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> if (wentBack) Listen.EndReason.PREVIOUS else Listen.EndReason.NEXT
     else -> Listen.EndReason.REPLACED // the queue changed
 }
+
+/**
+ * Tells one play in the queue from another, for [PlayReporter.shouldReport]. With the index, so a
+ * small station's track counts again when it plays again. A list has its row for that, and the
+ * index of a song in it changes when the songs before it are added.
+ */
+fun playKey(mediaId: String, index: Int): String =
+    if (MediaIds.parseTrack(mediaId)?.row != null) mediaId else "$mediaId#$index"

@@ -1,0 +1,71 @@
+package io.github.felixclements.ownwave.playback
+
+import io.github.felixclements.ownwave.api.models.CreditedArtist
+
+/**
+ * What the player plays: a station, or a list of songs (ADR 0010). [type] is a `from_type` of the API.
+ */
+data class Source(
+    val type: String,
+    val id: String? = null,
+    val name: String = "",
+    /** The text that filters all tracks, or that was searched for. */
+    val query: String = "",
+    /** The recently played songs. The API has no type for them, so they count as `library`. */
+    val recent: Boolean = false,
+) {
+    val isStation: Boolean get() = type == STATION
+
+    /** Two sources are the same when their page is: a name can change. */
+    fun samePage(other: Source?): Boolean = other != null && copy(name = other.name) == other
+
+    companion object {
+        const val STATION = "station"
+        const val LIKED = "liked"
+        const val LIBRARY = "library"
+        const val ARTIST = "artist"
+        const val PLAYLIST = "playlist"
+        const val SEARCH = "search"
+
+        /** What a list can be. A type that is not here is not read from a media id or a resume point. */
+        val LISTS = setOf(LIKED, LIBRARY, ARTIST, PLAYLIST, SEARCH)
+
+        fun station(id: String) = Source(STATION, id)
+        val Liked = Source(LIKED, name = "Liked songs")
+        val Recent = Source(LIBRARY, name = "Recently played", recent = true)
+        fun allTracks(query: String = "") = Source(LIBRARY, name = if (query.isEmpty()) "All tracks" else "All tracks: $query", query = query)
+        fun artist(id: String, name: String) = Source(ARTIST, id, name)
+        fun playlist(id: String, name: String) = Source(PLAYLIST, id, name)
+        fun search(query: String) = Source(SEARCH, name = "Search: $query", query = query)
+    }
+}
+
+/** A song to play, whatever endpoint it came from. */
+data class Song(
+    val id: String,
+    val title: String,
+    val artist: String? = null,
+    val album: String? = null,
+    val durationMs: Long? = null,
+    /** The credited artists; empty when not known: then [artist] is shown. */
+    val artists: List<CreditedArtist> = emptyList(),
+    val liked: Boolean = false,
+    val banned: Boolean = false,
+    /** A similar song of an artist station. */
+    val similar: Boolean = false,
+    /** Tells the rows of a list apart: a song can be in a list twice. Never has a `|`. */
+    val row: String = id,
+)
+
+/** Rows of a list, the first of them at place [at] of it. The rows after them are read from [next] on. */
+data class SongPage(val songs: List<Song>, val at: Int, val next: Int, val more: Boolean)
+
+/** A list of songs in the order it plays, as far as its page has loaded it. */
+data class SongList(val source: Source, val loaded: SongPage) {
+    val songs: List<Song> get() = loaded.songs
+
+    companion object {
+        /** A list its page has all songs of. */
+        fun whole(source: Source, songs: List<Song>) = SongList(source, SongPage(songs, at = 0, next = songs.size, more = false))
+    }
+}

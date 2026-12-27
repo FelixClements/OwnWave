@@ -26,6 +26,15 @@ internal object ControllerAccess {
     fun isTrusted(packageName: String, ownPackage: String, systemTrusted: Boolean, carHost: Boolean): Boolean =
         systemTrusted || carHost || packageName == ownPackage || packageName in CAR_PACKAGES
 
+    /**
+     * Who may start a list or say that a song was banned: the app's own pages. Everyone else that is
+     * trusted (car hosts, the system, notification listeners) has stations and the controls.
+     *
+     * @param nameVerified Media3 checked that the controller's process has that package.
+     */
+    fun isOwnApp(packageName: String, ownPackage: String, nameVerified: Boolean): Boolean =
+        nameVerified && packageName == ownPackage
+
     /** Play, pause, skip and seek, plus the current track's metadata. No queue, no library, no item changes. */
     val TRANSPORT_COMMANDS: List<Int> = listOf(
         Player.COMMAND_PLAY_PAUSE,

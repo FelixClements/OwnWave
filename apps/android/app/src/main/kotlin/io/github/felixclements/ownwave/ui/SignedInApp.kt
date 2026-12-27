@@ -1,5 +1,6 @@
 package io.github.felixclements.ownwave.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -126,7 +127,10 @@ fun SignedInApp(session: Session) {
     val playerState = vm.state.collectAsStateWithLifecycle()
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val player = remember(vm, appData) { PlayerHandle(vm, playerState, appData, scope) { nowPlaying = true } }
+    val position = vm.positionMs.collectAsStateWithLifecycle()
+    val loading = vm.loading.collectAsStateWithLifecycle()
+    val player = remember(vm, appData) { PlayerHandle(vm, playerState, position, loading, appData, scope) { nowPlaying = true } }
+    LaunchedEffect(vm) { vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() } }
     val nav = rememberNavigator()
     // Each open page keeps its scroll position, search text and tabs, so back returns to where the user was.
     val pageStates = rememberSaveableStateHolder()
@@ -183,6 +187,8 @@ private fun Page(route: Route, session: Session) {
         is Route.Playlist -> PlaylistScreen(route.id, session)
         is Route.Genre -> GenreScreen(route.id)
         is Route.Artist -> ArtistScreen(route.id)
+        is Route.LibraryList -> LibraryScreen(route.tab, route.filter)
+        is Route.SearchFor -> SearchScreen(route.query)
     }
 }
 

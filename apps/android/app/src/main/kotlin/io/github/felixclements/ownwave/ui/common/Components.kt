@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.RowScope
@@ -39,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -72,8 +74,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -613,46 +617,78 @@ fun MediaCard(
 
 fun Modifier.aspectSquare() = aspectRatio(1f)
 
-/** One track row: number or equalizer, artwork, title and [subtitle], then [trailing]. */
+/**
+ * One track row: number, [cover], title and [subtitle], then [trailing]. The bars of a [current] song
+ * take the place of the number, or lie over the cover of a row without one.
+ *
+ * With [onClick] the row is a button that says [clickLabel]. It lies under the text, so the artist
+ * links and the buttons of the row stay on their own, for a finger and for TalkBack. [subtitle] gets
+ * the padding that makes its links reach down to the edge of the row, to be easier to hit.
+ */
 @Composable
 fun TrackRow(
     title: String,
-    subtitle: @Composable () -> Unit,
-    art: String?,
-    artName: String,
+    subtitle: @Composable (PaddingValues) -> Unit,
+    cover: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     index: Int? = null,
     current: Boolean = false,
     playing: Boolean = false,
+    /** Lists leave this song out. */
+    banned: Boolean = false,
     onClick: (() -> Unit)? = null,
+    clickLabel: String = "Play $title",
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    val pad = if (onClick != null) 12.dp else 8.dp
     Row(
         modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(if (current) Ow.Raised.copy(alpha = 0.5f) else Color.Transparent)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (index != null || current) {
-            Box(Modifier.width(32.dp)) {
-                if (current) Equalizer(paused = !playing) else Text("$index", color = Ow.Muted, fontSize = 14.sp)
+        Box(Modifier.weight(1f)) {
+            if (onClick != null) {
+                Box(
+                    Modifier.matchParentSize().clickable(role = Role.Button, onClick = onClick).semantics {
+                        contentDescription = clickLabel
+                        if (current) stateDescription = if (playing) "Playing" else "Paused"
+                    },
+                )
             }
-        }
-        Art(art, artName, Modifier.size(40.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(
-                title,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
-                color = if (current) Ow.Accent else Ow.Ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            subtitle()
+            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (index != null) {
+                    Box(Modifier.width(32.dp)) {
+                        if (current) Equalizer(paused = !playing) else Text("$index", color = Ow.Muted, fontSize = 14.sp)
+                    }
+                }
+                Box(contentAlignment = Alignment.Center) {
+                    cover()
+                    if (index == null && current) {
+                        Box(Modifier.matchParentSize().clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.6f)))
+                        Equalizer(paused = !playing)
+                    }
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Row(Modifier.padding(top = pad), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            title,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                            color = if (current) Ow.Accent else Ow.Ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            // The button says it already.
+                            modifier = Modifier.weight(1f, fill = false).alpha(if (banned) 0.5f else 1f).then(if (onClick != null) Modifier.clearAndSetSemantics {} else Modifier),
+                        )
+                        if (banned) Icon(Icons.Default.Block, "Never plays", tint = Ow.Muted, modifier = Modifier.size(14.dp))
+                    }
+                    subtitle(PaddingValues(bottom = pad))
+                }
+            }
         }
         trailing?.invoke(this)
     }

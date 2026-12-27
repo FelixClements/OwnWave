@@ -59,6 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.felixclements.ownwave.playback.Source
+import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.common.Art
 import io.github.felixclements.ownwave.ui.common.ArtistLinks
 import io.github.felixclements.ownwave.ui.common.Format
@@ -66,6 +68,7 @@ import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.OwIconButton
 import io.github.felixclements.ownwave.ui.common.rememberArtColor
 import io.github.felixclements.ownwave.ui.common.rememberStations
+import io.github.felixclements.ownwave.ui.route
 import io.github.felixclements.ownwave.ui.theme.Ow
 
 /** The track's cover over HTTP when it has an id, else whatever the player has. */
@@ -107,10 +110,17 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
                 iconSize = 24.dp,
             )
         }
-        val progress = if (state.durationMs > 0) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
-        Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 8.dp).fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = 0.2f))) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Ow.Ink))
-        }
+        Progress(player, Modifier.align(Alignment.BottomStart).padding(horizontal = 8.dp))
+    }
+}
+
+/** On its own, so the bar is all that is drawn again when the position changes. */
+@Composable
+private fun Progress(player: PlayerHandle, modifier: Modifier) {
+    val duration = player.state.durationMs
+    val progress = if (duration > 0) (player.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    Box(modifier.fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = 0.2f))) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Ow.Ink))
     }
 }
 
@@ -126,14 +136,49 @@ private fun LikeButton(liked: Boolean, onClick: () -> Unit, small: Boolean = fal
     )
 }
 
+private fun playingFrom(source: Source?) = when (source?.type) {
+    Source.ARTIST -> "PLAYING FROM ARTIST"
+    Source.PLAYLIST -> "PLAYING FROM PLAYLIST"
+    Source.LIKED, Source.LIBRARY -> "PLAYING FROM YOUR LIBRARY"
+    Source.SEARCH -> "PLAYING FROM SEARCH"
+    else -> "PLAYING FROM STATION"
+}
+
+/** The station or list that plays, which opens its page. */
+@Composable
+private fun PlayingFrom(state: PlayerUiState, onClose: () -> Unit, modifier: Modifier) {
+    val nav = LocalNavigator.current
+    val stations = rememberStations().data.orEmpty()
+    val source = state.source
+    val page = source?.route()
+    Column(
+        modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(enabled = page != null, role = Role.Button, onClickLabel = "open") {
+                onClose()
+                page?.let(nav::push)
+            }
+            .heightIn(min = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(playingFrom(source), fontSize = 11.sp, letterSpacing = 1.6.sp, color = Ow.Ink.copy(alpha = 0.7f))
+        Text(
+            stations.firstOrNull { it.id == state.stationId }?.name ?: source?.name.orEmpty(),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 /** Full-screen now playing with the up-next queue, coloured from the artwork. */
 @Composable
 fun NowPlaying(onClose: () -> Unit) {
     val player = LocalPlayer.current
     val state = player.state
     val track = state.current ?: return
-    val stations = rememberStations().data.orEmpty()
-    val stationName = stations.firstOrNull { it.id == state.stationId }?.name
     val color = rememberArtColor(track.cover(), track.album ?: track.title)
     BackHandler(onBack = onClose)
 
@@ -150,10 +195,7 @@ fun NowPlaying(onClose: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 OwIconButton(Icons.Default.ExpandMore, "Close now playing", onClose, tint = Ow.Ink, iconSize = 28.dp)
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("PLAYING FROM STATION", fontSize = 11.sp, letterSpacing = 1.6.sp, color = Ow.Ink.copy(alpha = 0.7f))
-                    Text(stationName.orEmpty(), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                PlayingFrom(state, onClose, Modifier.weight(1f))
                 Spacer(Modifier.width(40.dp))
             }
         }
@@ -185,7 +227,7 @@ fun NowPlaying(onClose: () -> Unit) {
                     }
                     LikeButton(state.liked, { trackId?.let { player.toggleLike(it) } })
                 }
-                SeekBar(state, player::seekTo, Modifier.padding(top = 16.dp))
+                SeekBar(player, Modifier.padding(top = 16.dp))
                 Row(
                     Modifier.padding(top = 16.dp, bottom = 40.dp),
                     horizontalArrangement = Arrangement.spacedBy(32.dp),
@@ -217,7 +259,8 @@ fun NowPlaying(onClose: () -> Unit) {
                     .padding(16.dp),
             ) {
                 Text("Up next", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(bottom = 12.dp))
-                if (state.upNext.isEmpty()) Text("More tracks load as you listen.", fontSize = 14.sp, color = Ow.Muted)
+                val none = if (state.stationId != null) "More tracks load as you listen." else "Nothing: this is the last song."
+                if (state.upNext.isEmpty()) Text(none, fontSize = 14.sp, color = Ow.Muted)
             }
         }
         itemsIndexed(state.upNext.take(30), key = { i, t -> "${t.mediaId}-$i" }) { _, u ->
@@ -243,13 +286,16 @@ fun NowPlaying(onClose: () -> Unit) {
 
 /** Thin bar that fills with the accent, with times on both sides (the web's `ow-slider`). */
 @Composable
-private fun SeekBar(state: PlayerUiState, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
+private fun SeekBar(player: PlayerHandle, modifier: Modifier = Modifier) {
+    val state = player.state
+    val positionMs = player.positionMs
+    val onSeek = player::seekTo
     var dragging by remember { mutableStateOf<Float?>(null) }
     val duration = state.durationMs
     val enabled = state.seekable && duration > 0
-    val fraction = dragging ?: if (duration > 0) (state.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val fraction = dragging ?: if (duration > 0) (positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        val shown = dragging?.let { (it * duration).toLong() } ?: state.positionMs
+        val shown = dragging?.let { (it * duration).toLong() } ?: positionMs
         Text(Format.duration(shown / 1000.0), fontSize = 11.sp, color = Ow.Muted, modifier = Modifier.width(44.dp))
         BoxWithConstraints(
             Modifier

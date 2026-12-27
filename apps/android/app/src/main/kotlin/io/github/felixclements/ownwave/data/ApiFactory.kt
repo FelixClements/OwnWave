@@ -12,9 +12,11 @@ import io.github.felixclements.ownwave.api.models.CreateInviteRequest
 import io.github.felixclements.ownwave.api.models.FeedbackRequest
 import io.github.felixclements.ownwave.api.models.StartScanRequest
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.serializer
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import retrofit2.Converter
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.http.Body
@@ -25,6 +27,7 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.converter.scalars.ScalarsConverterFactory
+import java.lang.reflect.Type
 import java.util.UUID
 
 /** Builds the generated Retrofit APIs for one server, sharing the app's OkHttp client. */
@@ -82,6 +85,7 @@ class ApiFactory(private val client: OkHttpClient) {
         val retrofit = Retrofit.Builder()
             .baseUrl(server)
             .client(client)
+            .addConverterFactory(EnumQueryConverter)
             .addConverterFactory(ScalarsConverterFactory.create())
             .addConverterFactory(Serializer.kotlinxSerializationJson.asConverterFactory("application/json".toMediaType()))
             .build()
@@ -96,5 +100,17 @@ class ApiFactory(private val client: OkHttpClient) {
             admin = retrofit.create(AdminApi::class.java),
             untyped = retrofit.create(UntypedApi::class.java),
         ).also { cached = server to it }
+    }
+
+    /**
+     * Enums in a URL, by the name the API has for them. Retrofit would send Kotlin's name (`LIKE` for
+     * `like`), which the server refuses.
+     */
+    private object EnumQueryConverter : Converter.Factory() {
+        override fun stringConverter(type: Type, annotations: Array<out Annotation>, retrofit: Retrofit): Converter<*, String>? {
+            if (type !is Class<*> || !type.isEnum) return null
+            val names = serializer(type).descriptor
+            return Converter<Enum<*>, String> { names.getElementName(it.ordinal) }
+        }
     }
 }

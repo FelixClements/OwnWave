@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -20,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,18 +42,22 @@ import androidx.compose.ui.unit.sp
 import io.github.felixclements.ownwave.api.models.ArtistPage
 import io.github.felixclements.ownwave.api.models.ArtistRelease
 import io.github.felixclements.ownwave.api.models.Station
-import io.github.felixclements.ownwave.api.models.Track
+import io.github.felixclements.ownwave.data.songs
+import io.github.felixclements.ownwave.data.toSong
+import io.github.felixclements.ownwave.playback.SongList
+import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.Art
-import io.github.felixclements.ownwave.ui.common.ArtistLinks
 import io.github.felixclements.ownwave.ui.common.Empty
 import io.github.felixclements.ownwave.ui.common.ErrorText
 import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.HeroHeader
+import io.github.felixclements.ownwave.ui.common.ListButtons
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.OwButton
 import io.github.felixclements.ownwave.ui.common.PagePad
+import io.github.felixclements.ownwave.ui.common.SongRow
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.TopSpacer
 import io.github.felixclements.ownwave.ui.common.Variant
@@ -62,6 +66,7 @@ import io.github.felixclements.ownwave.ui.common.rememberArtColor
 import io.github.felixclements.ownwave.ui.common.rememberArtist
 import io.github.felixclements.ownwave.ui.common.rememberGenreNames
 import io.github.felixclements.ownwave.ui.common.rememberMutation
+import io.github.felixclements.ownwave.ui.common.rememberSongRows
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.theme.Ow
@@ -70,7 +75,7 @@ import io.github.felixclements.ownwave.ui.theme.Ow
 private const val RELEASES = 5
 private const val SONGS = 3
 
-/** apps/web/src/pages/Artist.tsx: an artist's songs by release, to look at, and a station of them. */
+/** apps/web/src/pages/Artist.tsx: an artist's songs by release, which play from the one that is tapped, and a station of them. */
 @Composable
 fun ArtistScreen(id: String) {
     val app = LocalAppData.current
@@ -91,6 +96,9 @@ fun ArtistScreen(id: String) {
         }
         return
     }
+    // All songs, also those that are not shown yet.
+    val list = remember(a) { SongList.whole(Source.artist(a.id, a.name), a.songs()) }
+    val rows = rememberSongRows(list)
     val releases = if (allReleases) a.releases else a.releases.take(RELEASES)
 
     LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
@@ -103,13 +111,15 @@ fun ArtistScreen(id: String) {
                 meta = { ArtistMeta(a) },
             )
         }
-        item(key = "station") { StationActions(a) }
+        item(key = "station") { StationActions(a, list) }
         releases.forEach { r ->
             val key = r.id ?: "none"
             val songs = if (key in openReleases) r.songs else r.songs.take(SONGS)
             val more = r.songs.size - songs.size
             item(key = "r-$key") { ReleaseHeader(r) }
-            itemsIndexed(songs, key = { i, t -> "$key-${t.id}-$i" }) { i, t -> SongRow(t, i + 1) }
+            itemsIndexed(songs, key = { i, t -> "$key-${t.id}-$i" }) { i, t ->
+                SongRow(t.toSong(), rows, index = i + 1, withCover = false) { Text(Format.duration(t.durationSeconds), fontSize = 13.sp, color = Ow.Muted) }
+            }
             item(key = "more-$key") {
                 if (more > 0) {
                     OwButton(
@@ -159,9 +169,9 @@ private fun ArtistMeta(a: ArtistPage) {
     )
 }
 
-/** Starts the artist station, or plays the one the user already has and links to it. */
+/** Starts the artist station, or plays the one the user already has and links to it. Then the songs as a list. */
 @Composable
-private fun StationActions(a: ArtistPage) {
+private fun StationActions(a: ArtistPage, list: SongList) {
     val player = LocalPlayer.current
     val nav = LocalNavigator.current
     val save = rememberMutation()
@@ -196,6 +206,7 @@ private fun StationActions(a: ArtistPage) {
                 modifier = Modifier.padding(top = 4.dp).clickable(role = Role.Button) { nav.push(Route.Station(station.id)) }.padding(12.dp),
             )
         }
+        if (list.songs.isNotEmpty()) ListButtons(list, "songs by ${a.name}", Modifier.padding(top = 12.dp))
         ErrorText(save.error, Modifier.padding(top = 12.dp))
     }
 }
@@ -213,20 +224,5 @@ private fun ReleaseHeader(r: ArtistRelease) {
             Text(r.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(Format.plural(r.songs.size, "song"), fontSize = 13.sp, color = Ow.Muted)
         }
-    }
-}
-
-@Composable
-private fun SongRow(t: Track, index: Int) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = PagePad, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("$index", fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.width(32.dp))
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(t.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ArtistLinks(t.artists, t.artist)
-        }
-        Text(Format.duration(t.durationSeconds), fontSize = 13.sp, color = Ow.Muted)
     }
 }

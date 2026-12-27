@@ -14,15 +14,22 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionToken
 import io.github.felixclements.ownwave.api.models.CreditedArtist
 import io.github.felixclements.ownwave.playback.Commands
 import io.github.felixclements.ownwave.playback.ItemExtras
+import io.github.felixclements.ownwave.playback.ListStart
+import io.github.felixclements.ownwave.playback.ListStarts
 import io.github.felixclements.ownwave.playback.MediaIds
 import io.github.felixclements.ownwave.playback.PlaybackService
+import io.github.felixclements.ownwave.playback.Source
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
@@ -45,7 +52,6 @@ data class PlayerUiState(
     val current: TrackUi? = null,
     val isPlaying: Boolean = false,
     val buffering: Boolean = false,
-    val positionMs: Long = 0,
     /** From the player, or from the queue while the server is still transcoding (no length known yet). */
     val durationMs: Long = 0,
     /** False while the stream has no known length: the first play in a new quality streams as it transcodes. */
@@ -54,6 +60,9 @@ data class PlayerUiState(
     val upNext: List<TrackUi> = emptyList(),
     /** The station playing (or loading), from the current item's media id. */
     val stationId: String? = null,
+    /** What the current song plays from, and its row when that is a list. */
+    val source: Source? = null,
+    val row: String? = null,
 )
 
 /**
@@ -65,11 +74,27 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
+    /** Apart from [state], so that only what shows the position is drawn again while a song plays. */
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    /** Why something did not play, or stopped, to show once. */
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    /** The list that is being read before it can play. */
+    private val _loading = MutableStateFlow<ListStart?>(null)
+    val loading: StateFlow<ListStart?> = _loading.asStateFlow()
+
     private var controller: MediaController? = null
     private val controllerFuture = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java)))
         .setListener(
             object : MediaController.Listener {
                 override fun onExtrasChanged(controller: MediaController, extras: Bundle) = publish()
+
+                override fun onError(controller: MediaController, sessionError: SessionError) {
+                    _messages.tryEmit(sessionError.message)
+                }
             },
         )
         .buildAsync()
@@ -86,7 +111,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             publish()
             // The position is not an event; poll it while something plays.
             while (true) {
-                if (c.isPlaying) _state.value = _state.value.copy(positionMs = c.currentPosition)
+                if (c.isPlaying) _positionMs.value = c.currentPosition
                 delay(POSITION_POLL_MS)
             }
         }
@@ -102,6 +127,28 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         )
         c.prepare()
         c.play()
+    }
+
+    /** Plays a list. The songs themselves do not go through the controller, see [ListStarts]. */
+    fun playList(start: ListStart) {
+        val c = controller ?: return
+        val args = Bundle().apply { putInt(Commands.ARG_TOKEN, ListStarts.put(start)) }
+        _loading.value = start
+        viewModelScope.launch {
+            val result = runCatching { c.sendCustomCommand(Commands.PLAY_LIST, args).await() }.getOrNull()
+            if (_loading.value === start) _loading.value = null
+            // Not when something else was started meanwhile: that is no error.
+            if (result == null || result.resultCode < 0) _messages.tryEmit(result?.sessionError?.message ?: "Could not play this list.")
+        }
+    }
+
+    /** The user banned a song on a page or allowed it again: a list leaves it out, or has it again. */
+    fun banChanged(trackId: String, banned: Boolean) {
+        val args = Bundle().apply {
+            putString(Commands.ARG_TRACK_ID, trackId)
+            putBoolean(Commands.ARG_BANNED, banned)
+        }
+        controller?.sendCustomCommand(Commands.BAN_CHANGED, args)
     }
 
     fun togglePlay() {
@@ -120,7 +167,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun seekTo(positionMs: Long) {
         controller?.seekTo(positionMs)
-        _state.value = _state.value.copy(positionMs = positionMs)
+        _positionMs.value = positionMs
     }
 
     fun toggleLike() {
@@ -143,16 +190,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val trackId = ref?.trackId
         val extras = c.sessionExtras
         val index = c.currentMediaItemIndex
+        _positionMs.value = c.currentPosition
         _state.value = PlayerUiState(
             current = item?.takeIf { trackId != null }?.toUi(),
             isPlaying = c.isPlaying,
             buffering = c.playbackState == Player.STATE_BUFFERING,
-            positionMs = c.currentPosition,
             durationMs = c.duration.takeIf { it != C.TIME_UNSET } ?: item?.mediaMetadata?.durationMs ?: 0,
             seekable = c.isCurrentMediaItemSeekable && c.duration != C.TIME_UNSET,
             liked = trackId != null && extras.getString(Commands.EXTRA_TRACK_ID) == trackId &&
                 extras.getBoolean(Commands.EXTRA_LIKED),
             stationId = ref?.stationId ?: item?.mediaId?.let(MediaIds::parseStation),
+            source = ref?.from?.let { from -> Commands.source(extras)?.takeIf { it.type == from.type && it.id == from.id } ?: Source(from.type, from.id) },
+            row = ref?.row,
             upNext = (index + 1 until minOf(c.mediaItemCount, index + 1 + UP_NEXT_COUNT)).map { c.getMediaItemAt(it).toUi() },
         )
     }
