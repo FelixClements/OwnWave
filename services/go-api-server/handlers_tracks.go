@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
+	"ownwave/api/internal/listening"
 	"ownwave/api/internal/streaming"
 )
 
@@ -63,6 +65,36 @@ func (h *Handler) RecordPlay(w http.ResponseWriter, r *http.Request) {
 	if err := h.listening.Record(r.Context(), user.ID, trackID, req.StationID); err != nil {
 		writeInternalError(w, r, "record play", err)
 		return
+	}
+	w.WriteHeader(204)
+}
+
+// maxListens caps one report of listens. A phone that was offline sends more
+// in several.
+const maxListens = 100
+
+// RecordListens stores a report of listens. Clients never send a refused
+// report again, so only a body that is not such a report gets a 400; a
+// listen that cannot be stored is left out.
+func (h *Handler) RecordListens(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.currentUser(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Listens []listening.Listen `json:"listens"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Listens) == 0 || len(req.Listens) > maxListens {
+		http.Error(w, "listens must be a list of 1 to 100 listens", http.StatusBadRequest)
+		return
+	}
+	invalid, err := h.listening.RecordListens(r.Context(), user.ID, req.Listens)
+	if err != nil {
+		writeInternalError(w, r, "record listens", err)
+		return
+	}
+	if invalid > 0 {
+		slog.Warn("listens with a bad value left out", "count", invalid, "of", len(req.Listens))
 	}
 	w.WriteHeader(204)
 }

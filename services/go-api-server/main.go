@@ -293,6 +293,7 @@ func newRouter(h *Handler, webDir string) http.Handler {
 			r.Get("/browse", h.Browse)
 			r.Get("/tracks/{id}", h.GetTrack)
 			r.Post("/tracks/{id}/played", h.RecordPlay)
+			r.Post("/listens", h.RecordListens)
 			r.Post("/tracks/{id}/feedback", h.RecordFeedback)
 			r.Delete("/tracks/{id}/feedback", h.DeleteFeedback)
 			r.Get("/history", h.ListHistory)

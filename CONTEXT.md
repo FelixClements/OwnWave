@@ -36,6 +36,16 @@ _Avoid_: artist radio, artist mix, seed station
 A library song that sounds like the artist's songs but does not credit the artist.
 _Avoid_: library pick (that is a playlist's), recommendation, related song
 
+### Listening
+
+**Listen**:
+One time a user played a song: when it started, how many seconds were really heard, how it ended and what it was played from. A song on repeat is a new listen each time.
+_Avoid_: play (that is what the history counts, from 30 seconds or half the song), stream, scrobble
+
+**Skip**:
+A listen that ended because the user went to the next song or removed this one before 30 seconds or half the song, whichever is shorter, had been heard. Going back, starting something else or stopping is not a skip.
+_Avoid_: dislike, next (that is the button)
+
 ### Genres
 
 **Genre**:

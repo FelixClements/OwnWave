@@ -292,6 +292,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/listens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report how long songs were heard and how that ended
+         * @description One listen per time a song was played, sent when it has ended. This
+         *     is separate from `/api/tracks/{id}/played`, which stays the source of
+         *     the history and the station order: report to both.
+         *
+         *     Sending a listen again is safe: an `id` the user already reported is
+         *     ignored. A listen that cannot be stored is left out without an error,
+         *     and the rest is stored: its song no longer exists, it started more
+         *     than 90 days ago, or one of its values is not as described.
+         *
+         *     400 only when the body is not a list of 1 to 100 listens; nothing is
+         *     stored then, and sending it again gives the same answer.
+         */
+        post: operations["recordListens"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tracks/{id}/feedback": {
         parameters: {
             query?: never;
@@ -1521,6 +1551,40 @@ export interface components {
             /** Format: double */
             outro_end_seconds?: number;
         };
+        /** @description One time a song was played. A song on repeat is a new listen each time */
+        Listen: {
+            /** @description A random UUID the client makes for this listen */
+            id: string;
+            track_id: string;
+            /**
+             * Format: date-time
+             * @description When it started. A time in the future is stored as now
+             */
+            started_at: string;
+            /**
+             * Format: double
+             * @description Time spent playing: pauses and parts jumped over do not count
+             */
+            seconds_heard: number;
+            /**
+             * @description `finished`: played to its end, also into a crossfade.
+             *     `next`, `previous`: the user went to another song.
+             *     `removed`: the user banned or hid it.
+             *     `replaced`: something else was started.
+             *     `stopped`: playback ended.
+             * @enum {string}
+             */
+            end_reason: "finished" | "next" | "previous" | "removed" | "replaced" | "stopped";
+            /**
+             * @description What it was played from: `station`, `release`, `playlist`,
+             *     `personal_playlist`, `artist`, `liked`, `library`, `search`,
+             *     `queued` or `similar`. Plain text, because later versions add
+             *     types; one the server does not know is stored as it is.
+             */
+            from_type: string;
+            /** @description The id of that station, release, playlist or artist, if it has one. The listen is stored without it when it is not a UUID, or names a station the user may not see */
+            from_id?: string | null;
+        };
         HistoryEntry: {
             track_id: string;
             title: string;
@@ -2506,6 +2570,31 @@ export interface operations {
                 };
                 content?: never;
             };
+        };
+    };
+    recordListens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    listens: components["schemas"]["Listen"][];
+                };
+            };
+        };
+        responses: {
+            /** @description Stored, apart from what was left out */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
         };
     };
     recordFeedback: {

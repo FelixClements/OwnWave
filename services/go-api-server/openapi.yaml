@@ -266,6 +266,34 @@ paths:
             schema: { type: object, properties: { station_id: { type: string, description: "Station it played on ('' = none)" } } }
       responses:
         "204": { description: Recorded }
+  /api/listens:
+    post:
+      operationId: recordListens
+      tags: [playback]
+      summary: Report how long songs were heard and how that ended
+      description: |
+        One listen per time a song was played, sent when it has ended. This
+        is separate from `/api/tracks/{id}/played`, which stays the source of
+        the history and the station order: report to both.
+
+        Sending a listen again is safe: an `id` the user already reported is
+        ignored. A listen that cannot be stored is left out without an error,
+        and the rest is stored: its song no longer exists, it started more
+        than 90 days ago, or one of its values is not as described.
+
+        400 only when the body is not a list of 1 to 100 listens; nothing is
+        stored then, and sending it again gives the same answer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [listens]
+              properties: { listens: { type: array, items: { $ref: "#/components/schemas/Listen" }, minItems: 1, maxItems: 100 } }
+      responses:
+        "204": { description: "Stored, apart from what was left out" }
+        "400": { $ref: "#/components/responses/Error" }
   /api/tracks/{id}/feedback:
     post:
       operationId: recordFeedback
@@ -1381,6 +1409,33 @@ components:
             ideal_crossfade_seconds: { type: number, format: double }
             intro_start_seconds: { type: number, format: double }
             outro_end_seconds: { type: number, format: double }
+    Listen:
+      type: object
+      description: One time a song was played. A song on repeat is a new listen each time
+      required: [id, track_id, started_at, seconds_heard, end_reason, from_type]
+      properties:
+        id: { type: string, description: "A random UUID the client makes for this listen" }
+        track_id: { type: string }
+        started_at: { type: string, format: date-time, description: "When it started. A time in the future is stored as now" }
+        seconds_heard: { type: number, format: double, minimum: 0, maximum: 86400, description: "Time spent playing: pauses and parts jumped over do not count" }
+        end_reason:
+          type: string
+          enum: [finished, next, previous, removed, replaced, stopped]
+          description: |
+            `finished`: played to its end, also into a crossfade.
+            `next`, `previous`: the user went to another song.
+            `removed`: the user banned or hid it.
+            `replaced`: something else was started.
+            `stopped`: playback ended.
+        from_type:
+          type: string
+          pattern: "^[a-z0-9_]{1,32}$"
+          description: |
+            What it was played from: `station`, `release`, `playlist`,
+            `personal_playlist`, `artist`, `liked`, `library`, `search`,
+            `queued` or `similar`. Plain text, because later versions add
+            types; one the server does not know is stored as it is.
+        from_id: { type: [string, "null"], description: "The id of that station, release, playlist or artist, if it has one. The listen is stored without it when it is not a UUID, or names a station the user may not see" }
     HistoryEntry:
       type: object
       required: [track_id, title, played_at]

@@ -1,7 +1,7 @@
 // Package listening records what each user hears and how they react to it:
-// listening history, likes and bans, and songs hidden on a station.
+// listening history, listens, likes and bans, and songs hidden on a station.
 //
-// It is the only writer of listening_history, track_feedback and
+// It is the only writer of listening_history, listens, track_feedback and
 // station_hidden_tracks (ADR 0005). Other packages, such as the station
 // queue, may read those tables in SQL.
 package listening
