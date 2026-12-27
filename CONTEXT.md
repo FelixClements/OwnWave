@@ -36,6 +36,24 @@ _Avoid_: artist radio, artist mix, seed station
 A library song that sounds like the artist's songs but does not credit the artist.
 _Avoid_: library pick (that is a playlist's), recommendation, related song
 
+### Playback
+
+**Queue**:
+The songs a device plays one after another: first the queued songs, then the rest of the source. Each device has its own.
+_Avoid_: up next (that is the part still to come), playlist
+
+**Source** (of the queue):
+What the user started: a station, or a list. The player shows its name.
+_Avoid_: context, origin, outside source (that gives genres)
+
+**List**:
+Songs in a fixed order with an end, such as a playlist, an artist's songs or the liked songs. It stops after its last song, unlike a station.
+_Avoid_: collection, playlist (that is one kind of list)
+
+**Queued song**:
+A song the user put in the queue. It plays before the source goes on, and stays when another source is started.
+_Avoid_: up next, manual queue
+
 ### Listening
 
 **Listen**:

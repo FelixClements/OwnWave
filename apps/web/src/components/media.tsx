@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
 import { Ban, EyeOff, Heart, Sparkle } from 'lucide-react';
-import type { CreditedArtist, Playlist, QueueTrack, Station } from '@/api/types';
+import type { CreditedArtist, Playlist, QueueTrack, Station, Track } from '@/api/types';
 import { FALLBACK, imageColor, nameColor, rgb, type Rgb } from '@/lib/color';
 import { formatDuration, plural } from '@/lib/format';
 import { useGenreNames } from '@/lib/queries';
@@ -145,12 +145,12 @@ export function TrackList({
   empty,
   onHide,
 }: {
-  tracks: readonly QueueTrack[];
+  tracks: readonly (Track & Pick<QueueTrack, 'similar'>)[];
   startIndex?: number;
   showActions?: boolean;
   empty?: ReactNode;
   /** Offers "Not in this station" on each row. */
-  onHide?: (track: QueueTrack) => void;
+  onHide?: (track: Track) => void;
 }) {
   const player = usePlayer();
   if (!tracks.length) return <>{empty}</>;
@@ -172,6 +172,7 @@ export function TrackList({
             <div
               role="row"
               key={`${t.id}-${i}`}
+              aria-current={current || undefined}
               className={clsx(
                 'group grid grid-cols-[2rem_1fr_auto] items-center gap-4 rounded-md px-4 py-2 hover:bg-raised/70 md:grid-cols-[2rem_minmax(0,4fr)_minmax(0,3fr)_5rem_auto]',
                 current && 'bg-raised/50',
@@ -204,8 +205,8 @@ export function TrackList({
               <span role="cell" className="flex items-center gap-0.5">
                 {showActions && (
                   <>
-                    <IconButton label={player.liked(t.id) ? `Unlike ${t.title}` : `Like ${t.title}`} active={player.liked(t.id)} size="sm" onClick={() => player.like(t)}>
-                      <Heart className="h-4 w-4" fill={player.liked(t.id) ? 'currentColor' : 'none'} />
+                    <IconButton label={player.liked(t) ? `Unlike ${t.title}` : `Like ${t.title}`} active={player.liked(t)} size="sm" onClick={() => player.like(t)}>
+                      <Heart className="h-4 w-4" fill={player.liked(t) ? 'currentColor' : 'none'} />
                     </IconButton>
                     {onHide && (
                       <IconButton

@@ -6,6 +6,7 @@ import { formatDuration } from '@/lib/format';
 import { QUALITY_LABELS, streamQuality, updateSettings, useSettings } from '@/lib/settings';
 import { rgb } from '@/lib/color';
 import { coverUrl, usePlaybackTime, usePlayer } from '@/player/PlayerProvider';
+import type { Source } from '@/player/source';
 import { ArtistLinks, useArtColor } from './media';
 import { Art, IconButton, PauseGlyph, PlayGlyph } from './ui';
 
@@ -41,7 +42,7 @@ function Seek({ compact }: { compact?: boolean }) {
 
 function Controls({ big }: { big?: boolean }) {
   const p = usePlayer();
-  const disabled = !p.track && !p.station;
+  const disabled = !p.track && !p.source;
   return (
     <div className={clsx('flex items-center justify-center', big ? 'gap-8' : 'gap-4')}>
       <IconButton label="Previous" onClick={p.previous} disabled={!p.track}>
@@ -82,7 +83,7 @@ function Volume() {
 function LikeButton({ size = 'md' }: { size?: 'sm' | 'md' }) {
   const p = usePlayer();
   if (!p.track) return null;
-  const liked = p.liked(p.track.id);
+  const liked = p.liked(p.track);
   return (
     <IconButton label={liked ? 'Unlike' : 'Like'} active={liked} size={size === 'sm' ? 'sm' : 'md'} onClick={() => p.track && p.like(p.track)}>
       <Heart className="h-[18px] w-[18px]" fill={liked ? 'currentColor' : 'none'} />
@@ -114,7 +115,7 @@ export function PlayerBar() {
               <LikeButton />
             </>
           ) : (
-            <div className="text-sm text-muted">{p.loading ? 'Loading station…' : (p.error ?? 'Pick a station to start listening')}</div>
+            <div className="text-sm text-muted">{p.error?.message ?? (p.station ? 'Loading station…' : p.source ? 'Loading songs…' : 'Pick a station or a song to start listening')}</div>
           )}
         </div>
         <div className="flex flex-col items-center gap-1">
@@ -122,9 +123,9 @@ export function PlayerBar() {
           <Seek />
         </div>
         <div className="flex items-center justify-end gap-2">
-          {p.station && (
-            <Link to={`/station/${p.station.id}`} className="hidden max-w-[10rem] truncate text-[12px] text-muted hover:text-ink lg:block">
-              {p.station.name}
+          {p.source && (
+            <Link to={p.source.href} className="hidden max-w-[10rem] truncate text-[12px] text-muted hover:text-ink lg:block">
+              {p.source.name}
             </Link>
           )}
           <span className="hidden rounded border border-line px-1.5 py-0.5 text-[10px] font-semibold uppercase text-muted xl:inline" title={QUALITY_LABELS[streamQuality(s)]}>
@@ -173,6 +174,15 @@ function MiniProgress() {
   );
 }
 
+const PLAYING_FROM: Record<Source['type'], string> = {
+  station: 'Playing from station',
+  artist: 'Playing from artist',
+  playlist: 'Playing from playlist',
+  liked: 'Playing from your library',
+  library: 'Playing from your library',
+  search: 'Playing from search',
+};
+
 /** Full-screen now playing with the up-next queue. */
 export function NowPlaying() {
   const p = usePlayer();
@@ -200,8 +210,14 @@ export function NowPlaying() {
           <ChevronDown className="h-6 w-6" />
         </IconButton>
         <div className="min-w-0 text-center">
-          <div className="text-[11px] uppercase tracking-widest text-ink/70">Playing from station</div>
-          <div className="truncate text-sm font-bold">{p.station?.name}</div>
+          {p.source && (
+            <>
+              <div className="text-[11px] uppercase tracking-widest text-ink/70">{PLAYING_FROM[p.source.type]}</div>
+              <Link to={p.source.href} onClick={() => p.setExpanded(false)} className="block truncate text-sm font-bold hover:underline">
+                {p.source.name}
+              </Link>
+            </>
+          )}
         </div>
         <span className="w-9" />
       </div>
@@ -216,9 +232,11 @@ export function NowPlaying() {
                 {t.album && ` · ${t.album}`}
               </p>
             </div>
-            <IconButton label={`Not in this station: ${t.title}`} onClick={() => p.hide(t)}>
-              <EyeOff className="h-5 w-5" />
-            </IconButton>
+            {t.from.type === 'station' && (
+              <IconButton label={`Not in this station: ${t.title}`} onClick={() => p.hide(t)}>
+                <EyeOff className="h-5 w-5" />
+              </IconButton>
+            )}
             <IconButton label={`Never play ${t.title}`} onClick={() => p.ban(t)}>
               <Ban className="h-5 w-5" />
             </IconButton>
@@ -233,7 +251,7 @@ export function NowPlaying() {
         </div>
         <div className="min-w-0 self-stretch rounded-xl bg-black/25 p-4 md:max-h-[75vh] md:overflow-y-auto">
           <h3 className="mb-3 font-bold">Up next</h3>
-          {p.upcoming.length === 0 && <p className="text-sm text-muted">More tracks load as you listen.</p>}
+          {p.upcoming.length === 0 && <p className="text-sm text-muted">{p.more ? 'More tracks load as you listen.' : 'This is the last song.'}</p>}
           <ol className="space-y-1">
             {p.upcoming.slice(0, 30).map((u, i) => (
               <li key={`${u.id}-${i}`} className="flex items-center gap-3 rounded-md p-2 hover:bg-white/5">

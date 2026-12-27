@@ -100,7 +100,7 @@ Android Auto loads artwork itself and cannot send the Bearer header, so the Andr
 
 Status: implemented on branch `phase4/web-ui`, stacked on Phase 3. `apps/t3-web-frontend` is deleted. react-router is used instead of TanStack Router (simpler code-based routing). The API client is typed from `openapi.yaml` (openapi-typescript + openapi-fetch); CI fails when it is out of date. The CSP no longer allows inline scripts.
 
-Player: two audio elements (the next track preloads, which also warms the server's transcode cache), optional crossfade, Media Session controls, plays counted after 30 s or half the track, quality picked per connection (Wi-Fi vs mobile data where the browser reports it).
+Player: two audio elements (the next track preloads, which also warms the server's transcode cache), optional crossfade, Media Session controls, plays counted after 30 s or half the track, quality picked per connection (Wi-Fi vs mobile data where the browser reports it). Since 2026-12-27 it plays lists of songs as well as stations, see [ADR 0010](../adr/0010-playback-queue.md).
 
 Spotify-inspired, dark-first, responsive:
 

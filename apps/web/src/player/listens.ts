@@ -2,8 +2,12 @@ import type { Listen } from '@/api/types';
 
 export type EndReason = Listen['end_reason'];
 
-/** What a song is played from: a `from_type` of the API, and its id if it has one. */
-export type PlayedFrom = { type: string; id?: string };
+/**
+ * What a song is played from: a `from_type` of the API, and its id if it has
+ * one. The server stores a type it does not know as it is, so they are listed
+ * here.
+ */
+export type PlayedFrom = { type: 'station' | 'playlist' | 'artist' | 'liked' | 'library' | 'search'; id?: string };
 
 /**
  * Turns what the player does into listens: one per time a song was played,

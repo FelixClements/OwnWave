@@ -6,6 +6,9 @@ import type { EndReason } from './listens';
  * transcode cache), so tracks start without a gap. With a crossfade set,
  * the next track starts that many seconds before the current one ends and
  * the volumes cross.
+ *
+ * The queue comes from a station, which never ends, or from a list, which
+ * stops after its last song (ADR 0010).
  */
 
 export type EngineTrack = { id: string; duration_seconds?: number };
@@ -34,7 +37,7 @@ export type EngineEvents<T> = {
   onSound?: (on: boolean) => void;
   onPlaying?: (playing: boolean) => void;
   onTime?: (position: number, duration: number) => void;
-  /** Fewer than LOOKAHEAD tracks are left: append more. */
+  /** LOOKAHEAD tracks or fewer are left: append more, or add more of a list. */
   onNeedMore?: () => void;
   onError?: (track: T, error: unknown) => void;
 };
@@ -46,10 +49,19 @@ const RAMP_STEP_MS = 50;
 const RECENT_SKIP = 50;
 /** previous() restarts the track instead when it has played this long. */
 const RESTART_AFTER = 3;
+/**
+ * In a list the next track is preloaded once the current one has played this
+ * long, so that clicking through songs costs one stream request each.
+ */
+const PRELOAD_AFTER = 3;
+/** A list stops when this many tracks in a row cannot be played. */
+const GIVE_UP_AFTER = 3;
 
 export class PlayerEngine<T extends EngineTrack> {
   private queue: T[] = [];
   private index = -1;
+  /** Set while a list plays, not a station: whether it has tracks that are not in the queue yet. */
+  private list: { more: boolean } | null = null;
   private active: AudioLike;
   private standby: AudioLike;
   private standbyFor = -1; // queue index loaded in standby
@@ -59,6 +71,8 @@ export class PlayerEngine<T extends EngineTrack> {
   private askedMore = false;
   /** Tracks that failed since a track last played. */
   private failed = new Set<string>();
+  /** The current track of a list could not be played, and play() has to load it again. */
+  private stuck = false;
   private wantPlaying = false;
   private sound = false;
   private readonly detach: (() => void)[] = [];
@@ -85,6 +99,12 @@ export class PlayerEngine<T extends EngineTrack> {
         if (t) {
           this.failed.add(t.id);
           this.events.onError?.(t, new Error('playback error'));
+        }
+        if (this.list && (!this.wantPlaying || this.failed.size >= GIVE_UP_AFTER)) {
+          this.leave('stopped');
+          this.pause();
+          this.stuck = true;
+          return;
         }
         this.advance('stopped');
       });
@@ -123,11 +143,20 @@ export class PlayerEngine<T extends EngineTrack> {
     return this.sound && !this.active.paused;
   }
 
-  /** Replaces the queue and starts at index. */
-  load(tracks: T[], index = 0, autoplay = true) {
+  /** Whether a list has played all that is in the queue, and more of it is to come. */
+  get waiting(): boolean {
+    return !!this.list?.more && this.index >= this.queue.length;
+  }
+
+  /**
+   * Replaces the queue and starts at index. With `list` the tracks are a list:
+   * `more` says whether add() brings more of it. Without, they are a station.
+   */
+  load(tracks: T[], index = 0, autoplay = true, list: { more: boolean } | null = null) {
     this.stopFade();
     this.leave('replaced');
     this.queue = [...tracks];
+    this.list = list && { more: list.more };
     this.askedMore = false;
     this.failed.clear();
     this.standbyFor = -1;
@@ -136,7 +165,23 @@ export class PlayerEngine<T extends EngineTrack> {
   }
 
   /**
-   * Adds the server's next page to the end, without the tracks still queued
+   * Adds the next tracks of a list to the end, as they are. When loading them
+   * failed, `add([], true)`: that is tried again at the next track, or when
+   * the user presses play at the end of what is loaded.
+   */
+  add(tracks: T[], more: boolean) {
+    const waiting = this.waiting;
+    this.queue.push(...tracks);
+    this.list = { more };
+    this.askedMore = false;
+    if (!waiting) this.preloadNext();
+    else if (this.index < this.queue.length) this.start(this.index, this.wantPlaying);
+    else if (more) this.pause();
+    else this.finish();
+  }
+
+  /**
+   * Adds a station's next page to the end, without the tracks still queued
    * and the last RECENT_SKIP played. When that leaves nothing, the station is
    * small and plays again. Tracks that failed wait until another one plays,
    * so a station that cannot play at all ends instead of asking forever.
@@ -172,13 +217,19 @@ export class PlayerEngine<T extends EngineTrack> {
     return round;
   }
 
-  /** Drops a track (e.g. banned), wherever it is still to come. Removing the current one skips it. */
+  /**
+   * Drops a track (e.g. banned), wherever it is still to come, and in a list
+   * also where it was: a list can start again. Removing the current one skips it.
+   */
   remove(id: string) {
     const current = this.current?.id === id;
     const next = this.queue[this.index + 1];
-    const keep = this.queue.filter((t, k) => k < this.index || t.id !== id);
+    const preloaded = this.standbyFor === this.index + 1;
+    const stays = (t: T, k: number) => t.id !== id || (!this.list && k < this.index);
+    const keep = this.queue.filter(stays);
     if (keep.length === this.queue.length) return;
     if (current) this.leave('removed');
+    this.index = this.queue.slice(0, this.index).filter(stays).length;
     this.queue = keep;
     if (current) {
       this.standbyFor = -1;
@@ -186,12 +237,23 @@ export class PlayerEngine<T extends EngineTrack> {
       return;
     }
     // The preloaded track is always the next one.
-    if (this.queue[this.index + 1] !== next) this.standbyFor = -1;
+    this.standbyFor = preloaded && this.queue[this.index + 1] === next ? this.index + 1 : -1;
     this.preloadNext();
   }
 
   play() {
+    if (this.waiting) {
+      this.wantPlaying = true;
+      this.events.onPlaying?.(true);
+      this.events.onNeedMore?.();
+      return;
+    }
     if (!this.current) return;
+    if (this.stuck) {
+      this.failed.clear();
+      this.start(this.index, true);
+      return;
+    }
     this.wantPlaying = true;
     void Promise.resolve(this.active.play()).catch((e) => this.handlePlayError(e));
     this.events.onPlaying?.(true);
@@ -215,7 +277,7 @@ export class PlayerEngine<T extends EngineTrack> {
   }
 
   previous() {
-    if (this.position > RESTART_AFTER || this.index <= 0) {
+    if (!this.waiting && (this.position > RESTART_AFTER || this.index <= 0)) {
       this.seek(0);
       return;
     }
@@ -254,9 +316,18 @@ export class PlayerEngine<T extends EngineTrack> {
   }
 
   private start(index: number, autoplay: boolean) {
+    this.stuck = false;
     if (index >= this.queue.length) {
+      if (this.list && !this.list.more) {
+        this.finish();
+        return;
+      }
       this.index = this.queue.length;
       this.wantPlaying = autoplay;
+      if (this.list) {
+        this.active.pause();
+        this.events.onPlaying?.(autoplay);
+      }
       this.events.onNeedMore?.();
       return;
     }
@@ -275,6 +346,19 @@ export class PlayerEngine<T extends EngineTrack> {
     if (autoplay) this.play();
     this.preloadNext();
     this.checkMore();
+  }
+
+  /** The list is over: back to its first track, which waits for play(). */
+  private finish() {
+    this.wantPlaying = false;
+    this.standbyFor = -1;
+    if (this.queue.length) {
+      this.start(0, false);
+    } else {
+      this.index = -1;
+      this.active.pause();
+    }
+    this.events.onPlaying?.(false);
   }
 
   private swap() {
@@ -298,9 +382,11 @@ export class PlayerEngine<T extends EngineTrack> {
     this.events.onSound?.(on);
   }
 
-  private preloadNext() {
+  /** `now`: also when a list's track has only just started. */
+  private preloadNext(now = false) {
     const n = this.index + 1;
     if (n >= this.queue.length || this.standbyFor === n || this.fading) return;
+    if (this.list && !now && this.position < PRELOAD_AFTER) return;
     this.standby.pause();
     this.standby.src = this.urlFor(this.queue[n]);
     this.standby.load();
@@ -308,6 +394,7 @@ export class PlayerEngine<T extends EngineTrack> {
   }
 
   private checkMore() {
+    if (this.list && !this.list.more) return;
     if (!this.askedMore && this.queue.length - this.index - 1 <= LOOKAHEAD) {
       this.askedMore = true;
       this.events.onNeedMore?.();
@@ -319,6 +406,7 @@ export class PlayerEngine<T extends EngineTrack> {
     const dur = this.duration;
     if (pos > 0) this.failed.clear();
     this.events.onTime?.(pos, dur);
+    if (this.list) this.preloadNext();
     if (this.crossfade > 0 && !this.fading && dur > 0 && this.wantPlaying) {
       const n = this.index + 1;
       if (dur - pos <= this.crossfade && n < this.queue.length && dur > this.crossfade * 2) {
@@ -328,7 +416,7 @@ export class PlayerEngine<T extends EngineTrack> {
   }
 
   private startFade(n: number) {
-    if (this.standbyFor !== n) this.preloadNext();
+    if (this.standbyFor !== n) this.preloadNext(true);
     const from = this.active;
     const to = this.standby;
     const steps = Math.max(1, Math.round((this.crossfade * 1000) / RAMP_STEP_MS));

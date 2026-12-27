@@ -337,6 +337,241 @@ describe('PlayerEngine', () => {
     });
   });
 
+  describe('when a list plays', () => {
+    const active = (engine: PlayerEngine<T>) => (engine as unknown as { active: FakeAudio }).active;
+    const standby = (engine: PlayerEngine<T>) => (engine as unknown as { standby: FakeAudio }).standby;
+    const ids = (engine: PlayerEngine<T>) => engine.tracks.map((t) => t.id);
+    /** Every song that was requested, in order. */
+    function requesting() {
+      const requests: string[] = [];
+      const events = { onTrack: vi.fn(), onNeedMore: vi.fn(), onPlaying: vi.fn(), onError: vi.fn() };
+      const element = () =>
+        Object.defineProperty(new FakeAudio(), 'src', {
+          set(v: string) {
+            this.url = v;
+            if (v) requests.push(v);
+          },
+          get() {
+            return this.url ?? '';
+          },
+        });
+      return { requests, events, engine: new PlayerEngine<T>((t) => t.id, events, [element(), element()]) };
+    }
+
+    it('starts in the middle, and goes on from there', () => {
+      const { engine, events } = setup();
+      engine.load(tracks('1', '2', '3', '4'), 2, true, { more: false });
+      expect(engine.current?.id).toBe('3');
+      active(engine).emit('ended');
+      expect(engine.current?.id).toBe('4');
+      engine.previous();
+      engine.previous();
+      expect(engine.current?.id).toBe('2');
+      expect(events.onNeedMore).not.toHaveBeenCalled();
+    });
+
+    it.each(['ended', 'next'])('stops after its last song (%s), ready to start again', (how) => {
+      const { engine, events } = setup();
+      engine.load(tracks('1', '2'), 1, true, { more: false });
+      if (how === 'ended') active(engine).emit('ended');
+      else engine.next();
+      expect(engine.current?.id).toBe('1');
+      expect(engine.playing).toBe(false);
+      expect(active(engine).paused).toBe(true);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      expect(events.onTrack).toHaveBeenCalledTimes(2);
+      expect(events.onNeedMore).not.toHaveBeenCalled();
+      engine.play();
+      expect(active(engine).paused).toBe(false);
+      expect(active(engine).src).toBe('/api/stream/1');
+    });
+
+    it('does not fade out of its last song', () => {
+      const { engine } = setup();
+      engine.setCrossfade(4);
+      engine.load(tracks('1'), 0, true, { more: false });
+      active(engine).at(198);
+      expect(engine.playing).toBe(true);
+      expect(active(engine).volume).toBe(1);
+    });
+
+    it('takes more songs as they are, also ones it just played', () => {
+      const { engine, events } = setup();
+      engine.load(tracks('1', '2'), 0, true, { more: true });
+      expect(events.onNeedMore).toHaveBeenCalledTimes(1);
+      engine.add(tracks('1', '3', '1'), false);
+      expect(ids(engine)).toEqual(['1', '2', '1', '3', '1']);
+      for (let i = 0; i < 4; i++) engine.next();
+      expect(events.onNeedMore).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits at the end of what is loaded, then goes on', () => {
+      const { engine, events } = setup();
+      engine.load(tracks('1'), 0, true, { more: true });
+      const last = active(engine);
+      engine.next();
+      expect(engine.current).toBeNull();
+      expect(engine.waiting).toBe(true);
+      expect(last.paused).toBe(true);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(true);
+      engine.add(tracks('2'), false);
+      expect(engine.current?.id).toBe('2');
+      expect(active(engine).paused).toBe(false);
+      expect(engine.waiting).toBe(false);
+    });
+
+    it('ends when the last page turns out empty', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2'), 1, true, { more: true });
+      engine.next();
+      engine.add([], false);
+      expect(engine.current?.id).toBe('1');
+      expect(engine.playing).toBe(false);
+    });
+
+    it('asks for a page that failed once per song, and at the end when play is pressed', () => {
+      const { engine, events } = setup();
+      engine.load(tracks('1', '2', '3'), 0, true, { more: true });
+      engine.add([], true); // failed
+      expect(events.onNeedMore).toHaveBeenCalledTimes(1);
+      engine.next();
+      engine.add([], true);
+      engine.next();
+      engine.add([], true);
+      expect(events.onNeedMore).toHaveBeenCalledTimes(3);
+      engine.next();
+      expect(events.onNeedMore).toHaveBeenCalledTimes(4);
+      engine.add([], true);
+      expect(engine.waiting).toBe(true);
+      expect(engine.playing).toBe(false);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      expect(events.onNeedMore).toHaveBeenCalledTimes(4);
+      engine.toggle();
+      expect(events.onNeedMore).toHaveBeenCalledTimes(5);
+      engine.add(tracks('4'), true);
+      expect(engine.current?.id).toBe('4');
+      expect(active(engine).paused).toBe(false);
+    });
+
+    it('goes back to its last song from the wait for more', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2'), 1, true, { more: true });
+      active(engine).at(199);
+      active(engine).emit('ended');
+      engine.previous();
+      expect(engine.current?.id).toBe('2');
+    });
+
+    it('a banned song is gone for good, also from what was played', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3', '2', '4'), 2, true, { more: false });
+      active(engine).at(10);
+      expect(standby(engine).src).toBe('/api/stream/2');
+      engine.remove('2');
+      expect(ids(engine)).toEqual(['1', '3', '4']);
+      expect(engine.current?.id).toBe('3');
+      expect(standby(engine).src).toBe('/api/stream/4');
+      active(engine).emit('ended');
+      expect(engine.current?.id).toBe('4');
+      expect(active(engine).src).toBe('/api/stream/4');
+    });
+
+    it('keeps the preloaded song when an earlier one is banned', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3'), 1, true, { more: false });
+      active(engine).at(10);
+      const loads = standby(engine).loads;
+      engine.remove('1');
+      expect(standby(engine).loads).toBe(loads);
+      active(engine).emit('ended');
+      expect(engine.current?.id).toBe('3');
+      expect(active(engine).src).toBe('/api/stream/3');
+      expect(active(engine).paused).toBe(false);
+    });
+
+    it('banning the playing song goes on with the next, and the only one leaves nothing', () => {
+      const { engine, events } = setup();
+      engine.load(tracks('1', '2'), 0, true, { more: false });
+      engine.remove('1');
+      expect(engine.current?.id).toBe('2');
+      expect(engine.playing).toBe(true);
+      const sounding = active(engine);
+      engine.remove('2');
+      expect(engine.current).toBeNull();
+      expect(engine.waiting).toBe(false);
+      expect(engine.playing).toBe(false);
+      expect(sounding.paused).toBe(true);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      engine.play();
+      expect(engine.playing).toBe(false);
+    });
+
+    it('requests one song per click, and the next one once a song plays on', () => {
+      const { engine, requests } = requesting();
+      const list = tracks('1', '2', '3', '4', '5', '6');
+      for (const i of [0, 3, 1]) engine.load(list, i, true, { more: false });
+      engine.next();
+      expect(requests).toEqual(['1', '4', '2', '3']);
+      active(engine).at(1);
+      expect(requests).toHaveLength(4);
+      active(engine).at(5);
+      active(engine).at(6);
+      expect(requests).toEqual(['1', '4', '2', '3', '4']);
+    });
+
+    it('fades into the right song even when that one was not preloaded', () => {
+      const { engine } = setup();
+      engine.setCrossfade(1);
+      engine.load(tracks('9'), 0, true, { more: false });
+      engine.load(tracks('1', '2'), 0, true, { more: false });
+      active(engine).at(2, 2.5);
+      expect(engine.current?.id).toBe('2');
+      expect(active(engine).src).toBe('/api/stream/2');
+    });
+
+    it('stops when several songs in a row cannot be played, and play tries again', () => {
+      const { engine, requests, events } = requesting();
+      engine.load(tracks('1', '2', '3', '4', '5', '6'), 0, true, { more: true });
+      for (let i = 0; i < 20; i++) active(engine).emit('error');
+      expect(requests).toEqual(['1', '2', '3']);
+      expect(engine.current?.id).toBe('3');
+      expect(engine.playing).toBe(false);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      engine.play();
+      expect(requests).toEqual(['1', '2', '3', '3']);
+      expect(engine.playing).toBe(true);
+    });
+
+    it('does not run around a list in which nothing can be played', () => {
+      const { engine, requests } = requesting();
+      engine.load(tracks('1', '2'), 0, true, { more: false });
+      for (let i = 0; i < 20; i++) active(engine).emit('error');
+      expect(requests).toEqual(['1', '2', '1']);
+      expect(engine.playing).toBe(false);
+    });
+
+    it('skips one song that cannot be played', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5', '6', '7', '8'), 0, true, { more: false });
+      for (let i = 0; i < 3; i++) {
+        active(engine).emit('error');
+        active(engine).at(1);
+        engine.next();
+      }
+      expect(engine.current?.id).toBe('7');
+      expect(engine.playing).toBe(true);
+    });
+
+    it('a station after a list asks for more again and never ends', () => {
+      const { engine, events } = setup();
+      engine.load(tracks('1'), 0, true, { more: false });
+      engine.load(tracks('a', 'b'));
+      expect(events.onNeedMore).toHaveBeenCalledTimes(1);
+      engine.append(tracks('a', 'b'));
+      expect(engine.upcoming.map((t) => t.id)).toEqual(['b', 'a', 'b']);
+    });
+  });
+
   describe('listens', () => {
     it('ends a song that played out as finished, and one the user skipped as next', () => {
       const { engine, heard, hear, active } = listening();
@@ -473,6 +708,16 @@ describe('PlayerEngine', () => {
       engine.load(tracks('2'));
       engine.dispose();
       expect(heard).toEqual([['1', 200, 'finished']]);
+    });
+
+    it('a list that ended reports its last song once, and the first one only when it plays again', () => {
+      const { engine, heard, hear, active } = listening();
+      engine.load(tracks('1', '2'), 1, true, { more: false });
+      hear(200);
+      active().emit('ended');
+      expect(heard).toEqual([['2', 200, 'finished']]);
+      engine.dispose();
+      expect(heard).toHaveLength(1);
     });
 
     it('knows whether the current song makes a sound right now', () => {
