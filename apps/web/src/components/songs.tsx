@@ -28,7 +28,7 @@ export function useSongList(list: SongList, { only = false }: { only?: boolean }
 
   // Rows keep the same function, so they are only drawn again when they change.
   const press = (key: string) => {
-    if (active && key === row) player.toggle();
+    if (active && key === row && !player.over()) player.toggle();
     else if (only) void player.playList({ ...list, songs: list.songs.filter((s) => s.key === key) });
     else void player.playList(list, { from: key });
   };
@@ -151,12 +151,15 @@ export const NumberedSong = memo(function NumberedSong({ song, n, banned, ...sta
   );
 });
 
-/** Whether a list plays, and a button's press on it: play from the first song, pause or go on. */
+/**
+ * Whether a list plays, and a button's press on it: play from the first song,
+ * pause or go on. A list that is over starts as it is now: it may have more songs.
+ */
 export function useListPlay(list: SongList) {
   const player = usePlayer();
   // Also while a queued song plays: this list goes on after it.
   const active = !!player.track && player.current?.href === list.source.href;
-  return { active, playing: active && player.playing, onPlay: () => (active ? player.toggle() : void player.playList(list)) };
+  return { active, playing: active && player.playing, onPlay: () => (active && !player.over() ? player.toggle() : void player.playList(list)) };
 }
 
 /** Play and Shuffle for a whole list. `what` names it, as in "Play liked songs". */

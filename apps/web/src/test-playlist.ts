@@ -38,6 +38,10 @@ export class FakePlaylists {
     p.entries = change(p.entries);
     p.revision++;
   }
+  /** A file leaves the library, which writes nothing to the playlists it was on. */
+  forget(track: string) {
+    for (const p of this.all.values()) p.entries = p.entries.filter((e) => e.track !== track);
+  }
   drop(id: string) {
     this.all.delete(id);
   }
@@ -56,6 +60,12 @@ export class FakePlaylists {
     const p = this.of(id);
     const time = new Date(Date.UTC(2026, 11, 27) + p.used * 1000).toISOString();
     return { id, name: p.name, song_count: p.entries.length, duration_seconds: p.entries.length * 321, created_at: time, updated_at: time, last_used_at: time, version: `${p.revision}-${p.entries.length}` };
+  }
+  /** A server from before issue #187 does not say which version was there before a change. */
+  old = false;
+  private answer(id: string, previous_version?: string): PersonalPlaylist {
+    const now = this.meta(id);
+    return this.old ? now : { ...now, previous_version: previous_version ?? now.version };
   }
   private list = () => [...this.all.keys()].map((id) => this.meta(id)).sort((a, b) => b.last_used_at.localeCompare(a.last_used_at));
 
@@ -79,7 +89,11 @@ export class FakePlaylists {
         if (changes && lose) throw refused(502);
         return answer;
       };
-    const changed = (id: string) => (this.of(id).revision++, this.meta(id));
+    /** `more`: how many entries it has more. The version before follows from that, as on the server. */
+    const changed = (id: string, more = 0) => {
+      const p = this.of(id);
+      return this.answer(id, `${p.revision++}-${p.entries.length - more}`);
+    };
     return {
       'GET /api/personal-playlists': on(() => ({ playlists: this.list() }), false),
       'POST /api/personal-playlists': on((_id, { name }) => {
@@ -97,7 +111,7 @@ export class FakePlaylists {
       'PUT /api/personal-playlists/{id}': on((id, { name }) => {
         if (name.length > 100) throw refused(400);
         this.of(id).name = name.trim();
-        return this.meta(id);
+        return this.answer(id);
       }),
       'DELETE /api/personal-playlists/{id}': on((id) => {
         this.of(id);
@@ -120,7 +134,7 @@ export class FakePlaylists {
         const at = this.place(p.entries, body) ?? p.entries.length;
         p.entries.splice(at, 0, ...added.map((a) => ({ id: a.id, track: a.track_id })));
         if (added.length) p.used = ++this.clock;
-        return { playlist: added.length ? changed(id) : this.meta(id), added, already_there, missing };
+        return { playlist: added.length ? changed(id, added.length) : this.answer(id), added, already_there, missing };
       }),
       'POST /api/personal-playlists/{id}/entries/remove': on((id, { entry_ids }) => {
         const p = this.of(id);
@@ -131,8 +145,9 @@ export class FakePlaylists {
           if (before && entry_ids.includes(before.id)) removed.at(-1)!.track_ids.push(e.track);
           else removed.push({ track_ids: [e.track], ...(before ? { after: before.id } : { first: true }) });
         });
+        const count = p.entries.length;
         p.entries = p.entries.filter((e) => !entry_ids.includes(e.id));
-        return { playlist: removed.length ? changed(id) : this.meta(id), removed };
+        return { playlist: removed.length ? changed(id, p.entries.length - count) : this.answer(id), removed };
       }),
       'PUT /api/personal-playlists/{id}/entries/{entryId}/position': on((id, body, url) => {
         const p = this.of(id);

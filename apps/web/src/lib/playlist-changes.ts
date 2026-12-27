@@ -60,7 +60,12 @@ export type PlaylistView = {
   error: Error | null;
 };
 
-type Loaded = { playlist: PersonalPlaylist; songs: readonly PlaylistSong[] };
+type Loaded = {
+  playlist: PersonalPlaylist;
+  songs: readonly PlaylistSong[];
+  /** The songs are not those of this version: something happened that was not read yet. */
+  behind?: boolean;
+};
 
 type Change = {
   /** The entry it moves. A later move of it takes the place of one that still waits. */
@@ -69,8 +74,8 @@ type Change = {
   twice?: boolean;
   /** What shows until the server has answered. */
   show: (now: Loaded) => Loaded;
-  /** Asks the server. The result says how what was loaded has changed. */
-  send: () => Promise<{ playlist?: PersonalPlaylist; songs?: (songs: readonly PlaylistSong[], whole: boolean) => readonly PlaylistSong[]; result: unknown }>;
+  /** Asks the server. The result has the playlist of each answer, and says how what was loaded has changed. */
+  send: () => Promise<{ answers: PersonalPlaylist[]; songs?: (songs: readonly PlaylistSong[], whole: boolean) => readonly PlaylistSong[]; result: unknown }>;
   resolve: (result: never) => void;
   reject: (e: ChangeError) => void;
   promise: Promise<unknown>;
@@ -101,8 +106,9 @@ function putAt(songs: readonly PlaylistSong[], place: Place, put: readonly Playl
  * that is refused is left out, and the others stay.
  *
  * Another device can change the playlist too. Its version tells: it is
- * compared before the first of some changes and with each page, and when it
- * differs the playlist is read again.
+ * compared before the first of some changes, with each page, and with the one
+ * that the server had before each change. When it differs, the playlist is
+ * read again before anything else is asked.
  */
 export class PlaylistChanges {
   /** What the server had at its last answer. */
@@ -186,19 +192,19 @@ export class PlaylistChanges {
       send: async () => {
         const to = this.real(place);
         const all: AddResult = { added: [], already_there: [], missing: [] };
-        let playlist: PersonalPlaylist | undefined;
+        const answers: PersonalPlaylist[] = [];
         let next: Place = to;
         for (let i = 0; i < tracks.length; i += MAX_CHANGE) {
           try {
             const part = await this.requests.add({ track_ids: tracks.slice(i, i + MAX_CHANGE).map((t) => t.id), ...next, ...(again && { allow_duplicates: true }) });
-            playlist = part.playlist;
+            answers.push(part.playlist);
             all.added.push(...part.added);
             all.already_there.push(...part.already_there);
             all.missing.push(...part.missing);
             const last = part.added.at(-1);
             if (last) next = { after: last.id };
           } catch (e) {
-            if (!playlist) throw e;
+            if (!answers.length) throw e;
             // The part before it is on the playlist: the user has to know, and can undo it.
             all.stopped = this.reason(e, null);
             this.toCheck = true;
@@ -213,7 +219,7 @@ export class PlaylistChanges {
           this.ids.set(key, id);
           return { ...song, key: id };
         });
-        return { playlist, songs: (now, whole) => putAt(now, to, entries, whole) ?? now, result: all };
+        return { answers, songs: (now, whole) => putAt(now, to, entries, whole) ?? now, result: all };
       },
     });
   }
@@ -228,13 +234,13 @@ export class PlaylistChanges {
       show: ({ playlist, songs }) => ({ playlist: counted(playlist, songs.filter((s) => keys.includes(s.key)), -1), songs: left(songs) }),
       send: async () => {
         const removed: Run[] = [];
-        let playlist: PersonalPlaylist | undefined;
+        const answers: PersonalPlaylist[] = [];
         for (let i = 0; i < keys.length; i += MAX_CHANGE) {
           const part = await this.requests.remove(keys.slice(i, i + MAX_CHANGE));
-          playlist = part.playlist;
+          answers.push(part.playlist);
           removed.push(...part.removed);
         }
-        return { playlist, songs: left, result: removed };
+        return { answers, songs: left, result: removed };
       },
     });
   }
@@ -250,14 +256,14 @@ export class PlaylistChanges {
     return this.change<void>({
       moves: key,
       show: ({ playlist, songs }) => ({ playlist, songs: moved(songs) }),
-      send: async () => ({ playlist: await this.requests.move(key, this.real(place)), songs: moved, result: undefined }),
+      send: async () => ({ answers: [await this.requests.move(key, this.real(place))], songs: moved, result: undefined }),
     });
   }
 
   rename(name: string): Promise<void> {
     return this.change<void>({
       show: ({ playlist, songs }) => ({ playlist: { ...playlist, name }, songs }),
-      send: async () => ({ playlist: await this.requests.rename(name), result: undefined }),
+      send: async () => ({ answers: [await this.requests.rename(name)], result: undefined }),
     });
   }
 
@@ -270,7 +276,7 @@ export class PlaylistChanges {
           if (statusOf(e) !== 404) throw e;
         });
         this.isGone();
-        return { result: undefined };
+        return { answers: [], result: undefined };
       },
     });
   }
@@ -331,10 +337,18 @@ export class PlaylistChanges {
   private async send(change: Change) {
     this.sending = change;
     try {
-      const { playlist, songs, result } = await change.send();
+      const { answers, songs, result } = await change.send();
       if (this.ended) return;
       this.waiting.shift();
-      if (this.loaded && playlist) this.loaded = { playlist, songs: songs?.(this.loaded.songs, this.whole) ?? this.loaded.songs };
+      const playlist = answers.at(-1);
+      const { loaded } = this;
+      if (loaded && playlist) {
+        // Each answer has to go on from the version before it, or something else came in between.
+        const follows = answers.every(({ previous_version: before }, i) => !before || before === (answers[i - 1] ?? loaded.playlist).version);
+        const behind = loaded.behind || !follows;
+        this.loaded = { playlist, songs: songs?.(loaded.songs, this.whole) ?? loaded.songs, behind };
+        if (behind) this.toCheck = true;
+      }
       if (playlist) this.tell(playlist);
       change.resolve(result as never);
     } catch (e) {
@@ -383,6 +397,10 @@ export class PlaylistChanges {
     const { loaded } = this;
     if (!loaded) return null;
     try {
+      if (loaded.behind) {
+        await this.read(loaded.songs.length);
+        return null;
+      }
       const { playlist } = await this.requests.read(0, 1);
       if (this.ended) return null;
       const same = playlist.version === loaded.playlist.version;
@@ -407,11 +425,11 @@ export class PlaylistChanges {
   }
 
   private async readOn() {
-    const { songs, playlist } = this.loaded!;
+    const { songs, playlist, behind } = this.loaded!;
     try {
-      const page = await this.requests.read(songs.length, PAGE);
+      const page = behind ? null : await this.requests.read(songs.length, PAGE);
       if (this.ended) return;
-      if (page.playlist.version !== playlist.version) await this.read(songs.length + PAGE);
+      if (page?.playlist.version !== playlist.version) await this.read(songs.length + PAGE);
       else this.loaded = { playlist: page.playlist, songs: [...songs, ...page.entries.map(songOf)] };
     } catch (e) {
       if (statusOf(e) === 404 && !this.ended) this.isGone();

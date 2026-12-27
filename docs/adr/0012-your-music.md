@@ -75,6 +75,13 @@ change at the same time, while a library scan may be deleting its songs.
   stays, but there are fewer: no two states share both. So deleting a file need
   not write to the playlists it was on, which would make a scan wait for them.
   `updated_at` is only for changes by the user.
+- **The answer to a change also has the version just before it**
+  (`previous_version`), or the present one if nothing changed. A client that had
+  another version has missed something, even if it asked a moment ago. It is
+  worked out from the state after the change: one revision less, and the entries
+  after it without those it made and with those it removed. A scan can delete
+  entries while a change is on its way, and then the two differ, as they should.
+  Read at the start of the change, the version before would hide that.
 - **Reading** is by page, up to 200 songs by offset, like the other lists.
   Playlist and page come from one moment, so their version belongs to the page.
 - **Undo.** An addition answers with the new entries, which can be removed. A
@@ -101,6 +108,14 @@ move that numbers all entries again about 150 ms. Search takes 10 to 20 ms more.
 - **Before the first change of a burst the version is compared**, with a page of
   one entry. If another device changed the playlist, it is read again and the
   change is made to what is there now.
+- **Each answer is compared too.** If its `previous_version` is not the version
+  that was loaded, another device or a scan came in between, and the songs that
+  are loaded are not those of the new version. So the loaded part is read again
+  before the next change is sent, with the waiting changes still showing on top.
+  In an addition of several parts, each part has to follow on the one before.
+  If that reading fails, the client remembers that it is behind, and reads
+  before the next page or change. Without the field, from an older server, only
+  the check before a burst is left.
 - **A refused change is taken back, and a message says why.** After a refusal the
   version is compared too: a move that lost its neighbour shows what is there
   now, and a change without an answer (a 502, no network) may have been made.

@@ -71,6 +71,8 @@ type PlayerValue = NowPlaying & {
   /** Plays a list from its first song or from the row with this key, or all of it shuffled. */
   playList: (list: SongList, how?: { from?: string; shuffle?: boolean }) => Promise<void>;
   toggle: () => void;
+  /** Whether a list has ended and waits at its first song. A page then starts what it shows now, which may be more. */
+  over: () => boolean;
   next: () => void;
   previous: () => void;
   seek: (seconds: number) => void;
@@ -249,7 +251,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!s.changed || s.ended || !engineRef.current) return;
     s.changed = false;
     const run = loaded.current;
-    const { source, order, at, detour, queued, position } = engineRef.current.state;
+    const { source, order, at, detour, queued, position, over } = engineRef.current.state;
     if (!source.length && !detour) {
       saveQueue(userId, null);
       return;
@@ -270,6 +272,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         detour: detour && slimFrom(detour),
         queued: queued.map(slimFrom),
         position,
+        over: over || undefined,
         counted: counted.current,
         repeat: repeat.current,
       },
@@ -302,6 +305,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       detour: saved.detour && queuedSong(saved.detour, saved.detour.from),
       queued: saved.queued.map((s) => queuedSong(s, s.from)),
       position: saved.position,
+      over: saved.over,
       list: !run || run.list ? { more: !!run?.list?.more } : null,
     };
     repeat.current = saved.repeat;
@@ -596,6 +600,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playStation,
       playList,
       toggle: () => (engine?.current || engine?.waiting ? engine.toggle() : started.current?.start()),
+      over: () => !!engine?.over,
       next: () => engine?.next(),
       previous: () => engine?.previous(),
       seek: (s) => {

@@ -1971,6 +1971,7 @@ components:
         updated_at: { type: string, format: date-time, description: "When the user last changed its name or songs. Not moved when a file leaves the library: use version for that" }
         last_used_at: { type: string, format: date-time, description: "When songs were last added, or when it was made" }
         version: { type: string, description: "Differs whenever its songs or their order do, also after a file left the library. Only compare it: is it the same or not" }
+        previous_version: { type: string, description: "Only in the answer to a change: the version just before it, or the present one if nothing changed. If it is not the version the client had, its songs or their order had changed before, and the client reads the playlist again" }
     PersonalPlaylistName:
       type: object
       required: [name]

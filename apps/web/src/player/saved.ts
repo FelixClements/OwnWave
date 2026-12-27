@@ -21,6 +21,8 @@ export type SavedQueue = {
   detour: PlayerSong | null;
   queued: PlayerSong[];
   position: number;
+  /** The list has ended, and waits at its first song. */
+  over?: boolean;
   /** The playing song is in the history already. */
   counted: boolean;
   repeat: Repeat;

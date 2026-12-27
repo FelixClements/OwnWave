@@ -163,9 +163,12 @@ func TestPersonalPlaylists(t *testing.T) {
 		require.Equal(t, fields{"id": entries[i].id, "track_id": entries[i].track}, added[i])
 	}
 
+	before := alice.meta(path)
+	require.NotContains(t, before, "previous_version")
 	renamed := alice.do(http.StatusOK, http.MethodPut, path, fields{"name": "Summer"})
 	require.Equal(t, "Summer", renamed["name"])
 	require.Equal(t, 5.0, renamed["song_count"])
+	require.Equal(t, before["version"], renamed["previous_version"])
 
 	// The list has all a page needs, the one added to last first.
 	other := alice.newList("Other")

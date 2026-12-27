@@ -104,7 +104,7 @@ describe('personal playlists', () => {
   const shows = (ids: string[]) => waitFor(() => expect(shown()).toEqual(ids));
   const plain = (text?: string | null) => text?.replace(/[\u2068\u2069]/g, '');
   const message = () => plain(document.querySelector('[data-message]')?.textContent);
-  const says = (text: string | RegExp) => waitFor(() => expect(message()).toMatch(text instanceof RegExp ? text : new RegExp(`^${text.replace(/[.?+*()]/g, '\\$&')}$`)));
+  const says = (text: string | RegExp) => waitFor(() => (typeof text === 'string' ? expect(message()).toBe(text) : expect(message()).toMatch(text)));
   const undo = async () => user.click(await screen.findByRole('button', { name: 'Undo' }));
   const picker = async () => within(await screen.findByRole('dialog', { name: /to a playlist$/ }));
   /** "Add to playlist" in the menu of a song of the page. */
@@ -705,6 +705,44 @@ describe('personal playlists', () => {
       // Started from a row it is as the page shows it.
       await user.click(await button('Play Title d by Oxia'));
       expect(hear()).toEqual(['d', 'c']);
+    });
+
+    it('starts what the page shows when the list is over, and goes on with the old one when it is not', async () => {
+      mine.make('m1', 'Mix', ['a', 'b']);
+      server();
+      renderAt('/personal-playlist/m1');
+      await press('Play Mix');
+      const added = async (track: string) => {
+        act(() => mine.edit('m1', (l) => [...l, { id: `e-${track}`, track }]));
+        document.dispatchEvent(new Event('visibilitychange'));
+        await waitFor(() => expect(shown()).toContain(track));
+      };
+      await added('c');
+      await press('Pause Mix');
+      await press('Play Mix');
+      expect(hear()).toEqual(['a', 'b']);
+      // It is over and waits at its first song. The bar starts it again as it was.
+      await user.click(within(bar()).getByRole('button', { name: 'Play' }));
+      expect(hear()).toEqual(['a', 'b']);
+      await press('Play Mix');
+      expect(hear()).toEqual(['a', 'b', 'c']);
+      // The same by the row of that first song, by the card on another page, and after a reload.
+      await added('d');
+      await press('Play Title a by Oxia');
+      expect(hear()).toEqual(['a', 'b', 'c', 'd']);
+      await added('e');
+      await go('Playlists');
+      await press('Play Mix');
+      await waitFor(() => expect(now()).toBe('a'));
+      expect(hear()).toEqual(['a', 'b', 'c', 'd', 'e']);
+      window.dispatchEvent(new Event('pagehide'));
+      cleanup();
+      TestAudio.all = [];
+      mine.edit('m1', (l) => [...l, { id: 'e-f', track: 'f' }]);
+      renderAt('/personal-playlist/m1');
+      await shows(['a', 'b', 'c', 'd', 'e', 'f']);
+      await press('Play Mix');
+      expect(hear()).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
     });
 
     it('shuffles all of a long one, and plays all of it, also entries that are on it twice', async () => {

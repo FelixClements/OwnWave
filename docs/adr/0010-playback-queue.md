@@ -28,6 +28,9 @@ and an end.
 8. **After its last song a list goes back to its first song and waits there,
    paused.** Play starts the list again. A shuffled list goes back to the first
    song of its shuffled order, a search result to itself.
+   That is for the play button of the player. **Play on a page starts what the
+   page shows now**, because the list may have more songs than when it was
+   started. The Android app follows with issue #188.
 9. **Shuffle takes the whole list**, also the part the page has not loaded. It
    reads the list first, page by page, and then starts.
 10. **A list leaves out banned songs, unless the user picks one.** The picked
@@ -211,8 +214,8 @@ a screen and can be killed at any time.
 - Personal playlists (issue #187) are a list too, but one that the user changes
   while it plays. **What plays keeps the order it was started with**: a song that
   is moved, added or removed on the page is not moved, added or removed in the
-  player. Play goes on with that list, also when it is over and waits at its
-  first song. Shuffle, or a press on another song, starts what the page shows.
+  player. While the list plays or is paused part-way, Play goes on with it.
+  Shuffle, or a press on another song, starts what the page shows.
   The part that is not loaded yet is read by position when it is its turn.
   Changes there are heard. A song may be missed then, but no entry plays twice.
   If the playlist is deleted, the list ends after the songs that are loaded, and

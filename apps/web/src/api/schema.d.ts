@@ -2101,6 +2101,8 @@ export interface components {
             last_used_at: string;
             /** @description Differs whenever its songs or their order do, also after a file left the library. Only compare it: is it the same or not */
             version: string;
+            /** @description Only in the answer to a change: the version just before it, or the present one if nothing changed. If it is not the version the client had, its songs or their order had changed before, and the client reads the playlist again */
+            previous_version?: string;
         };
         PersonalPlaylistName: {
             /** @description 1 to 100 characters after spaces around it are taken off, without control characters. Two playlists may have the same name */

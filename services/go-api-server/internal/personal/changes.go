@@ -69,8 +69,13 @@ func lockEntries(ctx context.Context, tx pgx.Tx, id string) error {
 }
 
 // changed records a change to the entries and returns the playlist after it.
+// more is how many entries it made, or below zero how many it took away.
 // NOW() would be the time before the wait for the lock, so times could go back.
-func changed(ctx context.Context, tx pgx.Tx, userID, id string, used bool) (Playlist, error) {
+//
+// The version before is worked out from the state after. A scan can delete
+// entries at any moment of the change, and those are then missing in both:
+// had it been read when the change began, they would go unnoticed.
+func changed(ctx context.Context, tx pgx.Tx, userID, id string, used bool, more int) (Playlist, error) {
 	if _, err := tx.Exec(ctx, `
 		UPDATE personal_playlists SET revision = revision + 1, updated_at = clock_timestamp(),
 		       last_used_at = CASE WHEN $2 THEN clock_timestamp() ELSE last_used_at END
@@ -78,7 +83,9 @@ func changed(ctx context.Context, tx pgx.Tx, userID, id string, used bool) (Play
 	`, id, used); err != nil {
 		return Playlist{}, err
 	}
-	return playlist(ctx, tx, userID, id)
+	p, err := playlist(ctx, tx, userID, id)
+	p.PreviousVersion = versionOf(p.revision-1, p.SongCount-more)
+	return p, err
 }
 
 // Place is where entries go: behind another entry, or first.
@@ -181,13 +188,13 @@ func (s *Service) Add(ctx context.Context, userID, id string, req AddRequest) (A
 			}
 		}
 		if len(out.Added) == 0 {
-			out.Playlist, err = playlist(ctx, tx, userID, id)
+			out.Playlist, err = unchanged(ctx, tx, userID, id)
 			return err
 		}
 		if err := insert(ctx, tx, id, req.Place, out.Added); err != nil {
 			return err
 		}
-		out.Playlist, err = changed(ctx, tx, userID, id, true)
+		out.Playlist, err = changed(ctx, tx, userID, id, true, len(out.Added))
 		return err
 	})
 	return out, err
@@ -366,6 +373,7 @@ func (s *Service) Remove(ctx context.Context, userID, id string, entryIDs []stri
 		if err != nil {
 			return err
 		}
+		removed := 0
 		var entryID, trackID, previous, last string
 		if _, err := pgx.ForEachRow(rows, []any{&entryID, &trackID, &previous}, func() error {
 			if last == "" || previous != last {
@@ -374,12 +382,13 @@ func (s *Service) Remove(ctx context.Context, userID, id string, entryIDs []stri
 			run := &out.Removed[len(out.Removed)-1]
 			run.TrackIDs = append(run.TrackIDs, trackID)
 			last = entryID
+			removed++
 			return nil
 		}); err != nil {
 			return err
 		}
 		if len(out.Removed) == 0 {
-			out.Playlist, err = playlist(ctx, tx, userID, id)
+			out.Playlist, err = unchanged(ctx, tx, userID, id)
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -387,7 +396,7 @@ func (s *Service) Remove(ctx context.Context, userID, id string, entryIDs []stri
 		`, id, entryIDs); err != nil {
 			return err
 		}
-		out.Playlist, err = changed(ctx, tx, userID, id, false)
+		out.Playlist, err = changed(ctx, tx, userID, id, false, -removed)
 		return err
 	})
 	return out, err
@@ -428,7 +437,7 @@ func (s *Service) Move(ctx context.Context, userID, id, entryID string, to Place
 			return err
 		}
 		if previous == to.After {
-			p, err = playlist(ctx, tx, userID, id)
+			p, err = unchanged(ctx, tx, userID, id)
 			return err
 		}
 		positions, err := makeRoom(ctx, tx, id, to, 1)
@@ -438,7 +447,7 @@ func (s *Service) Move(ctx context.Context, userID, id, entryID string, to Place
 		if _, err := tx.Exec(ctx, `UPDATE personal_playlist_entries SET position = $2 WHERE id = $1::uuid`, entryID, positions[0]); err != nil {
 			return err
 		}
-		p, err = changed(ctx, tx, userID, id, false)
+		p, err = changed(ctx, tx, userID, id, false, 0)
 		return err
 	})
 	return p, err

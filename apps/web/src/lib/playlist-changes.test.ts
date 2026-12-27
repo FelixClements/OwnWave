@@ -228,6 +228,130 @@ describe('changes to a personal playlist', () => {
     });
   });
 
+  describe('what another device does between the check and the answer', () => {
+    /** Runs once, just before the server makes the change with this number. */
+    const justBefore = (n: number, other: () => void) => {
+      let count = 0;
+      server.before = (kind) => void (kind === 'change' && ++count === n && other());
+    };
+    const upToDate = (list: PlaylistChanges) =>
+      vi.waitFor(() => {
+        expect(list.view.songs.map((s) => s.key)).toEqual(server.entries('m1'));
+        expect(list.view.playlist?.song_count).toBe(server.entries('m1').length);
+      });
+    const inFront = () => server.edit('m1', (l) => [{ id: 'other', track: 'x' }, ...l]);
+
+    it.each([
+      ['a song in front', inFront],
+      ['another order of the same songs', () => server.edit('m1', (l) => [l[2], l[0], l[1], l[3]])],
+      ['a file that was deleted', () => server.forget('c')],
+    ])('shows after a move: %s', async (_what, other) => {
+      server.make('m1', 'Mix', ['a', 'b', 'c', 'd']);
+      const list = await opened();
+      justBefore(1, other);
+      await list.move('e1', { after: 'e4' });
+      await upToDate(list);
+      expect(server.tracks('m1').at(-1)).toBe('a');
+    });
+
+    it('shows after an addition, a removal and a new name', async () => {
+      server.make('m1', 'Mix', ['a', 'b', 'c']);
+      const list = await opened();
+      for (const change of [() => list.add([song('y')]), () => list.remove(['e2']), () => list.rename('Other')]) {
+        justBefore(1, () => server.edit('m1', (l) => [...l.slice(1), l[0]]));
+        await change();
+        await upToDate(list);
+      }
+    });
+
+    it.each([1, 2, 3])('is read before the next of three moves is sent (%i)', async (n) => {
+      server.make('m1', 'Mix', ['a', 'b', 'c', 'd', 'e']);
+      const list = await opened();
+      const orders: string[] = [];
+      list.subscribe(() => orders.push(shown(list).join('')));
+      justBefore(n, inFront);
+      await Promise.all([list.move('e1', { after: 'e2' }), list.move('e4', { first: true }), list.move('e3', { after: 'e5' })]);
+      await upToDate(list);
+      // The third move is the last of all: the other song is in front of "d" only when it came after it.
+      expect(server.tracks('m1')).toEqual(n === 3 ? ['x', 'd', 'b', 'a', 'e', 'c'] : ['d', 'x', 'b', 'a', 'e', 'c']);
+      // What the user did stays in place while that is read.
+      expect([...new Set(orders)].map((o) => o.replace('x', '')).filter((o, i, all) => o !== all[i - 1])).toEqual(['bacde', 'dbace', 'dbaec']);
+      const order = calls.map((c) => (c.method === 'GET' ? c.search : c.method));
+      const nth = order.flatMap((c, i) => (c === 'PUT' ? [i] : []))[n - 1];
+      expect(order[nth + 1]).toBe('?limit=200&offset=0');
+    });
+
+    it('is read once, and not at all when there was nothing', async () => {
+      server.make('m1', 'Mix', ['a', 'b', 'c']);
+      const list = await opened();
+      await Promise.all([list.move('e1', { after: 'e2' }), list.add([song('y'), song('a')]), list.remove(['e2']), list.add([song('y')]), list.remove(['e2']), list.rename('Other'), list.add(many(1500).map((id) => song(id)))]);
+      expect(reads()).toEqual(['?limit=200&offset=0', '?limit=1&offset=0']);
+      justBefore(1, inFront);
+      await list.move('e3', { first: true });
+      await upToDate(list);
+      expect(reads().slice(2, 4)).toEqual(['?limit=1&offset=0', '?limit=200&offset=0']);
+      expect(reads().filter((r) => r.endsWith('&offset=0'))).toHaveLength(4);
+    });
+
+    it('shows after an addition of more than 1000 songs, between two parts', async () => {
+      server.make('m1', 'Mix', ['a', 'z']);
+      const list = await opened();
+      justBefore(2, () => server.edit('m1', (l) => [{ id: 'other', track: 'x' }, ...l]));
+      await list.add(many(1500).map((id) => song(id)));
+      await upToDate(list);
+      expect(shown(list)[0]).toBe('x');
+    });
+
+    it('shows after an undo, which puts the song back at once', async () => {
+      server.make('m1', 'Mix', ['a', 'b', 'c']);
+      const list = await opened();
+      const [run] = await list.remove(['e2']);
+      const orders: string[] = [];
+      list.subscribe(() => orders.push(shown(list).join('')));
+      justBefore(1, inFront);
+      await list.add([song('b')], { place: run, again: true });
+      await upToDate(list);
+      expect(shown(list)).toEqual(['x', 'a', 'b', 'c']);
+      expect([...new Set(orders)]).toEqual(['abc', 'xabc']);
+    });
+
+    it('never makes a page bring a song twice', async () => {
+      server.make('m1', 'Mix', many(450));
+      const list = await opened();
+      justBefore(1, inFront);
+      await list.move('e1', { after: 'e3' });
+      list.loadMore();
+      await vi.waitFor(() => expect(shown(list).length).toBeGreaterThanOrEqual(400));
+      expect(shown(list)).toEqual(server.tracks('m1').slice(0, shown(list).length));
+    });
+
+    it('is found out later when it cannot be read now', async () => {
+      server.make('m1', 'Mix', many(450));
+      const list = await opened();
+      server.before = (kind) => {
+        if (kind === 'read' && sent().length) throw 500;
+        if (kind === 'change' && sent().length === 1) inFront();
+      };
+      await list.move('e1', { after: 'e3' });
+      await new Promise((r) => setTimeout(r, 5));
+      expect(shown(list).slice(0, 3)).toEqual(['t1', 't2', 't0']); // what the user did stays
+      await list.move('e1', { after: 'e2' }); // this one follows on the last, but the song in front is still missing
+      server.before = () => {};
+      list.loadMore();
+      await vi.waitFor(() => expect(shown(list)[0]).toBe('x'));
+      expect(shown(list)).toEqual(server.tracks('m1').slice(0, shown(list).length));
+    });
+
+    it('is nothing to read for when the server does not say what was before', async () => {
+      server.old = true;
+      server.make('m1', 'Mix', ['a', 'b', 'c']);
+      const list = await opened();
+      await list.move('e1', { after: 'e3' });
+      expect(shown(list)).toEqual(['b', 'c', 'a']);
+      expect(reads()).toEqual(['?limit=200&offset=0', '?limit=1&offset=0']);
+    });
+  });
+
   describe('a long playlist', () => {
     it('is read by the page, and changes on the way keep the pages in step', async () => {
       server.make('m1', 'Mix', many(450));
