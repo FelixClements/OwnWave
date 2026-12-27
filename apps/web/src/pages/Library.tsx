@@ -1,132 +1,198 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import clsx from 'clsx';
 import { Ban, Heart, History, Library as LibraryIcon, Search } from 'lucide-react';
-import type { Track } from '@/api/types';
+import { useSearchText } from '@/lib/debounce';
 import { formatDuration, timeAgo } from '@/lib/format';
-import { useFeedback, useFeedbackList, useHistory, useTracks } from '@/lib/queries';
-import { coverUrl } from '@/player/PlayerProvider';
+import { feedbackPages, historyPages, trackPages, useSongPages, type SongPages } from '@/lib/queries';
+import { usePlayer } from '@/player/PlayerProvider';
+import type { ListSong, SongList, Source } from '@/player/source';
 import { ArtistLinks } from '@/components/media';
-import { Art, Button, Empty, Spinner, Tabs } from '@/components/ui';
+import { ListButtons, ListError, MoreSongs, SongArt, SongRow, useSongList, type RowState } from '@/components/songs';
+import { Button, Empty, Spinner, Tabs } from '@/components/ui';
 
-type Tab = 'tracks' | 'liked' | 'banned' | 'history';
+const TABS = [
+  { id: 'tracks', label: 'All tracks' },
+  { id: 'liked', label: 'Liked' },
+  { id: 'history', label: 'Recently played' },
+  { id: 'banned', label: 'Banned' },
+] as const;
+type Tab = (typeof TABS)[number]['id'];
 
-function Row({ t, right }: { t: Pick<Track, 'title' | 'artist' | 'artists' | 'album'> & { id: string }; right?: React.ReactNode }) {
+const allTracks = (q: string): Source => ({
+  type: 'library',
+  name: q ? `All tracks: ${q}` : 'All tracks',
+  href: q ? `/library?${new URLSearchParams({ q })}` : '/library',
+});
+const LIKED: Source = { type: 'liked', name: 'Liked songs', href: '/library?tab=liked' };
+const RECENT: Source = { type: 'library', name: 'Recently played', href: '/library?tab=history' };
+const BANNED: Source = { type: 'library', name: 'Banned songs', href: '/library?tab=banned' };
+
+const LIKED_PAGES = feedbackPages('like');
+const BANNED_PAGES = feedbackPages('ban');
+
+/** The songs of a list that are loaded, for the page and for the player, which reads on by itself. */
+function useLibraryList(source: Source, from: SongPages, once = false) {
+  const pages = useSongPages(from);
+  const { data, hasNextPage } = pages;
+  const list = useMemo<SongList>(() => {
+    const rows = data?.pages.flatMap((p) => p.rows) ?? [];
+    // A list that changed between two pages repeats a row.
+    const songs = [...new Map(rows.map((s) => [s.key, s])).values()];
+    return { source, songs, once, rest: hasNextPage ? { offset: rows.length, load: from.load } : undefined };
+  }, [source, data, hasNextPage, from, once]);
+  return { pages, list };
+}
+
+/** A button on every row. */
+type Action = { label: string; onClick: (song: ListSong) => void };
+
+const Row = memo(function Row({
+  song,
+  right,
+  action,
+  onAction,
+  ...state
+}: RowState & { song: ListSong; right?: (song: ListSong) => string; action?: string; onAction: (song: ListSong) => void }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 rounded-md px-3 py-2 text-sm hover:bg-raised/70 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_auto]">
+    <SongRow
+      song={song}
+      {...state}
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-3 py-2 text-sm md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_auto]"
+    >
       <span className="flex min-w-0 items-center gap-3">
-        <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" />
+        <SongArt id={song.id} name={song.album || song.title} {...state} />
         <span className="min-w-0">
-          <span className="block truncate font-medium">{t.title}</span>
+          <span className={clsx('block truncate font-medium', state.mark && 'text-accent')}>{song.title}</span>
           <span className="block truncate text-[13px] text-muted">
-            <ArtistLinks artists={t.artists} text={t.artist} />
+            <ArtistLinks artists={song.artists} text={song.artist} />
           </span>
         </span>
       </span>
-      <span className="hidden truncate text-muted md:block">{t.album}</span>
-      <span className="text-right text-[13px] tabular-nums text-muted">{right}</span>
-    </div>
+      <span className="hidden truncate text-muted md:block">{song.album}</span>
+      <span className="text-right text-[13px] tabular-nums text-muted">
+        {right?.(song)}
+        {action && (
+          <Button size="sm" variant="ghost" aria-label={`${action} ${song.title}`} onClick={() => onAction(song)}>
+            {action}
+          </Button>
+        )}
+      </span>
+    </SongRow>
+  );
+});
+
+/** The rows of a list, with the next ones as the user scrolls. */
+function Songs({
+  pages,
+  list,
+  right,
+  action,
+  playable = true,
+}: {
+  pages: ReturnType<typeof useSongPages>;
+  list: SongList;
+  /** What stands at the end of a row. */
+  right?: (song: ListSong) => string;
+  action?: Action;
+  playable?: boolean;
+}) {
+  const { markOf, pauses, onPlay } = useSongList(list);
+  const latest = useRef(action);
+  latest.current = action;
+  const onAction = useCallback((s: ListSong) => latest.current?.onClick(s), []);
+  return (
+    <>
+      <ListError list={list} />
+      {list.songs.map((s) => (
+        <Row
+          key={s.key}
+          song={s}
+          mark={markOf(s.key)}
+          pauses={pauses(s.key)}
+          onPlay={playable ? onPlay : undefined}
+          right={right}
+          action={action?.label}
+          onAction={onAction}
+        />
+      ))}
+      <MoreSongs pages={pages} />
+    </>
   );
 }
 
+const duration = (s: ListSong) => formatDuration(s.duration_seconds);
+const playedAt = (s: ListSong) => (s.played_at ? timeAgo(s.played_at) : '');
+
 function AllTracks() {
-  const [q, setQ] = useState('');
-  const [query, setQuery] = useState('');
-  useEffect(() => {
-    const t = setTimeout(() => setQuery(q.trim()), 250);
-    return () => clearTimeout(t);
-  }, [q]);
-  const tracks = useTracks(query);
-  const sentinel = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el) return;
-    const io = new IntersectionObserver((e) => e[0]?.isIntersecting && tracks.hasNextPage && !tracks.isFetchingNextPage && void tracks.fetchNextPage());
-    io.observe(el);
-    return () => io.disconnect();
-  }, [tracks]);
-  const rows = tracks.data?.pages.flat() ?? [];
+  const { text, setText, query } = useSearchText();
+  const { pages, list } = useLibraryList(
+    useMemo(() => allTracks(query), [query]),
+    useMemo(() => trackPages(query), [query]),
+  );
   return (
     <>
       <label className="mb-4 flex h-10 max-w-sm items-center gap-2 rounded-md bg-raised px-3">
         <Search className="h-4 w-4 text-muted" aria-hidden />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by title, artist or album" aria-label="Filter tracks" className="flex-1 bg-transparent text-sm outline-none placeholder:text-faint" />
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Filter by title, artist or album" aria-label="Filter tracks" className="flex-1 bg-transparent text-sm outline-none placeholder:text-faint" />
       </label>
-      {tracks.isLoading ? (
+      {pages.isLoading ? (
         <Spinner />
-      ) : rows.length ? (
-        rows.map((t) => <Row key={t.id} t={t} right={formatDuration(t.duration_seconds)} />)
+      ) : list.songs.length ? (
+        <Songs pages={pages} list={list} right={duration} />
       ) : (
         <Empty icon={<LibraryIcon className="h-12 w-12" />} title={query ? `No tracks match “${query}”` : 'Your library is empty'}>
           {!query && 'An admin scans the music folder from the Admin page.'}
         </Empty>
       )}
-      <div ref={sentinel} className="h-8" />
-      {tracks.isFetchingNextPage && <Spinner />}
     </>
   );
 }
 
-function FeedbackTracks({ kind }: { kind: 'like' | 'ban' }) {
-  const list = useFeedbackList(kind);
-  const feedback = useFeedback();
-  if (list.isLoading) return <Spinner />;
-  if (!list.data?.length)
-    return kind === 'like' ? (
-      <Empty icon={<Heart className="h-12 w-12" />} title="No liked songs yet">Tap the heart while a song plays.</Empty>
-    ) : (
-      <Empty icon={<Ban className="h-12 w-12" />} title="Nothing banned">Songs you ban never play again on any station.</Empty>
-    );
+function Liked() {
+  const { like } = usePlayer();
+  const { pages, list } = useLibraryList(LIKED, LIKED_PAGES);
+  if (pages.isLoading) return <Spinner />;
+  if (!list.songs.length) return <Empty icon={<Heart className="h-12 w-12" />} title="No liked songs yet">Tap the heart while a song plays.</Empty>;
   return (
     <>
-      {list.data.map((t) => (
-        <Row
-          key={t.id}
-          t={t}
-          right={
-            <Button size="sm" variant="ghost" onClick={() => feedback.mutate({ id: t.id, feedback: kind, remove: true })}>
-              {kind === 'like' ? 'Unlike' : 'Allow again'}
-            </Button>
-          }
-        />
-      ))}
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <ListButtons list={list} what="liked songs" primary />
+      </div>
+      <Songs pages={pages} list={list} action={{ label: 'Unlike', onClick: like }} />
     </>
   );
 }
 
-function HistoryTab() {
-  const h = useHistory();
-  if (h.isLoading) return <Spinner />;
-  if (!h.data?.length) return <Empty icon={<History className="h-12 w-12" />} title="Nothing played yet" />;
-  return (
-    <>
-      {h.data.map((e, i) => (
-        <Row key={`${e.track_id}-${i}`} t={{ id: e.track_id, title: e.title, artist: e.artist ?? undefined, artists: e.artists, album: e.album ?? undefined }} right={timeAgo(e.played_at)} />
-      ))}
-    </>
-  );
+function Banned() {
+  const { allow } = usePlayer();
+  const { pages, list } = useLibraryList(BANNED, BANNED_PAGES);
+  if (pages.isLoading) return <Spinner />;
+  if (!list.songs.length) return <Empty icon={<Ban className="h-12 w-12" />} title="Nothing banned">Songs you ban never play again on any station.</Empty>;
+  return <Songs pages={pages} list={list} action={{ label: 'Allow again', onClick: allow }} playable={false} />;
+}
+
+function Recent() {
+  const { pages, list } = useLibraryList(RECENT, historyPages, true);
+  if (pages.isLoading) return <Spinner />;
+  if (!list.songs.length) return <Empty icon={<History className="h-12 w-12" />} title="Nothing played yet" />;
+  return <Songs pages={pages} list={list} right={playedAt} />;
 }
 
 export function LibraryPage() {
-  const [tab, setTab] = useState<Tab>('tracks');
+  // In the address, so the player can link to what it plays.
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.find((t) => t.id === params.get('tab'))?.id ?? 'tracks';
   return (
     <div className="pt-2">
       <h1 className="mb-6 text-3xl font-black tracking-tight">Library</h1>
       <div className="mb-6">
-        <Tabs
-          label="Library"
-          value={tab}
-          onChange={setTab}
-          tabs={[
-            { id: 'tracks', label: 'All tracks' },
-            { id: 'liked', label: 'Liked' },
-            { id: 'history', label: 'Recently played' },
-            { id: 'banned', label: 'Banned' },
-          ]}
-        />
+        <Tabs<Tab> label="Library" value={tab} onChange={(id) => setParams(id === 'tracks' ? {} : { tab: id }, { replace: true })} tabs={[...TABS]} />
       </div>
       {tab === 'tracks' && <AllTracks />}
-      {tab === 'liked' && <FeedbackTracks kind="like" />}
-      {tab === 'banned' && <FeedbackTracks kind="ban" />}
-      {tab === 'history' && <HistoryTab />}
+      {tab === 'liked' && <Liked />}
+      {tab === 'banned' && <Banned />}
+      {tab === 'history' && <Recent />}
     </div>
   );
 }

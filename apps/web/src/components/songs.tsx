@@ -1,0 +1,159 @@
+import { useCallback, useEffect, useRef, type ReactNode } from 'react';
+import clsx from 'clsx';
+import { Shuffle } from 'lucide-react';
+import type { Track } from '@/api/types';
+import type { useSongPages } from '@/lib/queries';
+import { coverUrl, usePlayer } from '@/player/PlayerProvider';
+import { playingRow, type SongList } from '@/player/source';
+import { Art, Button, Equalizer, ErrorText, PauseGlyph, PlayGlyph, Spinner } from './ui';
+
+/** How a row shows that its song is the playing one. */
+export type Mark = 'playing' | 'paused' | undefined;
+
+/**
+ * What a page needs to play its list. `only`: a row plays its own song and
+ * not the list after it.
+ */
+export function useSongList(list: SongList, { only = false }: { only?: boolean } = {}) {
+  const player = usePlayer();
+  const { href } = list.source;
+  const row = playingRow(list.songs, href, player.track);
+  /** This list's queue is in the player, and not another one with the same song. */
+  const active = player.track?.from.href === href;
+  const mark: Mark = player.playing ? 'playing' : 'paused';
+
+  // Rows keep the same function, so they are only drawn again when they change.
+  const press = (key: string) => {
+    if (active && key === row) player.toggle();
+    else if (only) void player.playList({ ...list, songs: list.songs.filter((s) => s.key === key) });
+    else void player.playList(list, { from: key });
+  };
+  const latest = useRef(press);
+  latest.current = press;
+  return {
+    active,
+    markOf: (key: string): Mark => (key === row ? mark : undefined),
+    /** Whether a press on this row pauses its song. */
+    pauses: (key: string) => active && player.playing && key === row,
+    onPlay: useCallback((key: string) => latest.current(key), []),
+  };
+}
+
+/** What a row of a list is given. */
+export type RowState = { mark: Mark; pauses: boolean; onPlay?: (key: string) => void };
+
+/**
+ * A row that plays its song wherever it is pressed. The button lies under the
+ * row's content, so links and other buttons in the row stay on their own.
+ * Without `onPlay` the row only shows the song.
+ */
+export function SongRow({
+  as: Tag = 'div',
+  song,
+  mark,
+  pauses,
+  onPlay,
+  className,
+  children,
+}: RowState & { as?: 'div' | 'li'; song: Pick<Track, 'title' | 'artist'> & { key: string }; className?: string; children: ReactNode }) {
+  const name = song.artist ? `${song.title} by ${song.artist}` : song.title;
+  return (
+    <Tag aria-current={mark ? 'true' : undefined} className={clsx('group relative rounded-md hover:bg-raised/70', mark && 'bg-raised/50')}>
+      {onPlay && (
+        <button
+          type="button"
+          aria-label={`${pauses ? 'Pause' : 'Play'} ${name}`}
+          onClick={() => onPlay(song.key)}
+          className="absolute inset-0 w-full rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        />
+      )}
+      <div
+        className={clsx(
+          className,
+          onPlay && 'pointer-events-none relative [&_[title]]:pointer-events-auto [&_a]:pointer-events-auto [&_button]:pointer-events-auto',
+        )}
+      >
+        {children}
+      </div>
+    </Tag>
+  );
+}
+
+/** A row's number: bars while its song plays, and a play sign under the pointer. */
+export function SongNumber({ n, mark, pauses, onPlay }: RowState & { n: number }) {
+  const sign = pauses ? <PauseGlyph className="h-3.5 w-3.5" /> : <PlayGlyph className="h-3.5 w-3.5" />;
+  return (
+    <span className="tabular-nums text-muted">
+      <span className={clsx(onPlay && 'group-hover:hidden')}>{mark ? <Equalizer paused={mark === 'paused'} /> : n}</span>
+      {onPlay && <span className="hidden text-ink group-hover:block">{sign}</span>}
+    </span>
+  );
+}
+
+/** A song's cover with the same signs, for rows without a number. */
+export function SongArt({ id, name, mark, pauses, onPlay }: RowState & { id: string; name: string }) {
+  return (
+    <span className="relative block h-10 w-10 shrink-0">
+      <Art src={coverUrl(id)} name={name} className="h-10 w-10" />
+      {(mark || onPlay) && (
+        <span className={clsx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60', !mark && 'opacity-0 group-hover:opacity-100')}>
+          <span className={clsx(onPlay && 'group-hover:hidden')}>{mark && <Equalizer paused={mark === 'paused'} />}</span>
+          {onPlay && <span className="hidden group-hover:block">{pauses ? <PauseGlyph className="h-4 w-4" /> : <PlayGlyph className="h-4 w-4" />}</span>}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Play and Shuffle for a whole list. `what` names it, as in "Play liked songs". */
+export function ListButtons({ list, what, primary }: { list: SongList; what: string; primary?: boolean }) {
+  const player = usePlayer();
+  const { href } = list.source;
+  const active = player.track?.from.href === href;
+  const pauses = active && player.playing;
+  const loading = player.loading && player.source?.href === href;
+  return (
+    <>
+      <Button variant={primary ? 'primary' : 'secondary'} aria-label={`${pauses ? 'Pause' : 'Play'} ${what}`} onClick={() => (active ? player.toggle() : void player.playList(list))}>
+        {pauses ? <PauseGlyph className="h-4 w-4" /> : <PlayGlyph className="h-4 w-4" />} {pauses ? 'Pause' : 'Play'}
+      </Button>
+      <Button aria-label={`Shuffle ${what}`} loading={loading} onClick={() => void player.playList(list, { shuffle: true })}>
+        {!loading && <Shuffle className="h-4 w-4" aria-hidden />} Shuffle
+      </Button>
+    </>
+  );
+}
+
+/** What went wrong with playing this list. */
+export function ListError({ list }: { list: SongList }) {
+  const { error } = usePlayer();
+  return <ErrorText error={error?.href === list.source.href ? error.message : null} />;
+}
+
+/** The end of a list on the page: loads the next part when it comes into view. */
+export function MoreSongs({ pages }: { pages: ReturnType<typeof useSongPages> }) {
+  const end = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = pages;
+  // After a failure only the button asks again, or it would never stop.
+  const auto = hasNextPage && !isFetchingNextPage && !isFetchNextPageError;
+  useEffect(() => {
+    if (!end.current || !auto) return;
+    const io = new IntersectionObserver((e) => e[0]?.isIntersecting && void fetchNextPage());
+    io.observe(end.current);
+    return () => io.disconnect();
+  }, [auto, fetchNextPage]);
+  return (
+    <>
+      <div ref={end} className="h-8" />
+      {isFetchingNextPage && <Spinner />}
+      {isFetchNextPageError && !isFetchingNextPage && (
+        <div className="flex flex-col items-center gap-3 pb-8">
+          <ErrorText error="Could not load more songs" />
+          <Button size="sm" onClick={() => void fetchNextPage()}>
+            Try again
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}

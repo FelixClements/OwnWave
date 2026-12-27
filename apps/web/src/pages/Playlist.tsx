@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { Eye, EyeOff, ExternalLink, Link2, Radio, RefreshCw, RotateCcw, Trash2, Unlink, X } from 'lucide-react';
@@ -6,18 +6,33 @@ import type { PlaylistItem, PlaylistPick } from '@/api/types';
 import { useAuth } from '@/lib/auth';
 import { formatDuration, plural, timeAgo } from '@/lib/format';
 import { usePlaylist, usePlaylistActions, usePlaylistItemActions, usePlaylistPicks, useRemovePick, useTrackPicker } from '@/lib/queries';
-import { coverUrl } from '@/player/PlayerProvider';
+import { coverUrl, usePlayer } from '@/player/PlayerProvider';
+import type { ListSong, SongList } from '@/player/source';
 import { ArtistLinks, HeroBody, HeroHeader, playlistCover, useArtColor } from '@/components/media';
+import { ListButtons, ListError, SongNumber, SongRow, useSongList, type RowState } from '@/components/songs';
 import { StationEditor } from '@/components/StationEditor';
 import { Art, Button, Empty, ErrorText, IconButton, Input, Modal, Spinner, Tabs } from '@/components/ui';
 import { matchPct } from './Playlists';
 
 const NEW_DAYS = 7;
 
+/** The local song of a playlist track that has one. */
+const itemSong = (i: PlaylistItem): ListSong => ({
+  id: i.track_id!,
+  key: i.spotify_track_id,
+  title: i.local_title ?? i.title,
+  artist: i.local_artist ?? i.artists.join(', '),
+  artists: i.local_artists,
+  duration_seconds: i.duration_seconds,
+  release_id: i.release_id,
+  liked: i.liked,
+  banned: i.banned,
+});
+
 type ItemTab = 'matched' | 'picks' | 'missing' | 'hidden';
 
 /** Admin buttons on a playlist track. Matches are shared by every playlist with the track; hiding is per playlist. */
-function ItemActions({ item, playlistId, onPick }: { item: PlaylistItem; playlistId: string; onPick: () => void }) {
+function ItemActions({ item, playlistId, onPick }: { item: PlaylistItem; playlistId: string; onPick: (item: PlaylistItem) => void }) {
   const { setMatch, resetMatch, setHidden } = usePlaylistItemActions();
   const ids = { playlistId, spotifyTrackId: item.spotify_track_id };
   const busy = setMatch.isPending || resetMatch.isPending || setHidden.isPending;
@@ -33,7 +48,7 @@ function ItemActions({ item, playlistId, onPick }: { item: PlaylistItem; playlis
   }
   return (
     <span className="flex items-center justify-end gap-1" title={error instanceof Error ? error.message : undefined}>
-      <IconButton label={item.track_id ? `Change the file for ${item.title}` : `Pick the file for ${item.title}`} size="sm" disabled={busy} onClick={onPick}>
+      <IconButton label={item.track_id ? `Change the file for ${item.title}` : `Pick the file for ${item.title}`} size="sm" disabled={busy} onClick={() => onPick(item)}>
         <Link2 className="h-4 w-4" />
       </IconButton>
       {item.track_id && (
@@ -109,30 +124,36 @@ function MatchPicker({ item, playlistId, onClose }: { item: PlaylistItem | null;
   );
 }
 
-function ItemRow({
+const ItemRow = memo(function ItemRow({
   item,
   index,
   lastSync,
-  actions,
-}: {
+  playlistId,
+  onPick,
+  ...state
+}: RowState & {
   item: PlaylistItem;
   index: number;
   lastSync?: string;
-  actions?: ReactNode;
+  playlistId: string;
+  /** For an admin: offers the buttons that fix a track. */
+  onPick?: (item: PlaylistItem) => void;
 }) {
   const isNew = Date.now() - Date.parse(item.first_seen_at) < NEW_DAYS * 86400_000;
   // Every sync refreshes last_seen_at of the tracks Spotify still lists.
   const rotatedOut = !!lastSync && Date.parse(item.last_seen_at) < Date.parse(lastSync) - 60_000;
   return (
-    <div
+    <SongRow
+      song={{ key: item.spotify_track_id, title: item.title, artist: item.artists.join(', ') }}
+      {...state}
       className={clsx(
-        'grid items-center gap-4 rounded-md px-4 py-2 text-sm hover:bg-raised/70',
-        actions
+        'grid items-center gap-4 px-4 py-2 text-sm',
+        onPick
           ? 'grid-cols-[2rem_minmax(0,1fr)_auto_auto] md:grid-cols-[2rem_minmax(0,3fr)_minmax(0,2fr)_6rem_4rem_auto]'
           : 'grid-cols-[2rem_minmax(0,1fr)_auto] md:grid-cols-[2rem_minmax(0,3fr)_minmax(0,2fr)_6rem_4rem]',
       )}
     >
-      <span className="tabular-nums text-muted">{index}</span>
+      <SongNumber n={index} {...state} />
       <span className="flex min-w-0 items-center gap-3">
         {item.track_id ? (
           <Art src={coverUrl(item.track_id)} name={item.title} className="h-10 w-10" />
@@ -140,7 +161,7 @@ function ItemRow({
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-dashed border-line text-faint">?</span>
         )}
         <span className="min-w-0">
-          <span className="block truncate font-medium">{item.title}</span>
+          <span className={clsx('block truncate font-medium', state.mark && 'text-accent')}>{item.title}</span>
           <span className="block truncate text-[13px] text-muted">{item.artists.join(', ')}</span>
         </span>
       </span>
@@ -166,19 +187,24 @@ function ItemRow({
         )}
       </span>
       <span className="text-right tabular-nums text-muted">{item.duration_ms ? formatDuration(item.duration_ms / 1000) : ''}</span>
-      {actions}
-    </div>
+      {onPick && <ItemActions item={item} playlistId={playlistId} onPick={onPick} />}
+    </SongRow>
   );
-}
+});
 
-function PickRow({ pick, index, onRemove, removing }: { pick: PlaylistPick; index: number; onRemove?: () => void; removing: boolean }) {
+function PickRow({ pick, index, mark, onRemove, removing }: { pick: PlaylistPick; index: number; mark: RowState['mark']; onRemove?: () => void; removing: boolean }) {
   return (
-    <div className="grid grid-cols-[2rem_minmax(0,1fr)_auto_auto] items-center gap-4 rounded-md px-4 py-2 text-sm hover:bg-raised/70">
-      <span className="tabular-nums text-muted">{index}</span>
+    <SongRow
+      song={{ key: pick.track_id, title: pick.title, artist: pick.artist }}
+      mark={mark}
+      pauses={false}
+      className="grid grid-cols-[2rem_minmax(0,1fr)_auto_auto] items-center gap-4 px-4 py-2 text-sm"
+    >
+      <SongNumber n={index} mark={mark} pauses={false} />
       <span className="flex min-w-0 items-center gap-3">
         <Art src={coverUrl(pick.track_id)} name={pick.title} className="h-10 w-10" />
         <span className="min-w-0">
-          <span className="block truncate font-medium">{pick.title}</span>
+          <span className={clsx('block truncate font-medium', mark && 'text-accent')}>{pick.title}</span>
           <span className="block truncate text-[13px] text-muted">
             <ArtistLinks artists={pick.artists} text={pick.artist} />
           </span>
@@ -192,13 +218,15 @@ function PickRow({ pick, index, onRemove, removing }: { pick: PlaylistPick; inde
       ) : (
         <span />
       )}
-    </div>
+    </SongRow>
   );
 }
 
 function Picks({ playlistId, canRemove }: { playlistId: string; canRemove: boolean }) {
   const picks = usePlaylistPicks(playlistId, true);
   const remove = useRemovePick();
+  const player = usePlayer();
+  const mark = player.playing ? 'playing' : 'paused';
   if (picks.isLoading) return <Spinner />;
   return (
     <>
@@ -211,6 +239,7 @@ function Picks({ playlistId, canRemove }: { playlistId: string; canRemove: boole
               key={pick.track_id}
               pick={pick}
               index={i + 1}
+              mark={pick.track_id === player.track?.id ? mark : undefined}
               removing={remove.isPending}
               onRemove={canRemove ? () => remove.mutate({ playlistId, trackId: pick.track_id }) : undefined}
             />
@@ -234,6 +263,14 @@ export function PlaylistPage() {
   const color = useArtColor(loaded && playlistCover(loaded), loaded?.name ?? id);
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
+  const list = useMemo<SongList>(
+    () => ({
+      source: { type: 'playlist', id, name: all.data?.playlist.name ?? '', href: `/playlist/${id}` },
+      songs: (all.data?.items ?? []).filter((i) => i.track_id && !i.hidden).map(itemSong),
+    }),
+    [id, all.data],
+  );
+  const { markOf, pauses, onPlay } = useSongList(list);
 
   if (all.isLoading) return <Spinner />;
   if (!all.data) return <Empty title="Playlist not found" />;
@@ -268,6 +305,7 @@ export function PlaylistPage() {
           <Button variant="primary" onClick={() => setCreating(true)}>
             <Radio className="h-4 w-4" /> Make a station
           </Button>
+          {list.songs.length > 0 && <ListButtons list={list} what={p.name} />}
           <a
             href={`https://open.spotify.com/playlist/${p.spotify_id}`}
             target="_blank"
@@ -294,6 +332,7 @@ export function PlaylistPage() {
         </div>
         {p.last_sync_error && <p className="mb-4 text-sm text-danger">Last sync failed: {p.last_sync_error}</p>}
         <ErrorText error={sync.error ?? remove.error} />
+        <ListError list={list} />
         <div className="mb-4">
           <Tabs
             label="Playlist tracks"
@@ -322,7 +361,11 @@ export function PlaylistPage() {
               item={it}
               index={i + 1}
               lastSync={p.last_synced_at}
-              actions={isAdmin ? <ItemActions item={it} playlistId={p.id} onPick={() => setPicking(it)} /> : undefined}
+              playlistId={p.id}
+              onPick={isAdmin ? setPicking : undefined}
+              mark={markOf(it.spotify_track_id)}
+              pauses={pauses(it.spotify_track_id)}
+              onPlay={tab === 'matched' ? onPlay : undefined}
             />
           ))
         ) : (

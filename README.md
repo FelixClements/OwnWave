@@ -9,9 +9,10 @@ An open-source, self-hosted smart radio. Turn a local library of lossless audio 
 - Gives every song one genre and at most one style (genre engine v2, [ADR 0008](docs/adr/0008-genre-engine-v2.md)) from file genre tags, MusicBrainz, Discogs and Last.fm genres, and an audio classifier that learns from trusted labels; songs it is unsure of join no genre station, and admins review and correct genres. It suggests stations per playlist and genre, and every genre or style with enough songs gets its own station that plays the whole library's songs of it.
 - A station is live: it holds every library song matching its playlists and genres, plays them shuffled with songs you have not heard in the longest time first and the same artist at most once every four tracks, and reshuffles when the queue runs out. Several files of one song play as one, and no file is ever changed or deleted. A listener can take a song off one station without banning it everywhere.
 - Starts a station from one artist: every song that credits them, joint credits included, plus similar songs from the library unless switched off ([ADR 0009](docs/adr/0009-artist-stations.md)). It is always personal, one per user and artist. The artist plays every second song. Start it from the artist's page or the New station window, in the web player or the Android app.
+- Plays any song or list in the web player: click a song in the library, your liked or recently played songs, a playlist or an artist's page and the list goes on from there, or shuffle it. A list ends after its last song, a station never does ([ADR 0010](docs/adr/0010-playback-queue.md)).
 - Streams the original file or a cached transcode per client: Opus at 160, 96 or 64 kbps (phones on mobile data) or AAC 128 kbps, with seeking.
 - Apps sign in with long-lived device tokens; a browse tree and voice search serve Android Auto. The API is described in [`services/go-api-server/openapi.yaml`](services/go-api-server/openapi.yaml).
-- Tracks listening history and likes; banned tracks are never queued again.
+- Tracks listening history and likes; banned tracks never play again unless you pick one yourself.
 - Provides a Spotify-style responsive web player (desktop and phone) and an admin dashboard for scans, genres and users.
 
 ## Architecture

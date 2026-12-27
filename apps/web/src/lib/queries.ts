@@ -15,6 +15,7 @@ import type {
   StationRequest,
   StationSuggestion,
 } from '@/api/types';
+import type { LoadSongs } from '@/player/source';
 
 /** Query keys in one place so invalidations stay consistent. */
 export const keys = {
@@ -286,16 +287,51 @@ export function useGenreNames(): (id: string) => string {
 
 const PAGE = 100;
 
-export const useTracks = (q: string) =>
+/** A list of songs the server gives in pages, for the page that shows it and for the player's queue. */
+export type SongPages = { queryKey: readonly unknown[]; load: LoadSongs };
+
+export const useSongPages = ({ queryKey, load }: SongPages) =>
   useInfiniteQuery({
-    queryKey: keys.tracks(q),
+    queryKey,
     initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
-      call(api.GET('/api/tracks', { params: { query: { limit: PAGE, offset: pageParam, q: q || undefined } } })).then(
-        (r) => r.tracks,
-      ),
-    getNextPageParam: (last, pages) => (last.length === PAGE ? pages.length * PAGE : undefined),
+    queryFn: ({ pageParam }) => load(pageParam, PAGE),
+    getNextPageParam: (last, pages) => (last.more ? pages.reduce((n, p) => n + p.rows.length, 0) : undefined),
   });
+
+/** The library by title, or the songs that match a text. */
+export const trackPages = (q: string): SongPages => ({
+  queryKey: keys.tracks(q),
+  load: (offset, limit) =>
+    call(api.GET('/api/tracks', { params: { query: { limit, offset, q: q || undefined } } })).then(({ tracks }) => ({
+      rows: tracks.map((t) => ({ ...t, key: t.id })),
+      more: tracks.length === limit,
+    })),
+});
+
+/** The user's plays, newest first: a song is in it once per play. */
+export const historyPages: SongPages = {
+  queryKey: keys.history,
+  load: (offset, limit) =>
+    call(api.GET('/api/history', { params: { query: { limit, offset } } })).then(({ history = [], total = 0 }) => ({
+      rows: history.map(({ track_id, artist, album, ...h }) => ({
+        ...h,
+        id: track_id,
+        key: `${track_id} ${h.played_at}`,
+        artist: artist ?? undefined,
+        album: album ?? undefined,
+      })),
+      more: history.length > 0 && offset + history.length < total,
+    })),
+};
+
+export const feedbackPages = (feedback: Feedback): SongPages => ({
+  queryKey: keys.feedback(feedback),
+  load: (offset, limit) =>
+    call(api.GET('/api/feedback', { params: { query: { feedback, limit, offset } } })).then(({ tracks, total = 0 }) => ({
+      rows: tracks.map((t) => ({ ...t, key: t.id })),
+      more: tracks.length > 0 && offset + tracks.length < total,
+    })),
+});
 
 /** An artist with their songs by release, and the user's station of them. */
 export const useArtist = (id: string | undefined) =>
@@ -319,15 +355,6 @@ export const useStationSearch = (q: string) =>
     queryFn: () => call(api.GET('/api/search/stations', { params: { query: { q } } })),
     enabled: q.trim().length > 1,
     placeholderData: keepPreviousData,
-  });
-
-export const useHistory = () =>
-  useQuery({ queryKey: keys.history, queryFn: () => call(api.GET('/api/history')).then((r) => r.history ?? []) });
-
-export const useFeedbackList = (feedback: Feedback) =>
-  useQuery({
-    queryKey: keys.feedback(feedback),
-    queryFn: () => call(api.GET('/api/feedback', { params: { query: { feedback } } })).then((r) => r.tracks),
   });
 
 export function useFeedback() {

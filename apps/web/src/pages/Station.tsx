@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import clsx from 'clsx';
 import { Pencil, RefreshCw, Sparkle, Sparkles, Trash2 } from 'lucide-react';
 import type { CreditedArtist } from '@/api/types';
 import { useAuth } from '@/lib/auth';
 import { plural } from '@/lib/format';
 import { useArtist, useDeleteStation, useHiddenTracks, useHideTrack, usePlaylists, useQueue, useSaveStation, useStation } from '@/lib/queries';
 import { usePlayer } from '@/player/PlayerProvider';
+import { stationSource } from '@/player/source';
 import { ArtistLinks, HeroBody, HeroHeader, TrackList, stationCover, useArtColor, useStationGenreLabel } from '@/components/media';
 import { StationEditor } from '@/components/StationEditor';
 import { Art, Button, Empty, ErrorText, IconButton, PlayButton, Spinner } from '@/components/ui';
@@ -17,15 +19,16 @@ const PREVIEW_TRACKS = 100;
 function HiddenTracks({ stationId }: { stationId: string }) {
   const hidden = useHiddenTracks(stationId);
   const restore = useHideTrack();
+  const { track } = usePlayer();
   if (!hidden.data?.length) return null;
   return (
     <details className="mt-8">
       <summary className="cursor-pointer text-sm font-semibold text-muted">Hidden on this station ({hidden.data.length})</summary>
       <ul className="mt-2">
         {hidden.data.map((t) => (
-          <li key={t.track_id} className="flex items-center gap-3 rounded-md px-4 py-2 text-sm hover:bg-raised/70">
+          <li key={t.track_id} aria-current={t.track_id === track?.id ? 'true' : undefined} className="flex items-center gap-3 rounded-md px-4 py-2 text-sm hover:bg-raised/70">
             <span className="min-w-0 flex-1 truncate">
-              <span className="font-medium">{t.title}</span>
+              <span className={clsx('font-medium', t.track_id === track?.id && 'text-accent')}>{t.title}</span>
               <span className="text-muted">
                 {' '}
                 · <ArtistLinks artists={t.artists} text={t.artist} />
@@ -76,7 +79,9 @@ export function StationPage() {
   const canChange = !s.shared || !!user?.is_admin;
   // An all-playlists station lists every playlist: say so instead.
   const names = s.all_playlists ? [] : s.playlist_ids.map((pid) => playlists.find((p) => p.id === pid)).filter(Boolean);
-  const tracks = active ? [...(player.track ? [player.track] : []), ...player.upcoming] : (preview.data ?? []);
+  // While it is still loading, the player has the songs of what played before.
+  const loading = active ? player.loading : preview.isLoading;
+  const tracks = !active ? (preview.data ?? []) : loading ? [] : [...(player.track ? [player.track] : []), ...player.upcoming];
   const shown = Math.min(tracks.length, PREVIEW_TRACKS);
 
   return (
@@ -187,7 +192,7 @@ export function StationPage() {
             </>
           )}
         </div>
-        <ErrorText error={del.error ?? save.error ?? (active ? player.error : null)} />
+        <ErrorText error={del.error ?? save.error ?? (player.error?.href === stationSource(s).href ? player.error.message : null)} />
         <h2 className="mb-2 mt-2 text-sm font-semibold text-muted">
           {active ? 'Now playing and up next' : 'Coming up when you press play (shuffled each time)'}
           {shown > 0 && shown < s.track_count && (
@@ -197,7 +202,7 @@ export function StationPage() {
             </span>
           )}
         </h2>
-        {preview.isLoading && !active ? (
+        {loading ? (
           <Spinner />
         ) : (
           <TrackList

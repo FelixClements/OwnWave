@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import clsx from 'clsx';
 import { Search as SearchIcon, X } from 'lucide-react';
 import type { Station } from '@/api/types';
 import { nameColor, rgb } from '@/lib/color';
-import { useDebounced } from '@/lib/debounce';
+import { useSearchText } from '@/lib/debounce';
 import { useBrowse, useSearch, useStationSearch, useStations } from '@/lib/queries';
-import { coverUrl, usePlayer } from '@/player/PlayerProvider';
+import { usePlayer } from '@/player/PlayerProvider';
+import type { ListSong, SongList } from '@/player/source';
 import { ArtistLinks, CardGrid, Section, StationCard, stationCover } from '@/components/media';
+import { ListError, SongArt, SongRow, useSongList, type RowState } from '@/components/songs';
 import { Art, Empty, IconButton, PlayButton, Spinner } from '@/components/ui';
 
 const REASONS: Record<string, string> = {
@@ -65,21 +68,40 @@ function BrowseGenres() {
   );
 }
 
+/** A song that was found. It plays by itself: the others only match the text. */
+function Hit({ song, album, ...state }: RowState & { song: ListSong; album?: boolean }) {
+  return (
+    <SongRow as="li" song={song} {...state} className="flex items-center gap-3 p-2">
+      <SongArt id={song.id} name={song.album || song.title} {...state} />
+      <div className="min-w-0">
+        <div className={clsx('truncate font-medium', state.mark && 'text-accent')}>{song.title}</div>
+        <div className="truncate text-[13px] text-muted">
+          <ArtistLinks artists={song.artists} text={song.artist} />
+          {album && song.album && ` · ${song.album}`}
+        </div>
+      </div>
+    </SongRow>
+  );
+}
+
 export function SearchPage() {
-  const [params, setParams] = useSearchParams();
-  const [q, setQ] = useState(params.get('q') ?? '');
-  const query = useDebounced(q.trim());
+  const { text: q, setText: setQ, query } = useSearchText();
   const stations = useStationSearch(query);
   const library = useSearch(query);
   const { data: all = [] } = useStations();
   const byId = new Map(all.map((s) => [s.id, s]));
 
-  useEffect(() => {
-    setParams(query ? { q: query } : {}, { replace: true });
-  }, [query, setParams]);
-
   const hits = (stations.data?.results ?? []).map((h) => ({ hit: h, station: byId.get(h.station_id ?? '') })).filter((x) => x.station);
-  const tracks = library.data?.tracks ?? [];
+  const found = library.data?.tracks;
+  const list = useMemo<SongList & { songs: ListSong[] }>(
+    () => ({
+      source: { type: 'search', name: `Search: ${query}`, href: `/search?${new URLSearchParams({ q: query })}` },
+      songs: (found ?? []).map((t) => ({ ...t, key: t.id })),
+    }),
+    [query, found],
+  );
+  const { markOf, pauses, onPlay } = useSongList(list, { only: true });
+  const tracks = list.songs;
   const artists = library.data?.artists ?? [];
   const searching = query.length > 1;
 
@@ -112,6 +134,7 @@ export function SearchPage() {
         <Empty title={`No results for “${query}”`}>Try a genre, a playlist name or an artist.</Empty>
       ) : (
         <>
+          <ListError list={list} />
           {hits.length > 0 && (
             <div className="mb-10 grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
               <div>
@@ -125,16 +148,7 @@ export function SearchPage() {
                 ) : (
                   <ul>
                     {tracks.slice(0, 4).map((t) => (
-                      <li key={t.id} className="flex items-center gap-3 rounded-md p-2 hover:bg-raised">
-                        <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" />
-                        <div className="min-w-0">
-                          <div className="truncate font-medium">{t.title}</div>
-                          <div className="truncate text-[13px] text-muted">
-                            <ArtistLinks artists={t.artists} text={t.artist} />
-                            {t.album && ` · ${t.album}`}
-                          </div>
-                        </div>
-                      </li>
+                      <Hit key={t.key} song={t} album mark={markOf(t.key)} pauses={pauses(t.key)} onPlay={onPlay} />
                     ))}
                   </ul>
                 )}
@@ -155,15 +169,7 @@ export function SearchPage() {
               <p className="mb-3 text-sm text-muted">No station plays these yet: add a playlist that has them.</p>
               <ul className="grid gap-1 md:grid-cols-2">
                 {tracks.slice(0, 20).map((t) => (
-                  <li key={t.id} className="flex items-center gap-3 rounded-md p-2 hover:bg-raised">
-                    <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" />
-                    <div className="min-w-0">
-                      <div className="truncate font-medium">{t.title}</div>
-                      <div className="truncate text-[13px] text-muted">
-                        <ArtistLinks artists={t.artists} text={t.artist} />
-                      </div>
-                    </div>
-                  </li>
+                  <Hit key={t.key} song={t} mark={markOf(t.key)} pauses={pauses(t.key)} onPlay={onPlay} />
                 ))}
               </ul>
             </Section>
