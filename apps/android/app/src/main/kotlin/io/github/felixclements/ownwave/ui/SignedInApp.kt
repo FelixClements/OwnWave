@@ -111,6 +111,7 @@ import io.github.felixclements.ownwave.ui.playlists.PlaylistsScreen
 import io.github.felixclements.ownwave.ui.releases.ReleaseScreen
 import io.github.felixclements.ownwave.ui.search.SearchScreen
 import io.github.felixclements.ownwave.ui.settings.SettingsScreen
+import io.github.felixclements.ownwave.ui.settings.rememberSignOut
 import io.github.felixclements.ownwave.ui.stations.GenreScreen
 import io.github.felixclements.ownwave.ui.stations.StationScreen
 import io.github.felixclements.ownwave.ui.stations.StationsScreen
@@ -305,7 +306,7 @@ fun Logo(modifier: Modifier = Modifier, markSize: Dp = 29.dp, textSize: Int = 18
 @Composable
 private fun UserMenu(session: Session) {
     val nav = LocalNavigator.current
-    val app = LocalContext.current.container
+    val signOut = rememberSignOut(session)
     var open by remember { mutableStateOf(false) }
     Box {
         Box(
@@ -341,7 +342,7 @@ private fun UserMenu(session: Session) {
             HorizontalDivider(color = Ow.Line)
             MenuItem("Log out", Icons.AutoMirrored.Filled.Logout) {
                 open = false
-                app.signOut(session)
+                signOut()
             }
         }
     }

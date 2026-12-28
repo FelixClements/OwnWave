@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import io.github.felixclements.ownwave.api.models.Quality
+import io.github.felixclements.ownwave.downloads.DownloadSettings
 import io.github.felixclements.ownwave.playback.QualitySettings
 import io.github.felixclements.ownwave.ui.LibraryTab
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +50,25 @@ class SettingsStore(private val dataStore: DataStore<Preferences>, scope: Corout
         dataStore.edit { it[MOBILE] = quality.value }
     }
 
+    /** Null until it was read: nothing is downloaded on a network that the user may not want it on. */
+    val downloads: StateFlow<DownloadSettings?> = dataStore.data
+        .map { prefs ->
+            val defaults = DownloadSettings()
+            DownloadSettings(
+                wifiOnly = prefs[DOWNLOAD_WIFI_ONLY] ?: defaults.wifiOnly,
+                quality = prefs[DOWNLOAD_QUALITY].toQuality() ?: defaults.quality,
+            )
+        }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    suspend fun setDownloadWifiOnly(on: Boolean) {
+        dataStore.edit { it[DOWNLOAD_WIFI_ONLY] = on }
+    }
+
+    suspend fun setDownloadQuality(quality: Quality) {
+        dataStore.edit { it[DOWNLOAD_QUALITY] = quality.value }
+    }
+
     /** Whether songs that sound like it follow a list. Null until it was read: the player starts with what the user chose. */
     val playOn: StateFlow<Boolean?> = dataStore.data.map { it[PLAY_ON] ?: true }.stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -69,6 +89,8 @@ class SettingsStore(private val dataStore: DataStore<Preferences>, scope: Corout
         val WIFI = stringPreferencesKey("quality_wifi")
         val MOBILE = stringPreferencesKey("quality_mobile")
         val PLAY_ON = booleanPreferencesKey("play_on")
+        val DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
+        val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
 
         /** The tabs of the Library that are sorted by name. */
         val BY_NAME = stringSetPreferencesKey("library_by_name")

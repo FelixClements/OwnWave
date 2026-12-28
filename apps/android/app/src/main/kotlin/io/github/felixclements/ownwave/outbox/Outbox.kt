@@ -404,16 +404,20 @@ class Outbox(
         (knows == YES).takeIf { age in 0..if (it) YES_MS else NO_MS }
     }
 
-    private suspend fun ask(session: Session): Answer {
+    private suspend fun ask(session: Session): Answer = sender.knowsLatePlays(session).also { learned(session, it) }
+
+    /** Downloads came to the server together with late plays, and ask the same. See [knowsLate]. */
+    fun hasDownloads(server: String): Boolean? = knowsLate(server)
+
+    /** What `/api/downloads/check` answered, to the downloads too. */
+    fun learned(session: Session, answer: Answer) {
         val server = session.owner.server
-        val answer = sender.knowsLatePlays(session)
         if (answer == Answer.Done) note(LATE + server, "$YES ${now()}")
         if (answer is Answer.Refused) {
             note(LATE + server, "$NO ${now()}")
             // It may have counted these already, and would do so again after an update.
             drop(entries.value.filter { it.owner == session.owner && it.report is Report.Play && it.tried }.map { it.id })
         }
-        return answer
     }
 
     /** What is left of the time the server asked for, also before a restart of the app. More than a day is a clock that was changed. */

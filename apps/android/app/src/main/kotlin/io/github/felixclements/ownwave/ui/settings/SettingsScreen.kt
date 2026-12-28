@@ -90,6 +90,7 @@ fun SettingsScreen(session: Session) {
                         }
                     }
                 }
+                CardBox(stringResource(R.string.downloads)) { DownloadSettingsSection() }
                 CardBox("Playback") {
                     PlayOnSwitch(hint = "When a list or a single song ends, go on with songs from your library that sound like it. Not while repeat is on.")
                 }
@@ -99,7 +100,7 @@ fun SettingsScreen(session: Session) {
                 CardBox("Account", hint = stringResource(R.string.settings_signed_in_as, session.username, session.server.host)) {
                     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                         Password()
-                        OwButton(stringResource(R.string.sign_out), { app.signOut(session) }, variant = Variant.Danger)
+                        OwButton(stringResource(R.string.sign_out), rememberSignOut(session), variant = Variant.Danger)
                     }
                 }
                 Column {
@@ -115,7 +116,7 @@ fun SettingsScreen(session: Session) {
 
 /** The web's Select: a field showing the choice, opening a menu of options. */
 @Composable
-private fun QualitySelect(icon: ImageVector, title: String, options: List<Quality>, selected: Quality, onSelect: (Quality) -> Unit) {
+internal fun QualitySelect(icon: ImageVector, title: String, options: List<Quality>, selected: Quality, onSelect: (Quality) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Column {
         Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

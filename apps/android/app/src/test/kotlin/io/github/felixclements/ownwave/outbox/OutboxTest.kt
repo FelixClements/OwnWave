@@ -525,6 +525,33 @@ class OutboxTest {
         assertEquals(1, p.server.plays.size)
     }
 
+    @Test fun `what the downloads learned about the server is not asked again, and the other way round`() = phone { p ->
+        assertNull(p.outbox.hasDownloads(anna.owner.server))
+        p.outbox.learned(anna, Answer.Failed(500))
+        assertNull(p.outbox.hasDownloads(anna.owner.server))
+        p.outbox.learned(anna, Answer.Refused(404))
+        assertEquals(false, p.outbox.hasDownloads(anna.owner.server))
+        p.offline()
+        p.play("a")
+        p.pass(HOUR)
+        p.online()
+        p.pass(0)
+        assertEquals(emptyList<String>(), p.server.requests)
+        p.outbox.learned(anna, Answer.Done)
+        assertEquals(true, p.outbox.hasDownloads(anna.owner.server))
+        p.outbox.hurry()
+        p.pass(0)
+        assertEquals(listOf("play a"), p.server.requests)
+        p.pass(DAY)
+        assertNull("a server can be rolled back", p.outbox.hasDownloads(anna.owner.server))
+        p.offline()
+        p.play("b")
+        p.pass(HOUR)
+        p.online()
+        p.pass(0)
+        assertEquals("asked by the outbox, known to the downloads", true, p.outbox.hasDownloads(anna.owner.server))
+    }
+
     @Test fun `the question can fail like any request`() = phone { p ->
         p.offline()
         p.play("a")

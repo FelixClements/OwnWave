@@ -80,7 +80,7 @@ object QueueJson {
 
     private fun song(queued: Queued) = JsonObject(song(queued.song) + ("from" to source(queued.from)))
 
-    private fun song(song: Song) = buildJsonObject {
+    fun song(song: Song) = buildJsonObject {
         put("id", song.id)
         put("title", song.title)
         put("artist", song.artist)
@@ -99,7 +99,7 @@ object QueueJson {
         return Queued(songOf(json) ?: return null, source(json["from"]) ?: return null)
     }
 
-    private fun songOf(json: JsonElement?): Song? {
+    fun songOf(json: JsonElement?): Song? {
         if (json !is JsonObject) return null
         return Song(
             id = json.text("id") ?: return null,

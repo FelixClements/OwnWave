@@ -42,6 +42,38 @@ class AnswersTest {
         assertNull(retryAfterMs(headersOf(), now))
     }
 
+    @Test fun `a file is one only with its ETag, its version and its length`() {
+        val all = mapOf("ETag" to "\"e\"", DOWNLOAD_VERSION to "v", "Content-Length" to "10")
+        fun headers(map: Map<String, String>) = map.entries.fold(okhttp3.Headers.Builder()) { b, (k, v) -> b.add(k, v) }.build()
+        assertEquals(FileAnswer.Whole("\"e\"", 10, "v"), fileAnswerOf(200, headers(all)))
+        val none = FileAnswer.Other(Answer.None(reached = false))
+        // The page of a gate can be a 200 with an ETag and a length.
+        for (left in all.keys) assertEquals(none, fileAnswerOf(200, headers(all - left)))
+        assertEquals(none, fileAnswerOf(200, headers(all + ("Content-Length" to "0"))))
+        assertEquals("nobody asked for a part", none, fileAnswerOf(206, headers(all + ("Content-Range" to "bytes 5-14/15"))))
+    }
+
+    @Test fun `a rest counts only when it is that of the part`() {
+        val asked = Triple(5L, "\"e\"", 15L)
+        fun rest(etag: String, range: String?) = headersOf("ETag", etag, DOWNLOAD_VERSION, "v", "Content-Length", "10", "Content-Range", range ?: "none")
+        assertEquals(FileAnswer.Rest("v"), fileAnswerOf(206, rest("\"e\"", "bytes 5-14/15"), asked))
+        assertEquals(FileAnswer.Another, fileAnswerOf(206, rest("\"f\"", "bytes 5-14/15"), asked))
+        for (range in listOf(null, "bytes 4-14/15", "bytes 5-13/15", "bytes 5-14/16", "bytes 5-14/*")) assertEquals(FileAnswer.Another, fileAnswerOf(206, rest("\"e\"", range), asked))
+        assertEquals("the whole file begins anew", FileAnswer.Whole("\"e\"", 10, "v"), fileAnswerOf(200, rest("\"e\"", null), asked))
+    }
+
+    @Test fun `every other answer to a download says what to do`() {
+        val expected = mapOf(
+            204 to FileAnswer.Gone, 412 to FileAnswer.Another, 416 to FileAnswer.Another, 404 to FileAnswer.TooOld, 405 to FileAnswer.TooOld, 500 to FileAnswer.Broken,
+            302 to FileAnswer.Other(Answer.None(false)), 304 to FileAnswer.Other(Answer.None(false)), 400 to FileAnswer.Other(Answer.Refused(400)), 401 to FileAnswer.Other(Answer.SignedOut),
+            403 to FileAnswer.Other(Answer.Refused(403)), 428 to FileAnswer.Other(Answer.Refused(428)), 429 to FileAnswer.Other(Answer.Wait(null)), 502 to FileAnswer.Other(Answer.Failed(502)), 503 to FileAnswer.Other(Answer.Failed(503)),
+        )
+        for ((code, answer) in expected) assertEquals("$code", answer, fileAnswerOf(code, headersOf(), now = now))
+        assertEquals(FileAnswer.NotReady(2_000), fileAnswerOf(503, headersOf("Retry-After", "2"), now = now))
+        assertEquals(FileAnswer.NotReady(null), fileAnswerOf(503, headersOf("Retry-After", "soon"), now = now))
+        assertEquals(FileAnswer.Other(Answer.Wait(60_000)), fileAnswerOf(429, headersOf("Retry-After", "60"), now = now))
+    }
+
     @Test fun `a senseless Retry-After says nothing`() {
         for (value in listOf("", "-5", "soon", "1e9", "99999999999999999999", "604800", "Fri, 15 Jan 2027 07:00:00 GMT", "Sat, 15 Jan 2028 08:00:00 GMT")) {
             assertNull(value, retryAfterMs(headersOf("Retry-After", value), now))

@@ -84,3 +84,57 @@ class Pauses(
         full = firstMs
     }
 }
+
+/** What the answer to a download means (`openapi.yaml`, `/api/tracks/{id}/download`). Only [Whole] and [Rest] have a file. */
+sealed interface FileAnswer {
+    /** The file from its start: also when the rest of another one was asked for. */
+    data class Whole(val etag: String, val size: Long, val version: String) : FileAnswer
+
+    /** The rest of the file that the phone has a part of. */
+    data class Rest(val version: String) : FileAnswer
+
+    /** 204: the song is no longer in the library. */
+    data object Gone : FileAnswer
+
+    /** 412 or 416: the part is of another file by now. */
+    data object Another : FileAnswer
+
+    /** 503 with `Retry-After`: this song again after [ms], and others meanwhile. */
+    data class NotReady(val ms: Long?) : FileAnswer
+
+    /** 500: this song cannot be converted now. */
+    data object Broken : FileAnswer
+
+    /** 404: the server is older than downloads. */
+    data object TooOld : FileAnswer
+
+    /** Everything else is as for a report. */
+    data class Other(val answer: Answer) : FileAnswer
+}
+
+const val DOWNLOAD_VERSION = "X-Download-Version"
+
+/**
+ * [asked] is the start and the `ETag` of the rest that was asked for, and the size of the whole file. A
+ * file has an `ETag`, a version and a length: a page of a gate has not all three.
+ */
+fun fileAnswerOf(code: Int, headers: Headers, asked: Triple<Long, String, Long>? = null, now: Long = System.currentTimeMillis()): FileAnswer {
+    val etag = headers["ETag"]
+    val version = headers[DOWNLOAD_VERSION]
+    val length = headers["Content-Length"]?.toLongOrNull()
+    return when {
+        code == 200 || code == 206 -> when {
+            etag == null || version == null || length == null || length <= 0 -> FileAnswer.Other(Answer.None(reached = false))
+            code == 200 -> FileAnswer.Whole(etag, length, version)
+            asked == null -> FileAnswer.Other(Answer.None(reached = false))
+            etag != asked.second || headers["Content-Range"] != "bytes ${asked.first}-${asked.third - 1}/${asked.third}" -> FileAnswer.Another
+            else -> FileAnswer.Rest(version)
+        }
+        code == 204 -> FileAnswer.Gone
+        code == 412 || code == 416 -> FileAnswer.Another
+        code == 404 || code == 405 -> FileAnswer.TooOld
+        code == 500 -> FileAnswer.Broken
+        code == 503 && headers["Retry-After"] != null -> FileAnswer.NotReady(retryAfterMs(headers, now))
+        else -> FileAnswer.Other(answerOf(code, headers, now))
+    }
+}

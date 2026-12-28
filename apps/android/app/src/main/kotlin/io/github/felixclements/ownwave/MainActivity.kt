@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         container.outbox.hurry()
+        container.downloads.hurry()
     }
 
     override fun onNewIntent(intent: Intent) {

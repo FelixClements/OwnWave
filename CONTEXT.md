@@ -122,6 +122,14 @@ _Avoid_: queue (that is what plays next), sync, pending changes
 A whole song that an app keeps to play without a connection, as the original or in one of the stream qualities. It is of one file, so a better copy of the song changes nothing about it.
 _Avoid_: offline copy (a copy is another file of the song), cached song
 
+**Downloaded song**:
+A song that some list wants on this phone, with its download when that is here. It is kept once, however many lists have it.
+_Avoid_: saved song (saving is for releases)
+
+**Part**:
+The beginning of a download that is not finished. It never plays.
+_Avoid_: chunk, half download
+
 **Version** (of a download):
 What a download was made from. It becomes another one when the song would sound different if it were downloaded again, and not when only its tags or its place in the music folder changed.
 _Avoid_: ETag (that names the exact bytes, to go on with a part), revision

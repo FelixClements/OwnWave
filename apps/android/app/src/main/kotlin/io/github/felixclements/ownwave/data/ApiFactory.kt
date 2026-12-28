@@ -128,7 +128,7 @@ class ApiFactory(private val client: OkHttpClient) {
     fun reports(session: Session): Reports {
         lastReports?.let { if (it.by.session == session) return it }
         val by = SentBy(session)
-        val retrofit = retrofit(session.server).callFactory { reportsClient.newCall(it.newBuilder().tag(SentBy::class.java, by).build()) }.build()
+        val retrofit = retrofit(by)
         return Reports(
             by,
             playback = retrofit.create(PlaybackApi::class.java),
@@ -136,6 +136,12 @@ class ApiFactory(private val client: OkHttpClient) {
             stations = retrofit.create(StationsApi::class.java),
         ).also { lastReports = it }
     }
+
+    /** What the downloads ask, each with the token of [session] or not at all. */
+    fun ofSession(session: Session): PlaybackApi = retrofit(SentBy(session)).create(PlaybackApi::class.java)
+
+    private fun retrofit(by: SentBy) = retrofit(by.session.server)
+        .callFactory { reportsClient.newCall(it.newBuilder().tag(SentBy::class.java, by).build()) }.build()
 
     private fun retrofit(server: HttpUrl) = Retrofit.Builder()
         .baseUrl(server)

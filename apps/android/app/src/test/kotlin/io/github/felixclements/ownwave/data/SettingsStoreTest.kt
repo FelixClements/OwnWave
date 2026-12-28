@@ -1,6 +1,8 @@
 package io.github.felixclements.ownwave.data
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import io.github.felixclements.ownwave.api.models.Quality
+import io.github.felixclements.ownwave.downloads.DownloadSettings
 import io.github.felixclements.ownwave.ui.LibraryTab
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,16 @@ class SettingsStoreTest {
             it.setPlayOn(true)
             assertEquals(true, it.playOn.first { on -> on == true })
         }
+    }
+
+    @Test fun `downloads are Opus 160 on Wi-Fi until the user changes that, also after the app was ended`() = runBlocking {
+        val file = File(folder.root, "settings.preferences_pb")
+        app(file) {
+            assertEquals(DownloadSettings(wifiOnly = true, quality = Quality.HIGH), it.downloads.filterNotNull().first())
+            it.setDownloadWifiOnly(false)
+            it.setDownloadQuality(Quality.ORIGINAL)
+        }
+        app(file) { assertEquals(DownloadSettings(wifiOnly = false, quality = Quality.ORIGINAL), it.downloads.filterNotNull().first()) }
     }
 
     @Test fun `each tab of the library keeps its order, also after the app was ended`() = runBlocking {
