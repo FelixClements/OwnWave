@@ -625,15 +625,54 @@ export interface paths {
         get: operations["listStations"];
         put?: never;
         /**
-         * Create a custom station (admins create shared stations) or an artist station
+         * Create a custom station (admins create shared stations), an artist station or a song station
          * @description With artist_id: the user's station of that artist, which is always
          *     personal. There is one per user and artist: when the user has it
          *     already, the answer is that station, unchanged.
          *
-         *     409 when the station would play exactly what a genre station plays
+         *     With song_id: the user's station of that song, in the same way, from
+         *     any copy of the song. It plays the song and then up to 50 songs that
+         *     sound like it, and is named after the song unless the request has a
+         *     name. 400 when the song is not in the library. 409 when it has not
+         *     been analysed yet, could not be analysed, or no other song sounds like
+         *     it. Each has a text of its own that can be shown to the user.
+         *
+         *     409 also when the station would play exactly what a genre station plays
          *     (every playlist, that one genre), unless the genre is excluded.
          */
         post: operations["createStation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/similar-songs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Songs that go on from the last ones that played
+         * @description For a player whose list has ended. Up to 20 songs like the last ones,
+         *     in the order to play them, with the same artist at most once every 4
+         *     songs when possible, also counting the last ones. Of several copies of
+         *     a song, the best one.
+         *
+         *     Left out are the last songs themselves, exclude_track_ids, what the
+         *     user banned, and what they heard or skipped in the last day, each with
+         *     all copies of the song. When everything near was left out, songs
+         *     further away follow. It stores nothing. Call it again near the end of
+         *     these songs, with the last ones that played then.
+         *
+         *     No songs is a normal answer, with the reason. 400 only for a request
+         *     that is not as described here, 413 for one of more than 1 MB.
+         */
+        post: operations["similarSongs"];
         delete?: never;
         options?: never;
         head?: never;
@@ -669,7 +708,8 @@ export interface paths {
         /**
          * Change a station (omitted fields keep their value)
          * @description A genre station only changes its name; the refresh then keeps it. An
-         *     artist station only changes its name and similar_songs.
+         *     artist station only changes its name and similar_songs, and a song
+         *     station only its name; enhance is accepted and changes nothing there.
          */
         put: operations["updateStation"];
         post?: never;
@@ -702,6 +742,10 @@ export interface paths {
          *     An artist station starts with the artist, who plays every second
          *     song until their songs run out; the rest are similar songs. The order
          *     above holds for the artist's songs and for the similar ones.
+         *
+         *     A song station opens with its song when it is started, and after that
+         *     the song takes its turn like the others. Songs never played on it come
+         *     first here too, those most like the song before the rest.
          */
         get: operations["getQueue"];
         put?: never;
@@ -759,7 +803,7 @@ export interface paths {
         };
         /**
          * Cover art for a station (its playlist's cover, or one of its tracks')
-         * @description A station made from exactly one playlist uses that playlist's cover when it has one; otherwise the cover art of one of its tracks (for an artist station, one of the artist's songs). 204 when there is none; 404 only for an unknown station.
+         * @description A station made from exactly one playlist uses that playlist's cover when it has one; otherwise the cover art of one of its tracks (for an artist station, one of the artist's songs; for a song station, the song). 204 when there is none; 404 only for an unknown station.
          */
         get: operations["getStationCover"];
         put?: never;
@@ -1854,14 +1898,14 @@ export interface components {
             channels?: number;
             /**
              * Format: double
-             * @description Integrated loudness in LUFS
+             * @description Integrated loudness in LUFS, of one track and in a queue; left out in lists of songs, and when unknown
              */
             loudness?: number;
             /** @description The release this file is on, for /api/releases/{id}; left out when it has none */
             release_id?: string;
-            /** @description In lists: the user liked the song, through any of its copies */
+            /** @description The user liked the song, through any of its copies */
             liked?: boolean;
-            /** @description In lists: the user banned the song, through any of its copies; left out in a station's queue, which has no banned songs */
+            /** @description The user banned the song, through any of its copies; left out in a queue, which has no banned songs */
             banned?: boolean;
             /** @description In answers to a search: how well it matches, lower is better, and comparable between songs, artists, releases and personal playlists. 0: the name is the text. 1: the name starts with it. 2: the text stands further on, or in what goes with the name such as a song's artist. 3: every word starts a word somewhere. 4: the same with a typo */
             match_rank?: number;
@@ -2039,7 +2083,7 @@ export interface components {
             /** @description Played by everyone, changed by admins only */
             shared: boolean;
             /**
-             * @description genre = made and kept up to date by OwnWave, one per station genre or style; custom = made by hand, artist stations (see artist) included
+             * @description genre = made and kept up to date by OwnWave, one per station genre or style; custom = made by hand, artist stations (see artist) and song stations (see song) included
              * @enum {string}
              */
             kind: "custom" | "genre";
@@ -2051,6 +2095,8 @@ export interface components {
             artist_track_count?: number;
             /** @description Artist stations only: how many of track_count are similar songs */
             similar_track_count?: number;
+            /** @description Set on a song station only, which plays this song and songs that sound like it. It has no playlists or genres */
+            song?: components["schemas"]["StationSong"];
             /** @description Set on a style station: the genre its style belongs to */
             parent_genre?: string;
             /** @description Plays every playlist, including ones added later */
@@ -2061,25 +2107,36 @@ export interface components {
             genres: string[];
             /** @description For a station of chosen playlists without genres: the genres at least 20% of its songs have as their main genre (at most 3, most songs first); it is listed under them. Empty otherwise */
             main_genres: string[];
-            /** @description Also plays library songs that sound like its playlists; off = only the playlists' tracks. On an artist station the same as similar_songs */
+            /** @description Also plays library songs that sound like its playlists; off = only the playlists' tracks. On an artist station the same as similar_songs; always true on a song station */
             enhance: boolean;
             /** @description Tracks it plays for this user (bans excluded) */
             track_count: number;
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description The song a song station starts from */
+        StationSong: {
+            /** @description The song's best copy, or its last file while it is not in the library */
+            id: string;
+            title: string;
+            artist?: string;
+            /** @description false: the song has left the library. The station plays the songs like it that are still there, and the song again when it returns */
+            in_library: boolean;
+        };
         StationRequest: {
-            /** @description Needed to create a station; an artist station takes the artist's name without */
+            /** @description Needed to create a station; an artist or song station takes the name of the artist or song without */
             name?: string;
             /** @description Every playlist, including ones added later; playlist_ids is then ignored */
             all_playlists?: boolean;
-            /** @description At least one unless all_playlists or artist_id */
+            /** @description At least one unless all_playlists, artist_id or song_id */
             playlist_ids?: string[];
             genres?: string[];
             /** @description Mix in library songs that sound like the playlists. On an artist station the same as similar_songs, which wins */
             enhance?: boolean;
             /** @description Create only: makes an artist station of an artist with at least one song. Not together with playlists or genres */
             artist_id?: string;
+            /** @description Create only: makes a song station, from any copy of the song. Not together with an artist, playlists, genres or similar_songs */
+            song_id?: string;
             /** @description Artist stations only (default true): also play library songs that sound like the artist's, as many as the artist has songs or up to 40 songs in total */
             similar_songs?: boolean;
         };
@@ -3446,6 +3503,47 @@ export interface operations {
             201: components["responses"]["Station"];
             400: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    similarSongs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The last songs that played, the latest last. Ids that are not in the library are passed over */
+                    track_ids: string[];
+                    /** @description Songs that must not come, such as all of the list that ended. Room for the longest personal playlist and 1000 more */
+                    exclude_track_ids?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Songs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        songs: components["schemas"]["QueueTrack"][];
+                        /**
+                         * @description Set when there are no songs. `not_analysed`: none of the
+                         *     last songs has been analysed yet. `nothing_similar`: no
+                         *     song near them is left. `not_in_library`: none of them is
+                         *     in the library any more. Plain text, because later
+                         *     versions may add reasons.
+                         */
+                        reason?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            413: components["responses"]["Error"];
         };
     };
     getPoolGenres: {

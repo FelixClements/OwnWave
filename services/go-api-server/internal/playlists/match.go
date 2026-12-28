@@ -60,7 +60,7 @@ type indexed struct {
 func NewMatcher(tracks []LocalTrack) *Matcher {
 	m := &Matcher{byKey: map[string][]int{}, byArtist: map[string][]int{}}
 	for i, t := range tracks {
-		it := indexed{LocalTrack: t, key: titleKey(t.Title), artists: artistNames(t.Artist)}
+		it := index(t)
 		m.tracks = append(m.tracks, it)
 		m.byKey[it.key] = append(m.byKey[it.key], i)
 		for _, a := range it.artists {

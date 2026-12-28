@@ -22,6 +22,7 @@ type QueueTrack struct {
 	DurationSeconds       *float64 `json:"duration_seconds,omitempty"`
 	SampleRate            *int     `json:"sample_rate,omitempty"`
 	Channels              *int     `json:"channels,omitempty"`
+	DiscNumber            *int     `json:"disc_number,omitempty"`
 	Loudness              *float64 `json:"loudness,omitempty"`
 	BPM                   float64  `json:"bpm"`
 	Key                   string   `json:"key"`
@@ -43,13 +44,17 @@ type QueueTrack struct {
 // Queue returns up to QueuePageSize songs of the station for the user: the
 // station's pool (Definition.where) less the songs the user banned or hid
 // on it, with likes flagged, in the order orderQueue describes, or
-// orderArtistQueue for an artist station. History, bans, likes and hides
+// orderArtistQueue for an artist station and orderSongQueue for a song
+// station. History, bans, likes and hides
 // count for a whole song, through any of its copies.
 // ErrNotFound unless the user may play the station.
 func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueTrack, error) {
 	st, err := s.visible(ctx, userID, stationID)
 	if err != nil {
 		return nil, err
+	}
+	if st.Song != nil {
+		return s.songQueue(ctx, userID, st)
 	}
 	def, args := st.Definition(), sqlArgs{userID, st.ID}
 	items, err := s.readSongs(ctx, def.similar(&args), `h.station_id = $2::uuid`,
@@ -59,7 +64,7 @@ func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueT
 	}
 	if st.Artist != nil {
 		// The order keeps the credited artists apart, so it needs them first.
-		if err := artists.Attach(ctx, s.pool, items, func(it *queued) (string, *[]artists.Ref) { return it.track.ID, &it.track.Artists }); err != nil {
+		if err := attachCredits(ctx, s.pool, items); err != nil {
 			return nil, err
 		}
 		return orderArtistQueue(items, s.recentHours, time.Now()), nil
@@ -74,7 +79,7 @@ func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueT
 // plays which rows h of the history count.
 func (s *Service) readSongs(ctx context.Context, similar, plays, where string, args sqlArgs) ([]queued, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT t.id::text, t.title, a.name, al.title, r.id::text, t.track_number,
+		SELECT t.id::text, t.title, a.name, al.title, r.id::text, t.disc_number, t.track_number,
 		       t.duration_seconds, t.sample_rate, t.channels,
 		       COALESCE(af.bpm, 0), COALESCE(af.key, ''), COALESCE(af.energy, 0), COALESCE(af.valence, 0), af.loudness,
 		       COALESCE(af.outro_start_seconds, 0), COALESCE(af.ideal_crossfade_seconds, 0),
@@ -105,7 +110,7 @@ func (s *Service) readSongs(ctx context.Context, similar, plays, where string, a
 		var it queued
 		q := &it.track
 		if err := rows.Scan(&q.ID, &q.Title, &q.Artist, &q.Album, &q.ReleaseID,
-			&q.TrackNumber, &q.DurationSeconds, &q.SampleRate, &q.Channels,
+			&q.DiscNumber, &q.TrackNumber, &q.DurationSeconds, &q.SampleRate, &q.Channels,
 			&q.BPM, &q.Key, &q.Energy, &q.Valence, &q.Loudness,
 			&q.OutroStartSeconds, &q.IdealCrossfadeSeconds,
 			&q.IntroStartSeconds, &q.OutroEndSeconds,

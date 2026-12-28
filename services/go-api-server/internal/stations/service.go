@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -55,7 +56,9 @@ const stationColumns = `
 	                    FROM station_playlists sp WHERE sp.station_id = s.id), '{}')
 	END,
 	COALESCE((SELECT sc.parent_id FROM ` + catalogSQL + ` sc WHERE sc.id = s.auto_genre), ''),
-	COALESCE(s.artist_id::text, ''), COALESCE((SELECT ca.name FROM credited_artists ca WHERE ca.id = s.artist_id), '')`
+	COALESCE(s.artist_id::text, ''), COALESCE((SELECT ca.name FROM credited_artists ca WHERE ca.id = s.artist_id), ''),
+	COALESCE(s.song_track_id::text, ''), COALESCE((SELECT so.song_id::text FROM songs so WHERE so.track_id = s.song_track_id), ''),
+	COALESCE(s.song_title, ''), s.song_artist`
 
 // visibleTo is an SQL predicate on `stations s`: the station is the
 // user's (at placeholder userArg) or shared, and not a hidden genre station.
@@ -67,8 +70,10 @@ func scanStation(row pgx.Row) (Station, error) {
 	var st Station
 	var genre bool
 	var artist artists.Ref
+	var song SongRef
+	var songNow string
 	err := row.Scan(&st.ID, &st.Name, &st.Shared, &genre, &st.AllPlaylists, &st.Genres, &st.Enhance, &st.UpdatedAt, &st.PlaylistIDs, &st.ParentGenre,
-		&artist.ID, &artist.Name)
+		&artist.ID, &artist.Name, &song.ID, &songNow, &song.Title, &song.Artist)
 	st.Kind = KindCustom
 	st.MainGenres = []string{}
 	if genre {
@@ -77,6 +82,12 @@ func scanStation(row pgx.Row) (Station, error) {
 	if artist.ID != "" {
 		similar := st.Enhance
 		st.Artist, st.SimilarSongs = &artist, &similar
+	}
+	if song.ID != "" {
+		if songNow != "" {
+			song.ID, song.InLibrary = songNow, true
+		}
+		st.Song = &song
 	}
 	return st, err
 }
@@ -97,7 +108,17 @@ func (s *Service) List(ctx context.Context, userID string) ([]Station, error) {
 	if err != nil {
 		return nil, err
 	}
+	var ofSongs map[string]int
+	if slices.ContainsFunc(list, func(st Station) bool { return st.Song != nil }) {
+		if ofSongs, err = s.countSongStations(ctx, userID); err != nil {
+			return nil, err
+		}
+	}
 	for i := range list {
+		if list[i].Song != nil {
+			list[i].TrackCount = ofSongs[list[i].ID]
+			continue
+		}
 		if err = s.countTracks(ctx, userID, &list[i]); err != nil {
 			return nil, err
 		}
@@ -223,9 +244,12 @@ func setPlaylists(ctx context.Context, tx pgx.Tx, stationID string, ids []string
 }
 
 // Create stores a new custom station. Admins create shared stations, other
-// users personal ones. With an artist it is an artist station: always
-// personal, and the one the user already has if there is one.
+// users personal ones. With an artist or a song it is a station of that:
+// always personal, and the one the user already has if there is one.
 func (s *Service) Create(ctx context.Context, user auth.User, req Request) (Station, error) {
+	if req.SongID != nil {
+		return s.createForSong(ctx, user, req)
+	}
 	if req.ArtistID != nil {
 		return s.createForArtist(ctx, user, req)
 	}
@@ -281,8 +305,8 @@ func (s *Service) Create(ctx context.Context, user auth.User, req Request) (Stat
 var errSimilarSongs = fmt.Errorf("%w: similar_songs is for artist stations", ErrInvalid)
 
 // Update changes a custom station's name and/or definition. A genre
-// station only changes its name, which the refresh then keeps, and an artist
-// station its name and similar songs.
+// station only changes its name, which the refresh then keeps, a song station
+// too, and an artist station its name and similar songs.
 func (s *Service) Update(ctx context.Context, user auth.User, id string, req Request) (Station, error) {
 	st, err := s.changeable(ctx, user, id)
 	if err != nil {
@@ -297,8 +321,14 @@ func (s *Service) Update(ctx context.Context, user auth.User, id string, req Req
 	if req.ArtistID != nil {
 		return Station{}, fmt.Errorf("%w: a station's artist does not change; create another station", ErrInvalid)
 	}
+	if req.SongID != nil {
+		return Station{}, errSongFixed
+	}
 	if st.Artist != nil {
 		return s.updateArtistStation(ctx, user.ID, st, name, req)
+	}
+	if st.Song != nil {
+		return s.updateSongStation(ctx, user.ID, st, name, req)
 	}
 	if req.SimilarSongs != nil {
 		return Station{}, errSimilarSongs

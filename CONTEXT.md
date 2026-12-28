@@ -40,8 +40,12 @@ _Avoid_: subscribed artist, favorite artist
 A personal station a user starts from one artist, at most one per artist. It plays every song the artist is credited on and, unless switched off, similar songs.
 _Avoid_: artist radio, artist mix, seed station
 
-**Similar song** (of an artist station):
-A library song that sounds like the artist's songs but does not credit the artist.
+**Song station**:
+A personal station a user starts from one song, at most one per song. It plays that song first and then up to fifty similar songs. It goes on without the song when that leaves the library.
+_Avoid_: song radio, track station, seed station, similar track
+
+**Similar song**:
+A library song that sounds like the artist's songs but does not credit the artist (on an artist station), or that sounds like the song a station starts from or the last songs that played.
 _Avoid_: library pick (that is a playlist's), recommendation, related song
 
 ### Playlists
