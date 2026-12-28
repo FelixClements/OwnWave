@@ -57,6 +57,22 @@ class PlaybackRepositoryTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test fun `similar songs go by the songs heard, without the ones left out`() = runTest {
+        enqueue(200, """{"songs":[{"id":"$track","title":"One","position":0,"liked":false}]}""")
+        assertEquals(listOf("One"), repo.similarSongs(session, like = listOf("a", "b"), leaveOut = listOf("a", "b", "c")).getOrThrow().map { it.title })
+        val request = server.takeRequest()
+        assertEquals("POST /api/similar-songs", "${request.method} ${request.url.encodedPath}")
+        assertEquals("""{"track_ids":["a","b"],"exclude_track_ids":["a","b","c"]}""", request.body!!.utf8())
+    }
+
+    @Test fun `no similar songs is an answer, and an error is none`() = runTest {
+        enqueue(200, """{"songs":[],"reason":"not_analysed"}""")
+        assertEquals(emptyList<Any>(), repo.similarSongs(session, listOf("a"), emptyList()).getOrThrow())
+        enqueue(503, """{"error":"no"}""")
+        assertTrue(repo.similarSongs(session, listOf("a"), emptyList()).isFailure)
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun `bad ids are never sent`() = runTest {
         assertTrue(repo.queue(session, "../admin").isFailure)
         assertFalse(repo.ban(session, "not-a-uuid"))

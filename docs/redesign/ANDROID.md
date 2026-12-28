@@ -217,6 +217,11 @@ The original plan:
 - **Back** returns to the page as it was left (search text, scroll position, loaded library pages): `SignedInApp` keeps the state of every page on the back stack, also after the system stops the app.
 - **Android Auto** has no new screens. Artist stations come with the others from `/api/browse` and `/api/search/stations`.
 
+### Songs (issue #193)
+
+- **Start station** is in `SongMenu` and in now playing. `Commands.START_STATION` goes to the service, which makes the station and plays it (`PlaybackQueue.startSongStation`).
+- **Similar songs after a list** are the service's work too: `PlaybackQueue` asks for them and `SimilarQueue` holds them. The rules are in [ADR 0010](../adr/0010-playback-queue.md).
+
 ## Testing
 
 - **JVM unit tests:** `StationQueue` (refill, dedupe), `PlayReporter` (30 s and half-track thresholds, once per item), `QualityPolicy`, `StreamResolver`, `AuthInterceptor` (host check, 401 handling), and the repositories against OkHttp `MockWebServer` with recorded JSON shaped by the spec.

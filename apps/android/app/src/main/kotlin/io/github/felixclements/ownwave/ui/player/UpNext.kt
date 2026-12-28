@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,6 +64,7 @@ import io.github.felixclements.ownwave.ui.common.ArtistLinks
 import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.OwButton
 import io.github.felixclements.ownwave.ui.common.OwIconButton
+import io.github.felixclements.ownwave.ui.common.SimilarIcon
 import io.github.felixclements.ownwave.ui.common.SongMenu
 import io.github.felixclements.ownwave.ui.common.SongMenuTarget
 import io.github.felixclements.ownwave.ui.common.Variant
@@ -80,7 +83,8 @@ private val ScrollStep = 6.dp
 private fun Modifier.panel() = padding(horizontal = 12.dp).fillMaxWidth().background(Color.Black.copy(alpha = 0.25f))
 
 /**
- * What the user queued, which can be moved and taken out, and what the station or list goes on with.
+ * What the user queued, which can be moved and taken out, what the station or list goes on with, and
+ * the similar songs after a list.
  * [say] gets what a change did, for TalkBack.
  */
 fun LazyListScope.upNext(
@@ -101,10 +105,7 @@ fun LazyListScope.upNext(
                 .padding(16.dp),
         ) {
             Text("Up next", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.semantics { heading() })
-            if (state.queued.isEmpty() && state.upNext.isEmpty()) {
-                val none = if (state.stationId != null) "More tracks load as you listen." else "Nothing: this is the last song."
-                Text(none, fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.padding(top = 12.dp))
-            }
+            if (state.queued.isEmpty()) noNext(state)?.let { Text(it, fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.padding(top = 12.dp)) }
         }
     }
     if (state.queued.isNotEmpty()) {
@@ -146,6 +147,16 @@ fun LazyListScope.upNext(
             }
         }
         itemsIndexed(state.upNext.take(FOLLOWING), key = { i, t -> "${t.mediaId}-$i" }) { _, track -> Following(track, onNavigate) }
+    } else if (state.queued.isNotEmpty()) {
+        noNext(state)?.let { none ->
+            item(key = "then-none") { Text(none, fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.panel().padding(16.dp)) }
+        }
+    }
+    // Only a list ends. A station goes on, and songs that were only queued have nothing after them.
+    if (state.playing?.isStation == false) {
+        item(key = "after-list") { AfterList(state, Modifier.panel()) }
+        val shown = state.similarNext.take(maxOf(0, FOLLOWING - state.upNext.size))
+        itemsIndexed(shown, key = { i, t -> "${t.mediaId}-similar-$i" }) { _, track -> Following(track, onNavigate) }
     }
     item(key = "up-next-end") {
         Box(
@@ -156,6 +167,31 @@ fun LazyListScope.upNext(
                 .background(Color.Black.copy(alpha = 0.25f))
                 .padding(bottom = 12.dp),
         )
+    }
+}
+
+/** Where the similar songs after a list begin, and the switch for them. */
+@Composable
+private fun AfterList(state: PlayerUiState, modifier: Modifier) {
+    Column(modifier.padding(horizontal = 16.dp).padding(top = 12.dp)) {
+        HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+        Row(
+            Modifier.padding(top = 12.dp).semantics(mergeDescendants = true) { heading() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(SimilarIcon, null, tint = Ow.Muted, modifier = Modifier.size(16.dp))
+            Text(
+                state.similarName ?: "Similar songs",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Ow.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        PlayOnSwitch()
+        afterList(state, playOn())?.let { Text(it, fontSize = 13.sp, color = Ow.Muted, modifier = Modifier.padding(bottom = 4.dp)) }
     }
 }
 

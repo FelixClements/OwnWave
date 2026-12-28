@@ -2,6 +2,7 @@ package io.github.felixclements.ownwave.playback
 
 import android.os.Bundle
 import androidx.media3.session.SessionCommand
+import io.github.felixclements.ownwave.data.QueueJson
 
 /** Custom session commands for like, ban, hide, lists and the queue, shared by the service, the phone UI and (later) Auto. */
 object Commands {
@@ -51,7 +52,14 @@ object Commands {
     /** A [Repeat] by name ([ARG_REPEAT]). Not the player's own repeat, for the same reason. */
     val REPEAT = SessionCommand("io.github.felixclements.ownwave.REPEAT", Bundle.EMPTY)
 
-    val OWN_APP_ONLY = listOf(PLAY_LIST, BAN_CHANGED, HIDDEN, LIKE_CHANGED, ENQUEUE, DEQUEUE, MOVE, CLEAR_QUEUE, SHUFFLE, REPEAT)
+    /**
+     * Only for this app itself: makes the station of the song [ARG_TRACK_ID], or takes the one there is,
+     * and plays it. Its result comes when that plays, with how ([ARG_STARTED], a [SongStart]) and the
+     * name of the station ([ARG_NAME]), or with the reason that it does not.
+     */
+    val START_STATION = SessionCommand("io.github.felixclements.ownwave.START_STATION", Bundle.EMPTY)
+
+    val OWN_APP_ONLY = listOf(PLAY_LIST, START_STATION, BAN_CHANGED, HIDDEN, LIKE_CHANGED, ENQUEUE, DEQUEUE, MOVE, CLEAR_QUEUE, SHUFFLE, REPEAT)
 
     const val ARG_TOKEN = "token"
     const val ARG_TRACK_ID = "track_id"
@@ -62,6 +70,8 @@ object Commands {
     const val ARG_KEY = "key"
     const val ARG_BEFORE = "before"
     const val ARG_REPEAT = "repeat"
+    const val ARG_STARTED = "started"
+    const val ARG_NAME = "name"
 
     /** Session extras: the current track id and whether it is liked. */
     const val EXTRA_TRACK_ID = "track_id"
@@ -74,16 +84,17 @@ object Commands {
     /** Session extras: the list has ended and waits at its first song, see [PlaybackQueue.over]. */
     const val EXTRA_OVER = "over"
 
-    /** More session extras: the station or list that plays, for "Playing from" and to mark the row that plays. */
-    fun Bundle.putSource(source: Source) {
-        putString("source_type", source.type)
-        putString("source_id", source.id)
-        putString("source_name", source.name)
-        putString("source_query", source.query)
-        putBoolean("source_recent", source.recent)
-    }
+    /** Session extras: similar songs were asked for during this song, and there are none. */
+    const val EXTRA_NONE_SIMILAR = "none_similar"
 
-    fun source(extras: Bundle): Source? = extras.getString("source_type")?.let {
-        Source(it, extras.getString("source_id"), extras.getString("source_name").orEmpty(), extras.getString("source_query").orEmpty(), extras.getBoolean("source_recent"))
-    }
+    /** Session extras: what the similar songs after the list are called. Not there without a list. */
+    const val EXTRA_SIMILAR = "similar"
+
+    /** Session extras: more of the list or station is to come than the player has. */
+    const val EXTRA_MORE = "more"
+
+    /** More session extras: the station or list that plays, or the similar songs after it, for "Playing from" and to mark the row that plays. */
+    fun Bundle.putSource(source: Source) = putString("source", QueueJson.encode(source))
+
+    fun source(extras: Bundle): Source? = QueueJson.decodeSource(extras.getString("source"))
 }

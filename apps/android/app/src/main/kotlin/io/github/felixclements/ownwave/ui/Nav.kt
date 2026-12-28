@@ -104,6 +104,7 @@ fun Source.route(): Route? = when (type) {
     Source.LIKED -> Route.LibraryList(LibraryTab.Liked)
     Source.LIBRARY -> if (recent) Route.LibraryList(LibraryTab.History) else Route.LibraryList(LibraryTab.Tracks, query)
     Source.SEARCH -> Route.SearchFor(query)
+    Source.SIMILAR -> after?.route()
     else -> null
 }
 

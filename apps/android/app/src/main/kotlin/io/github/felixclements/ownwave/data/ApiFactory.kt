@@ -41,6 +41,8 @@ class ApiFactory(private val client: OkHttpClient) {
     class Apis(
         val auth: AuthApi,
         val stations: StationsApi,
+        /** For a request that must not be sent twice. */
+        val stationsOnce: StationsApi,
         val playback: PlaybackApi,
         val feedback: FeedbackApi,
         val library: LibraryApi,
@@ -119,6 +121,7 @@ class ApiFactory(private val client: OkHttpClient) {
         return Apis(
             auth = retrofit.create(AuthApi::class.java),
             stations = retrofit.create(StationsApi::class.java),
+            stationsOnce = once.create(StationsApi::class.java),
             playback = retrofit.create(PlaybackApi::class.java),
             feedback = retrofit.create(FeedbackApi::class.java),
             library = retrofit.create(LibraryApi::class.java),

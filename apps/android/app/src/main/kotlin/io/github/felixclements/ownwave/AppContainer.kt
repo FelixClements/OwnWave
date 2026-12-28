@@ -5,6 +5,7 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
 import coil3.SingletonImageLoader
+import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.auth.AccountRepository
 import io.github.felixclements.ownwave.auth.AuthInterceptor
 import io.github.felixclements.ownwave.auth.DeviceRepository
@@ -27,6 +28,7 @@ import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylistsOfUser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import okhttp3.Cache
 import okhttp3.OkHttpClient
@@ -92,6 +94,9 @@ class AppContainer(context: Context) {
     val yourMusic = OfUser(sessionStore.state, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), { session, scope ->
         YourMusic(apis.forServer(session.server).yourMusicRequests(), scope) { personalPlaylists.of(session).say(it) }
     }, YourMusic::end)
+
+    /** The stations that the player had made from a song, with whose they are, for the pages that show stations. */
+    val songStations = MutableSharedFlow<Pair<Session, Station>>(extraBufferCapacity = 8)
 
     /** Set by the player: its last report has to go out while the token still works. */
     var beforeSignOut: suspend (Session) -> Unit = {}

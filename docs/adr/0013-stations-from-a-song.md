@@ -2,8 +2,8 @@
 
 Status: accepted, 2026-12-28. Decisions 1 to 4 are those of issue #174 and hold
 for its eight steps. Built so far: song stations and similar songs on the
-server (issue #192, migration 045), and in the web player (issue #193). How a
-player uses them is in [ADR 0010](0010-playback-queue.md), rules 22 to 35.
+server (issue #192, migration 045), and in the web player and the Android app
+(issue #193). How a player uses them is in [ADR 0010](0010-playback-queue.md), rules 22 to 35.
 
 ## Context
 

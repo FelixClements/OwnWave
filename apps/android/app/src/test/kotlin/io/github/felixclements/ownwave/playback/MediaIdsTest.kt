@@ -66,6 +66,18 @@ class MediaIdsTest {
         assertEquals(PlayedFrom("library"), MediaIds.parseTrack("track:t1|station:")!!.from)
     }
 
+    @Test fun `a similar song is a listen of its own type, and not a row of the list`() {
+        val similar = Source.similar(Source.release("r1", "R"), "R")
+        val ref = MediaIds.parseTrack(MediaIds.track(Song("t1", "One"), similar))!!
+        assertEquals(PlayedFrom("similar"), ref.from)
+        assertEquals(true, ref.isSimilar)
+        assertNull(ref.stationId)
+        // Queued from there it is a queued song, and still of that type.
+        val queued = MediaIds.parseTrack(MediaIds.track(Song("t1", "One", key = "k1"), similar))!!
+        assertEquals(PlayedFrom("similar") to false, queued.from to queued.isSimilar)
+        assertNull(MediaIds.parseList("list:similar"))
+    }
+
     @Test fun `track uri gives the track id back and nothing else does`() {
         assertEquals("t1", MediaIds.trackIdFromUri(MediaIds.trackUri("t1")))
         assertNull(MediaIds.trackIdFromUri("https://example.com/track/t1"))

@@ -23,6 +23,7 @@ class PlayerHandle(
     private val stateRef: State<PlayerUiState>,
     private val positionRef: State<Long>,
     private val loadingRef: State<ListStart?>,
+    private val startingRef: State<String?>,
     private val app: AppData,
     private val scope: CoroutineScope,
     val expand: () -> Unit,
@@ -62,6 +63,12 @@ class PlayerHandle(
 
     /** Whether the whole of this list is being read, to shuffle it. */
     fun isShuffling(source: Source) = loadingRef.value.let { it != null && it.shuffle && source.samePage(it.list.source) }
+
+    /** The song whose station is on its way. */
+    val starting: String? get() = startingRef.value
+
+    /** Plays the station of a song: that song, then songs that sound like it. */
+    fun startStation(songId: String) = vm.startStation(songId)
 
     fun toggle() = vm.togglePlay()
     fun next() = vm.next()
@@ -155,7 +162,7 @@ class PlayerHandle(
 
     /** "Not in this station". Skips the track when it plays from there, also when the user queued it. */
     fun hide(stationId: String, trackId: String) {
-        if (trackId == currentTrackId() && state.source?.let { it.isStation && it.id == stationId } == true) {
+        if (trackId == currentTrackId() && state.current?.from?.let { it.isStation && it.id == stationId } == true) {
             vm.hide()
             return
         }

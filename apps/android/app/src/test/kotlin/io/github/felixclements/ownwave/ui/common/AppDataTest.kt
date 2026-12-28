@@ -3,6 +3,7 @@ package io.github.felixclements.ownwave.ui.common
 import io.github.felixclements.ownwave.api.models.ArtistPage
 import io.github.felixclements.ownwave.api.models.CreditedArtist
 import io.github.felixclements.ownwave.api.models.Station
+import io.github.felixclements.ownwave.api.models.StationSong
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.data.ApiFactory
 import io.github.felixclements.ownwave.data.StationRepository
@@ -47,6 +48,16 @@ class AppDataTest {
         assertEquals(listOf(other), app.cache["stations"])
         assertNull(app.cache["station:s1"])
         assertEquals(page, app.cache["artist:a1"])
+    }
+
+    @Test fun `a station the player made from a song is in the lists at once`() {
+        app.cache["stations"] = listOf(other)
+        val made = station("s1", "Nude").copy(song = StationSong(id = "t1", title = "Nude", inLibrary = true))
+        app.stationSaved(made)
+        assertEquals(listOf(other, made), app.cache["stations"])
+        // The one there is already comes once.
+        app.stationSaved(made)
+        assertEquals(listOf(other, made), app.cache["stations"])
     }
 
     @Test fun `nothing is cached for pages that were never opened`() {

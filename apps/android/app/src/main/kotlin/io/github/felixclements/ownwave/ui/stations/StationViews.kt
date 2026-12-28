@@ -110,6 +110,8 @@ data class StationDraft(val name: String = "", val playlistIds: List<String> = e
  *
  * A new station can also be one artist's: the user has at most one of each, so picking an artist
  * they have opens that station. Afterwards only its name and similar songs change.
+ *
+ * A song station starts from the menu of a song. Only its name changes here.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -130,7 +132,8 @@ fun StationEditor(onDismiss: () -> Unit, station: Station? = null, initial: Stat
     val newArtistStation = station == null && ofArtist
     val artistPage = rememberArtist(artist?.id.orEmpty(), enabled = newArtistStation && artist != null)
     val existing = if (newArtistStation) artistPage.data?.station else null
-    val ofPlaylists = !genreStation && station?.artist == null && !newArtistStation
+    val nameOnly = genreStation || station?.song != null
+    val ofPlaylists = !nameOnly && station?.artist == null && !newArtistStation
     val hasPool = allPlaylists || playlistIds.isNotEmpty()
     val poolKey = if (allPlaylists) "all" else playlistIds.sorted().joinToString(",")
     val pool = rememberQuery("pool:$poolKey", enabled = ofPlaylists && hasPool) {
@@ -176,7 +179,7 @@ fun StationEditor(onDismiss: () -> Unit, station: Station? = null, initial: Stat
         }
         val body = when {
             station?.artist != null -> StationRequest(name = name.trim(), similarSongs = similarSongs)
-            genreStation -> StationRequest(name = name.trim())
+            nameOnly -> StationRequest(name = name.trim())
             allPlaylists -> StationRequest(name = name.trim(), allPlaylists = true, playlistIds = emptyList(), genres = genres, enhance = enhance)
             else -> StationRequest(name = name.trim(), allPlaylists = false, playlistIds = playlistIds, genres = genres, enhance = enhance)
         }
@@ -243,6 +246,12 @@ fun StationEditor(onDismiss: () -> Unit, station: Station? = null, initial: Stat
                 }
             } else if (station?.artist != null) {
                 SimilarSwitch(station.artist!!.name, similarSongs) { similarSongs = it }
+            } else if (station?.song != null) {
+                Text(
+                    "This station plays “${station.song!!.title}” and songs from your library that sound like it. Only its name changes. For another song, choose “Start station” in the menu of that song.",
+                    fontSize = 14.sp,
+                    color = Ow.Muted,
+                )
             } else if (genreStation) {
                 Text(
                     "A genre station plays every song in your library with this main genre and keeps itself up to date, so only its name changes. Admins can hide it or give it back its genre's name on the Admin page.",

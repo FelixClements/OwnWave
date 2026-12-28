@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -127,6 +128,39 @@ class StationRepositoryTest {
             mapOf("artist_id" to JsonPrimitive(artist), "name" to JsonPrimitive("Vela"), "similar_songs" to JsonPrimitive(false)),
             sent(server.takeRequest()),
         )
+    }
+
+    private val songStation = """{"id":"$station","name":"Nude","shared":false,"kind":"custom","all_playlists":false,
+      "playlist_ids":[],"genres":[],"main_genres":[],"enhance":false,"track_count":40,"updated_at":"2026-12-28T10:00:00Z",
+      "song":{"id":"$artist","title":"Nude","artist":"Vela North","in_library":true}}"""
+
+    @Test fun `starting a station from a song sends the song alone, also when there is one already`() = runTest {
+        for (code in listOf(201, 200)) {
+            enqueue(code, songStation)
+            val made = repo.createSongStation(session, artist).getOrThrow()
+            assertEquals(station to "Nude", made.id to made.song?.title)
+            val request = server.takeRequest()
+            assertEquals("POST /api/stations", "${request.method} ${request.url.encodedPath}")
+            assertEquals(mapOf("song_id" to JsonPrimitive(artist)), sent(request))
+        }
+    }
+
+    @Test fun `a song without a station says why, in the words of the server`() = runTest {
+        for ((code, why) in listOf(409 to "No songs in your library sound like this one yet", 400 to "This song is not in the library")) {
+            enqueue(code, """{"error":"$why"}""")
+            val error = repo.createSongStation(session, artist).exceptionOrNull() as ApiException
+            assertEquals(code to why, error.code to error.message)
+        }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun `a station from a song is asked for once when the answer is lost`() = runTest {
+        enqueue(201, songStation)
+        repo.createSongStation(session, artist).getOrThrow()
+        // Only once the request was read: cut off earlier, the server may count it after the app has the error.
+        repeat(2) { server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build()) }
+        assertNull((repo.createSongStation(session, artist).exceptionOrNull() as ApiException).code)
+        assertEquals(2, server.requestCount)
     }
 
     /** The fields a request sets; the server reads null as left out. */

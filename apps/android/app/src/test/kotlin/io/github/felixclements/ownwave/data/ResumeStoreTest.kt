@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -213,5 +214,87 @@ class ResumeStoreTest {
         assertEquals(new, QueueJson.decode(QueueJson.encode(new)))
         assertNull(QueueJson.decode(null))
         assertNull(QueueJson.decode("[]"))
+    }
+
+    // --- Similar songs after a list -------------------------------------------------------------
+
+    private val song = Song("x", "Song \"X\"", "A", "Album", 200_000, artists, liked = true, releaseId = "r1")
+    private val follow = SimilarSongs("run1", Source.similar(list.source, "Mix"), listOf(Song("w", "W"), song, Song("y", "Y")))
+
+    /** The list at its last song from the start, and a similar song on its way. */
+    private val after = point.copy(stationId = null, positionMs = 0, list = list, counted = listOf("t", "w"), follow = follow, beyond = Beyond(song, 7_000))
+
+    @Test fun `a similar song is saved with those around it, and the list at its last song`() = runTest {
+        val resume = PreferenceDataStoreFactory.create(scope = backgroundScope) { folder.root.resolve("s1.preferences_pb") }
+        val queue = PreferenceDataStoreFactory.create(scope = backgroundScope) { folder.root.resolve("s2.preferences_pb") }
+        val store = ResumeStore(resume, queue)
+        store.save(after)
+        // The app was ended before the other file was written: the song that plays is there all the same.
+        assertEquals(after.copy(follow = follow.copy(songs = listOf(song))), store.load())
+        store.saveQueue(SavedQueue(similar = follow))
+        assertEquals(after, store.load())
+        assertEquals(SavedQueue(similar = follow), store.loadQueue())
+        assertEquals(song, store.load()!!.song())
+        assertEquals(7_000L, store.load()!!.startMs)
+        assertEquals(follow.source, store.load()!!.playedFrom)
+        // A queued song in between, and the last song of the list with what was found.
+        val queued = after.copy(trackId = "q", key = "k", from = Source.similar(list.source, "Mix"), positionMs = 9_000, beyond = Beyond(song))
+        val last = after.copy(positionMs = 9_000, beyond = null)
+        for (p in listOf(queued, queued.copy(beyond = Beyond(null)), last, last.copy(follow = null), last.copy(follow = null, counted = emptyList()))) {
+            store.save(p)
+            assertEquals(p, store.load())
+        }
+        // What belongs to another list is left out.
+        store.saveQueue(SavedQueue(similar = follow.copy(id = "run2")))
+        store.save(last)
+        assertEquals(emptyList<Song>(), store.load()!!.follow!!.songs)
+        // The position is saved every few seconds, so that file stays small.
+        assertTrue(folder.root.resolve("s1.preferences_pb").length() < 3_000)
+        store.save(point)
+        assertEquals(point, store.load())
+        store.clear()
+        assertNull(store.load())
+        assertEquals(SavedQueue(), store.loadQueue())
+    }
+
+    @Test fun `an older app goes on with the list, and what it saves after that counts`() = runTest {
+        val data = PreferenceDataStoreFactory.create(scope = backgroundScope) { folder.root.resolve("s3.preferences_pb") }
+        val store = ResumeStore(data)
+        val position = longPreferencesKey("position_ms")
+        store.saveQueue(SavedQueue(similar = follow))
+        store.save(after)
+        // What an older app reads.
+        val prefs = data.data.first()
+        assertEquals("t", prefs[stringPreferencesKey("track")])
+        assertEquals("playlist", prefs[stringPreferencesKey("list_type")])
+        assertEquals("r7", prefs[stringPreferencesKey("list_row")])
+        assertEquals(0L, prefs[position])
+        // It plays that song on.
+        data.edit { it[position] = 3_000 }
+        assertEquals(point.copy(stationId = null, positionMs = 3_000, list = list, counted = after.counted), store.load())
+        // Then the list was over: of a list with one song, that is the same song.
+        data.edit {
+            it[position] = 0
+            it[stringPreferencesKey("list_over")] = "r7"
+        }
+        assertNull(store.load()!!.beyond)
+        assertEquals("t", store.load()!!.song().id)
+        // Or it went to another song of the list, or to another list.
+        for (key in listOf("track", "list_row", "list_id")) {
+            store.save(after)
+            data.edit { it[stringPreferencesKey(key)] = "other" }
+            assertNull(key, store.load()!!.follow)
+            assertEquals(key, emptyList<String>(), store.load()!!.counted)
+        }
+        store.save(after)
+        data.edit { it[stringPreferencesKey("after")] = "{broken" }
+        assertEquals(point.copy(stationId = null, positionMs = 0, list = list), store.load())
+    }
+
+    @Test fun `a similar song in the queue is for an older app a song of the list`() {
+        val queued = Queued(Song("x", "X", key = "k"), Source.similar(Source.release("r1", "Album"), "Album"))
+        val text = QueueJson.encode(listOf(queued))
+        assertEquals(listOf(queued), QueueJson.decodeList(text))
+        assertTrue(text, "\"type\":\"release\",\"id\":\"r1\"" in text)
     }
 }

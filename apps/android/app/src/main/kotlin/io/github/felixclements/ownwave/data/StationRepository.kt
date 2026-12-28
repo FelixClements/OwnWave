@@ -52,6 +52,10 @@ class StationRepository(private val apis: ApiFactory) {
         apis.forServer(session.server).stations.createStation(StationRequest(artistId = artistId, name = name, similarSongs = similarSongs))
     }
 
+    /** Creates the user's station of a song, or gives the one they have of it, also when that was made from another copy. Sent once. */
+    suspend fun createSongStation(session: Session, songId: String): Result<Station> =
+        apiBody { apis.forServer(session.server).stationsOnce.createStation(StationRequest(songId = songId)) }
+
     fun coverUrl(session: Session, stationId: String): String =
         session.server.newBuilder().addPathSegments("api/stations/$stationId/cover").build().toString()
 

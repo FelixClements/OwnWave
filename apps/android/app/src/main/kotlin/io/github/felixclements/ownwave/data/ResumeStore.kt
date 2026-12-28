@@ -40,11 +40,24 @@ data class ResumePoint(
     val liked: Boolean = false,
     /** The release the track is on; null when it has none, or was saved by an app from before releases. */
     val releaseId: String? = null,
+    /** The last songs of a list that counted as played, for what follows it. */
+    val counted: List<String> = emptyList(),
+    /** The similar songs that follow the list, as far as they are known. */
+    val follow: SimilarSongs? = null,
+    /** Set when the list is over and similar songs play. Then the rest is where the list was, which an older app goes on with. */
+    val beyond: Beyond? = null,
 ) {
-    /** What the track counts as played from. */
-    val playedFrom: Source get() = from ?: list?.source ?: Source.station(stationId.orEmpty())
+    /** The similar song that plays, unless the user had queued another. */
+    private val similarSong: Song? get() = beyond?.song.takeIf { key == null }
 
-    fun song() = Song(
+    /** What the track counts as played from. */
+    val playedFrom: Source
+        get() = from ?: follow?.source?.takeIf { similarSong != null } ?: list?.source ?: Source.station(stationId.orEmpty())
+
+    /** How far the song that plays is. */
+    val startMs: Long get() = beyond?.takeIf { similarSong != null }?.positionMs ?: positionMs
+
+    fun song() = similarSong ?: Song(
         trackId, title.orEmpty(), artist, album, durationMs, artists, liked, similar = similar,
         row = if (key == null) list?.row ?: trackId else trackId, key = key, releaseId = releaseId,
     )
@@ -69,8 +82,14 @@ data class ListPoint(
     val over: Boolean = false,
 )
 
-/** The queued songs that are still to come, and repeat. */
-data class SavedQueue(val queued: List<Queued> = emptyList(), val repeat: Repeat = Repeat.OFF)
+/** Where the similar songs after a list are: at this one, or before the first without one. */
+data class Beyond(val song: Song?, val positionMs: Long = 0)
+
+/** Songs that follow a list. The [id] tells whether they belong to a [ResumePoint], because they are in the other file. */
+data class SimilarSongs(val id: String, val source: Source, val songs: List<Song>)
+
+/** The queued songs that are still to come, and repeat. And the similar songs, which change as seldom. */
+data class SavedQueue(val queued: List<Queued> = emptyList(), val repeat: Repeat = Repeat.OFF, val similar: SimilarSongs? = null)
 
 /**
  * The last [ResumePoint], saved on every track change and pause, so Android Auto, Bluetooth and the
@@ -86,6 +105,7 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
         return SavedQueue(
             queued = QueueJson.decodeList(prefs[QUEUED]).filter { it.song.key != null && it.key != playing },
             repeat = Repeat.entries.find { it.name == prefs[REPEAT] } ?: Repeat.OFF,
+            similar = QueueJson.decodeSimilar(prefs[FOLLOW]),
         )
     }
 
@@ -93,6 +113,7 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
         queueStore.edit {
             it[QUEUED] = QueueJson.encode(queue.queued)
             it[REPEAT] = queue.repeat.name
+            it.setOrRemove(FOLLOW, queue.similar?.let(QueueJson::encode))
         }
     }
 
@@ -106,7 +127,7 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
         val key = prefs[QUEUED_KEY]?.takeIf { prefs[QUEUED_TRACK] == trackId }
         val from = key?.let { QueueJson.decodeSource(prefs[QUEUED_FROM]) }
         if (station == null && list == null && from == null) return null
-        return ResumePoint(
+        val point = ResumePoint(
             stationId = station,
             trackId = trackId,
             title = prefs[TITLE],
@@ -123,7 +144,11 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
             // For this track: an app from before releases leaves it when it saves another song.
             releaseId = prefs[RELEASE]?.substringAfter("$trackId ", "")?.ifEmpty { null },
         )
+        return QueueJson.decodeAfter(prefs[AFTER], point.state(), point, QueueJson.decodeSimilar(queueStore.data.first()[FOLLOW]))
     }
+
+    /** Which song of which list it is. */
+    private fun ResumePoint.state() = listOf(trackId, list?.source?.type, list?.source?.id, list?.row, key).joinToString(" ")
 
     private fun loadList(prefs: Preferences): ListPoint? = ListPoint(
         source = Source(
@@ -173,6 +198,7 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
             it.setOrRemove(QUEUED_TRACK, point.trackId.takeIf { point.key != null })
             it.setOrRemove(QUEUED_FROM, point.from?.let(QueueJson::encode))
             it.setOrRemove(QUEUED_LIKED, point.liked.takeIf { point.key != null })
+            it.setOrRemove(AFTER, if (list == null) null else QueueJson.encodeAfter(point, point.state()))
         }
     }
 
@@ -211,9 +237,11 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
         val QUEUED_TRACK = stringPreferencesKey("queued_track")
         val QUEUED_FROM = stringPreferencesKey("queued_from")
         val QUEUED_LIKED = booleanPreferencesKey("queued_liked")
+        val AFTER = stringPreferencesKey("after")
 
         // In the file of the queue.
         val QUEUED = stringPreferencesKey("queued")
         val REPEAT = stringPreferencesKey("repeat")
+        val FOLLOW = stringPreferencesKey("follow")
     }
 }

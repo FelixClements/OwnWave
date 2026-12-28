@@ -150,7 +150,7 @@ fun StationsScreen() {
                 Empty(
                     "Nothing here yet",
                     icon = Icons.Default.Radio,
-                    body = "A station plays the songs of one or more playlists that are in your library, optionally only some genres, or the songs of an artist. Each genre and style gets its own station once enough of your library's songs are in it.",
+                    body = "A station plays the songs of one or more playlists that are in your library, optionally only some genres, or the songs of an artist. “Start station” in the menu of a song makes one of songs that sound like it. Each genre and style gets its own station once enough of your library's songs are in it.",
                 )
             }
             else -> cardGrid(list, key = { it.id }) { StationCard(it) }
@@ -289,17 +289,11 @@ fun StationScreen(id: String, session: Session) {
             HeroHeader(
                 color = color,
                 art = { Art(app.stationCover(s.id), s.name, Modifier.fillMaxWidth().aspectSquare()) },
-                kind = when {
-                    s.artist != null -> "Your artist station"
-                    !s.parentGenre.isNullOrEmpty() -> "Style station"
-                    genreStation -> "Genre station"
-                    s.shared -> "Station"
-                    else -> "Your station"
-                },
+                kind = stationKind(s),
                 title = s.name,
                 meta = {
                     val text = buildAnnotatedString {
-                        if (s.artist == null) {
+                        if (s.artist == null && s.song == null) {
                             withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(genreLabel(s)) }
                             append("  •  ")
                         }
@@ -317,6 +311,7 @@ fun StationScreen(id: String, session: Session) {
                     val genrePage = if (genreStation) s.parentGenre?.takeIf { it.isNotEmpty() } ?: s.genres.firstOrNull() else null
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         s.artist?.let { ArtistLinks(listOf(it), it.name, fontSize = 14.sp, color = Ow.Ink, fontWeight = FontWeight.SemiBold, underline = true, linkPadding = PaddingValues(bottom = 4.dp)) }
+                        s.song?.let { StartSong(it) }
                         Text(
                             text,
                             fontSize = 14.sp,
@@ -347,7 +342,8 @@ fun StationScreen(id: String, session: Session) {
                         label = if (active && player.state.isPlaying) "Pause" else "Play ${s.name}",
                         onClick = { player.playOrToggle(s.id, s.name) },
                     )
-                    if (!active) OwIconButton(Icons.Default.Refresh, "Shuffle the preview", preview.refresh)
+                    // A song station starts with its song, and then those most like it.
+                    if (!active && s.song == null) OwIconButton(Icons.Default.Refresh, "Shuffle the preview", preview.refresh)
                     if (canChange && s.artist != null) {
                         val similar = s.similarSongs == true
                         OwButton(
@@ -359,7 +355,7 @@ fun StationScreen(id: String, session: Session) {
                             loading = save.pending,
                             icon = SimilarIcon,
                         )
-                    } else if (canChange && !genreStation) {
+                    } else if (canChange && !genreStation && s.song == null) {
                         OwButton(
                             if (s.enhance) "Enhanced" else "Enhance",
                             { change(StationRequest(enhance = !s.enhance)) },
@@ -370,7 +366,7 @@ fun StationScreen(id: String, session: Session) {
                         )
                     }
                     if (canChange) {
-                        OwIconButton(Icons.Default.Edit, if (genreStation) "Rename station" else "Edit station", { editing = true })
+                        OwIconButton(Icons.Default.Edit, if (genreStation || s.song != null) "Rename station" else "Edit station", { editing = true })
                         // Genre stations are hidden in Admin, not deleted.
                         if (!genreStation) OwIconButton(Icons.Default.Delete, "Delete station", { deleting = true })
                     }
@@ -380,9 +376,10 @@ fun StationScreen(id: String, session: Session) {
         item(key = "head") {
             Column(Modifier.padding(horizontal = PagePad)) {
                 ErrorText(del.error ?: save.error)
+                s.song?.let { SongStationNotes(it, s.trackCount) }
                 Text(
                     buildAnnotatedString {
-                        append(if (active) "Now playing and up next" else "Coming up when you press play (shuffled each time)")
+                        append(if (active) "Now playing and up next" else "Coming up when you press play" + if (s.song == null) " (shuffled each time)" else "")
                         if (shown in 1 until s.trackCount) {
                             withStyle(SpanStyle(fontWeight = FontWeight.Normal)) { append(" · showing $shown of ${Format.plural(s.trackCount, "track")}") }
                         }
@@ -399,8 +396,11 @@ fun StationScreen(id: String, session: Session) {
         } else if (tracks.isEmpty()) {
             item(key = "empty") {
                 val artist = s.artist
+                val song = s.song
                 if (artist != null) {
                     EmptyArtistStation(artist)
+                } else if (song != null) {
+                    Empty("No tracks right now", body = noSongs(song))
                 } else {
                     Empty(
                         "No tracks yet",

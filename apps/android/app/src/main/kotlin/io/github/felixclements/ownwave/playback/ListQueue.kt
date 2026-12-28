@@ -48,6 +48,10 @@ class ListQueue(
     private val rows = HashSet<String>()
     private val ids = HashSet<String>()
 
+    /** Every song that was read, also the ones that are left out. */
+    val known: Set<String> get() = read
+    private val read = HashSet<String>()
+
     /** A saved song that is no longer in the list. */
     private var kept: String? = null
 
@@ -61,6 +65,7 @@ class ListQueue(
     fun read(page: SongPage) {
         if (rows.isEmpty()) first = page.at
         page.source?.let { source = it }
+        page.songs.mapTo(read) { it.id }
         val fresh = page.songs.mapIndexedNotNull { i, song -> if (rows.add(song.row)) entry(song, page.at + i) else null }
         more = page.more && fresh.isNotEmpty()
         next = page.next
@@ -100,6 +105,7 @@ class ListQueue(
         it.first = first
         it.rows += rows
         it.ids += ids
+        it.read += read
         it.kept = kept
         it.entries = it.inTurn(entries.map { e -> it.entry(e.song, e.place) })
     }
@@ -109,6 +115,7 @@ class ListQueue(
         if (indexOf(song.row) >= 0) return
         rows += song.row
         ids += song.id
+        read += song.id
         kept = song.row
         entries = entries.toMutableList().apply { add(turn(song.row, place), entry(song, place)) }
     }

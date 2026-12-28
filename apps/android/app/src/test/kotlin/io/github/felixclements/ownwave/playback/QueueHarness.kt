@@ -146,6 +146,13 @@ open class QueueHarness {
             waits++
         }
 
+        /** How often the pages were told of a change that is not one of the songs. */
+        var updates = 0
+
+        override fun updated() {
+            updates++
+        }
+
         override fun problem(message: String) {
             problems += message
         }
@@ -153,6 +160,7 @@ open class QueueHarness {
         /** The current song plays to its end. */
         fun playOut() {
             queue.onHeard()
+            queue.onProgress(counts = true)
             if (repeatsOne) {
                 moved()
             } else if (index + 1 < size) {
@@ -165,6 +173,11 @@ open class QueueHarness {
         }
 
         fun next() = goTo(index + 1)
+
+        /** The next button of the app, the notification or a headset, which can have nothing to go to. */
+        fun pressNext() {
+            if (index + 1 < size) next() else if (queue.goesOn) queue.onNext()
+        }
 
         fun previous() {
             queue.onSeek()
@@ -182,7 +195,14 @@ open class QueueHarness {
     }
 
     val player = FakePlayer()
-    val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher())
+    private val dispatcher = UnconfinedTestDispatcher()
+    val scope = CoroutineScope(SupervisorJob() + dispatcher)
+
+    /** This much time passes for what waits. */
+    fun pass(ms: Long) {
+        dispatcher.scheduler.advanceTimeBy(ms)
+        dispatcher.scheduler.runCurrent()
+    }
 
     /** What the server has, by source. */
     val lists = HashMap<Source, MutableList<Song>>()
@@ -204,6 +224,16 @@ open class QueueHarness {
         return if (online) Result.success(value()) else Result.failure(IOException("offline"))
     }
 
+    /** What the server answers when it is asked for similar songs, one after the other. Then it has none. */
+    val similar = ArrayDeque<List<Song>>()
+
+    /** What it was asked: songs like these, and without those. */
+    val asked = mutableListOf<Pair<List<String>, List<String>>>()
+
+    /** When set, similar songs wait for it. */
+    var similarGate: CompletableDeferred<Unit>? = null
+    var similarOnline = true
+
     /** The bans the server has. */
     val bans = mutableSetOf<String>()
     var seed = 42L
@@ -223,6 +253,11 @@ open class QueueHarness {
                     SongPage(songs, offset, offset + songs.size, more = offset + songs.size < all.size)
                 }
             }
+        },
+        findSimilar = { like, without ->
+            asked += like to without
+            similarGate?.await()
+            if (similarOnline) Result.success(similar.removeFirstOrNull().orEmpty()) else Result.failure(IOException("offline"))
         },
         loadBans = { if (online) Result.success(bans.toSet()) else Result.failure(IOException("offline")) },
         newSeed = { seed++ },
@@ -264,15 +299,17 @@ open class QueueHarness {
         }
     }
 
-    fun savedPoint(): ResumePoint {
+    fun savedPoint(positionMs: Long = 0): ResumePoint {
         val ref = player.current!!
         val queued = queue.playing
-        return if (queued == null) {
-            ResumePoint(ref.stationId, ref.trackId, "T", null, null, null, 0, list = ref.row?.let(queue::listPoint))
-        } else {
-            val station = queue.source?.takeIf { it.isStation }?.id
-            ResumePoint(station, ref.trackId, "T", null, null, null, 0, list = queue.listPoint(), key = queued.key, from = queued.from)
-        }
+        return queue.withSimilar(
+            if (queued == null) {
+                ResumePoint(ref.stationId, ref.trackId, "T", null, null, null, positionMs, list = ref.row?.takeIf { !ref.isSimilar }?.let(queue::listPoint))
+            } else {
+                val station = queue.source?.takeIf { it.isStation }?.id
+                ResumePoint(station, ref.trackId, "T", null, null, null, positionMs, list = queue.listPoint(), key = queued.key, from = queued.from)
+            },
+        )
     }
 
     /** As after the process was killed. */
@@ -281,5 +318,6 @@ open class QueueHarness {
         it.stations += stations
         it.online = online
         it.bans += bans
+        it.keys = keys
     }
 }

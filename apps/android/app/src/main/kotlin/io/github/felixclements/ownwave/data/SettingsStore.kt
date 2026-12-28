@@ -2,6 +2,7 @@ package io.github.felixclements.ownwave.data
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -48,6 +49,13 @@ class SettingsStore(private val dataStore: DataStore<Preferences>, scope: Corout
         dataStore.edit { it[MOBILE] = quality.value }
     }
 
+    /** Whether songs that sound like it follow a list. Null until it was read: the player starts with what the user chose. */
+    val playOn: StateFlow<Boolean?> = dataStore.data.map { it[PLAY_ON] ?: true }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    suspend fun setPlayOn(on: Boolean) {
+        dataStore.edit { it[PLAY_ON] = on }
+    }
+
     /** Null until it was read, so that no page shows one order and then another. For whoever uses the phone: it tells nothing about a user. */
     val sorts: StateFlow<LibrarySorts?> = dataStore.data.map { LibrarySorts(it[BY_NAME].orEmpty()) }.stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -60,6 +68,7 @@ class SettingsStore(private val dataStore: DataStore<Preferences>, scope: Corout
     private companion object {
         val WIFI = stringPreferencesKey("quality_wifi")
         val MOBILE = stringPreferencesKey("quality_mobile")
+        val PLAY_ON = booleanPreferencesKey("play_on")
 
         /** The tabs of the Library that are sorted by name. */
         val BY_NAME = stringSetPreferencesKey("library_by_name")

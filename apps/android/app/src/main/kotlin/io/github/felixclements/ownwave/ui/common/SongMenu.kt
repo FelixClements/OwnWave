@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.DropdownMenu
@@ -79,6 +80,7 @@ private fun songEntries(target: SongMenuTarget, onNavigate: () -> Unit): List<Me
         add(MenuEntry("Play next", Icons.AutoMirrored.Filled.PlaylistPlay) { player.enqueue(song, from, first = true) })
         add(MenuEntry("Add to queue", Icons.AutoMirrored.Filled.QueueMusic) { player.enqueue(song, from) })
         add(MenuEntry("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { playlists.addToPlaylist(ToAdd(song.title, listOf(song))) })
+        add(MenuEntry("Start station", Icons.Default.Radio) { player.startStation(song.id) })
         song.artists.forEach { artist ->
             add(
                 MenuEntry(if (song.artists.size > 1) "Go to ${artist.name}" else "Go to artist", Icons.Default.Person) {

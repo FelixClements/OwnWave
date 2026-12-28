@@ -45,15 +45,16 @@ fun rememberGenreNames(): (String) -> String {
     return { id -> names[id] ?: id.replace('_', ' ') }
 }
 
-/** "Techno, House", "All genres" or "Artist station". */
+/** "Techno, House", "All genres", "Artist station" or "Song station". */
 @Composable
 fun rememberStationGenreLabel(): (Station) -> String {
     val name = rememberGenreNames()
-    return { s ->
-        when {
-            s.artist != null -> "Artist station"
-            s.genres.isEmpty() -> "All genres"
-            else -> s.genres.joinToString(", ") { name(it) }
-        }
-    }
+    return { stationLabel(it, name) }
+}
+
+fun stationLabel(s: Station, genreName: (String) -> String): String = when {
+    s.artist != null -> "Artist station"
+    s.song != null -> "Song station"
+    s.genres.isEmpty() -> "All genres"
+    else -> s.genres.joinToString(", ", transform = genreName)
 }

@@ -28,6 +28,7 @@ import io.github.felixclements.ownwave.playback.PlaybackService
 import io.github.felixclements.ownwave.playback.Queued
 import io.github.felixclements.ownwave.playback.Repeat
 import io.github.felixclements.ownwave.playback.Song
+import io.github.felixclements.ownwave.playback.SongStart
 import io.github.felixclements.ownwave.playback.Source
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -71,16 +72,22 @@ data class PlayerUiState(
     /** False while the stream has no known length: the first play in a new quality streams as it transcodes. */
     val seekable: Boolean = false,
     val liked: Boolean = false,
-    /** The songs the user queued, and then what the station or list goes on with. */
+    /** The songs the user queued, then what the station or list goes on with, and then similar songs. */
     val queued: List<TrackUi> = emptyList(),
     val upNext: List<TrackUi> = emptyList(),
+    val similarNext: List<TrackUi> = emptyList(),
     /** What the current song plays from, and its row when that is a list. For a queued song: what it was queued from. */
     val source: Source? = null,
     val row: String? = null,
     /** The user queued the current song. */
     val isQueued: Boolean = false,
-    /** The station or list that plays, also while a queued song does. */
+    /** The station or list that plays, or the similar songs after it, also while a queued song does. */
     val playing: Source? = null,
+    /** More of [playing] is to come than the player has. */
+    val more: Boolean = false,
+    /** What the similar songs after the list are called, and whether there are none. */
+    val similarName: String? = null,
+    val noneSimilar: Boolean = false,
     val shuffled: Boolean = false,
     val repeat: Repeat = Repeat.OFF,
     /** The list has ended and waits at its first song. */
@@ -88,6 +95,9 @@ data class PlayerUiState(
 ) {
     /** The station playing (or loading). */
     val stationId: String? get() = playing?.takeIf { it.isStation }?.id
+
+    /** The list is over, and similar songs play. */
+    val beyond: Boolean get() = playing?.isSimilar == true
 }
 
 /** Repeat after a tap on its button. A station goes on by itself, so it only repeats one song. */
@@ -120,6 +130,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     /** The list that is being read before it can play. */
     private val _loading = MutableStateFlow<ListStart?>(null)
     val loading: StateFlow<ListStart?> = _loading.asStateFlow()
+
+    /** The song whose station is on its way. */
+    private val _starting = MutableStateFlow<String?>(null)
+    val starting: StateFlow<String?> = _starting.asStateFlow()
+    private var start: Any? = null
 
     private var controller: MediaController? = null
     private val controllerFuture = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java)))
@@ -174,6 +189,36 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             if (_loading.value === start) _loading.value = null
             // Not when something else was started meanwhile: that is no error.
             if (result == null || result.resultCode < 0) say(result?.sessionError?.message ?: "Could not play this list.")
+        }
+    }
+
+    /**
+     * Makes the station of a song, or takes the one there is, and plays it. What plays goes on until
+     * then. Asks once, also when it is pressed twice.
+     */
+    fun startStation(songId: String) {
+        val c = controller ?: return
+        if (_starting.value == songId) return
+        val mine = Any()
+        start = mine
+        _starting.value = songId
+        viewModelScope.launch {
+            val slow = launch {
+                delay(SLOW_MS)
+                say("Starting the station…", brief = true)
+            }
+            val args = Bundle().apply { putString(Commands.ARG_TRACK_ID, songId) }
+            val result = runCatching { c.sendCustomCommand(Commands.START_STATION, args).await() }.getOrNull()
+            slow.cancel()
+            // Another station was started meanwhile: only that one has something to say.
+            if (start !== mine) return@launch
+            _starting.value = null
+            val how = SongStart.entries.find { it.name == result?.extras?.getString(Commands.ARG_STARTED) }
+            when {
+                how != null -> say(started(how, result?.extras?.getString(Commands.ARG_NAME).orEmpty()))
+                // Not when something else was started: that is no error.
+                result == null || result.resultCode < 0 -> say(result?.sessionError?.message ?: "Could not start the station. Try again.")
+            }
         }
     }
 
@@ -263,32 +308,36 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val ref = item?.mediaId?.let(MediaIds::parseTrack)
         val trackId = ref?.trackId
         val extras = c.sessionExtras
-        val playing = Commands.source(extras)
+        val shown = Commands.source(extras)
         // A station that loads is the current item until its songs are here.
         val loading = item?.mediaId?.let(MediaIds::parseStation)?.let(Source::station)
-        val own = item?.mediaMetadata?.extras?.let(ItemExtras::from)
-        val source = own ?: ref?.from?.let { from -> playing?.takeIf { it.type == from.type && it.id == from.id } ?: Source(from.type, from.id) }
+        val fresh = extras.getString(Commands.EXTRA_TRACK_ID) == trackId
+        val (from, source, playing) = origins(ref, item?.mediaMetadata?.extras?.let(ItemExtras::from), shown, fresh)
         val next = c.currentMediaItemIndex + 1
         val following = (next until c.mediaItemCount).firstOrNull { MediaIds.parseTrack(c.getMediaItemAt(it).mediaId)?.key == null } ?: c.mediaItemCount
+        val (similar, upNext) = (following until minOf(c.mediaItemCount, following + UP_NEXT_COUNT)).map { c.getMediaItemAt(it) }
+            .partition { MediaIds.parseTrack(it.mediaId)?.isSimilar == true }
         _positionMs.value = c.currentPosition
         _state.value = PlayerUiState(
-            current = item?.takeIf { trackId != null }?.toUi(source),
+            current = item?.takeIf { trackId != null }?.toUi(from),
             isPlaying = c.isPlaying,
             buffering = c.playbackState == Player.STATE_BUFFERING,
             durationMs = c.duration.takeIf { it != C.TIME_UNSET } ?: item?.mediaMetadata?.durationMs ?: 0,
             seekable = c.isCurrentMediaItemSeekable && c.duration != C.TIME_UNSET,
-            liked = trackId != null && extras.getString(Commands.EXTRA_TRACK_ID) == trackId &&
-                extras.getBoolean(Commands.EXTRA_LIKED),
+            liked = trackId != null && fresh && extras.getBoolean(Commands.EXTRA_LIKED),
             source = source,
             row = ref?.row,
             isQueued = ref?.key != null,
-            // The extras can come a moment after the song, and then still name what played before.
-            playing = loading ?: if (ref?.key != null) playing else source,
+            playing = loading ?: playing,
+            more = extras.getBoolean(Commands.EXTRA_MORE),
+            similarName = extras.getString(Commands.EXTRA_SIMILAR),
+            noneSimilar = extras.getBoolean(Commands.EXTRA_NONE_SIMILAR),
             shuffled = extras.getBoolean(Commands.EXTRA_SHUFFLED),
             repeat = Repeat.entries.find { it.name == extras.getString(Commands.EXTRA_REPEAT) } ?: Repeat.OFF,
             over = extras.getBoolean(Commands.EXTRA_OVER),
             queued = (next until following).map { c.getMediaItemAt(it).toUi() },
-            upNext = (following until minOf(c.mediaItemCount, following + UP_NEXT_COUNT)).map { c.getMediaItemAt(it).toUi(playing) },
+            upNext = upNext.map { it.toUi(origin(MediaIds.parseTrack(it.mediaId), null, shown)) },
+            similarNext = similar.map { it.toUi() },
         )
     }
 
@@ -316,5 +365,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val POSITION_POLL_MS = 500L
         const val UP_NEXT_COUNT = 100
+
+        /** An answer that takes longer needs a word. */
+        const val SLOW_MS = 700L
     }
 }
