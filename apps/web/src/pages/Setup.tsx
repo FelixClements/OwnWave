@@ -8,16 +8,17 @@ import { useAuth } from '@/lib/auth';
 import { plural } from '@/lib/format';
 import { isScanFinished, keys, usePlaylistActions, useScan, useScans, useSetupStatus, useStartScan } from '@/lib/queries';
 import { scanPhase } from '@/lib/scan';
-import { AuthLayout } from '@/components/Shell';
+import { AuthLayout, SessionCheckFailed } from '@/components/Shell';
 import { Button, ErrorText, Input, Spinner } from '@/components/ui';
 
 const STEPS = ['Admin account', 'Scan library', 'Add a playlist'];
 
 /** First run: create the admin, scan the music folder, add a Spotify playlist. */
 export function SetupPage() {
-  const { user } = useAuth();
+  const { user, loading, failed } = useAuth();
   const status = useSetupStatus();
-  if (status.isLoading) return <Spinner />;
+  if (loading || status.isLoading) return <Spinner />;
+  if (failed) return <SessionCheckFailed />;
   if (status.data?.setup_completed) return <Navigate to="/" replace />;
   if (status.data?.has_users && !user) return <Navigate to="/login" replace />;
   if (user && !user.is_admin) return <Navigate to="/" replace />;

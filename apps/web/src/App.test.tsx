@@ -80,6 +80,22 @@ describe('App', () => {
     expect(calls.find((c) => c.path === '/api/login')?.body).toEqual({ username: 'felix', password: 'secret-password' });
   });
 
+  it.each(['/', '/setup'])('does not take a failed session check for signed out (%s)', async (path) => {
+    let down = true;
+    signedIn({
+      'GET /api/me': () => {
+        if (down) throw { status: 503, text: 'the server cannot check your session right now; try again' };
+        return admin;
+      },
+    });
+    renderAt(path);
+    expect(await screen.findByRole('alert')).toHaveTextContent('the server cannot check your session right now');
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+    down = false;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('complementary', { name: 'Sidebar' })).toBeInTheDocument();
+  });
+
   it('shows stations on home and in the sidebar', async () => {
     signedIn();
     renderAt('/');

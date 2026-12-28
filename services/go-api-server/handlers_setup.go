@@ -1,8 +1,12 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 
+	"github.com/jackc/pgx/v5"
+
+	"ownwave/api/internal/auth"
 	"ownwave/api/internal/settings"
 )
 
@@ -13,7 +17,13 @@ func (h *Handler) SetupStatus(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, "setup status users", err)
 		return
 	}
-	state, _ := h.settings.Get(ctx, settings.SetupCompleted)
+	// Without the state the web UI would send the admin of a running server
+	// back to setup, so an error is not "not completed".
+	state, err := h.settings.Get(ctx, settings.SetupCompleted)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeInternalError(w, r, "setup status", err)
+		return
+	}
 	completed := false
 	if state != nil {
 		if v, ok := state["completed"].(bool); ok {
@@ -36,7 +46,12 @@ func (h *Handler) SetupStatus(w http.ResponseWriter, r *http.Request) {
 	// This endpoint is public: only an admin finishing setup sees the
 	// library size.
 	if !completed {
-		if user, ok := h.auth.UserFromRequest(r); ok && user.IsAdmin {
+		user, err := h.auth.UserFromRequest(r)
+		if err != nil && !errors.Is(err, auth.ErrUnauthorized) {
+			auth.WriteSessionError(w, r, err)
+			return
+		}
+		if err == nil && user.IsAdmin {
 			if trackCount, err := h.library.CountTracks(ctx); err == nil {
 				resp["track_count"] = trackCount
 			}
