@@ -3,6 +3,7 @@ package playlists
 import (
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -140,6 +141,29 @@ func better(a, b LocalTrack) bool {
 		return a.SampleRate > b.SampleRate
 	}
 	return a.FileSize > b.FileSize
+}
+
+// SongName is what a song is called, to tell whether another file goes by the
+// same title and version and shares an artist.
+type SongName struct {
+	key     string
+	artists []string
+}
+
+// NameSong is the name of a song with this title and artist credit.
+func NameSong(title, credit string) SongName {
+	return SongName{key: titleKey(title), artists: artistNames(credit)}
+}
+
+// SongNames are the names of the songs in a list.
+type SongNames map[string][][]string
+
+func (l SongNames) Add(n SongName) { l[n.key] = append(l[n.key], n.artists) }
+
+// Has reports whether a song of the list goes by this name, also when the
+// length differs and so the two are no copies.
+func (l SongNames) Has(n SongName) bool {
+	return slices.ContainsFunc(l[n.key], func(artists []string) bool { return overlaps(n.artists, artists) })
 }
 
 func overlaps(a, b []string) bool {

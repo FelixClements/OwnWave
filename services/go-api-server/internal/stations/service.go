@@ -119,7 +119,7 @@ const (
 // mainGenres returns the station's main genres: genres, never styles, and
 // the same for every user (bans and hides do not count).
 func (s *Service) mainGenres(ctx context.Context, st Station) ([]string, error) {
-	if st.Kind != KindCustom || st.Artist != nil || st.AllPlaylists || len(st.Genres) > 0 {
+	if !st.ofPlaylists() || st.AllPlaylists || len(st.Genres) > 0 {
 		return []string{}, nil
 	}
 	args := sqlArgs{}

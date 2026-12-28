@@ -112,6 +112,13 @@ func (s Station) ListedGenres() []string {
 	return s.MainGenres
 }
 
+// ofPlaylists reports whether the station plays the songs of playlists. The
+// others are genre stations and those a user started from one thing, such as
+// an artist.
+func (s Station) ofPlaylists() bool {
+	return s.Kind == KindCustom && s.Artist == nil
+}
+
 // Definition returns what the station plays.
 func (s Station) Definition() Definition {
 	d := Definition{Library: s.Kind == KindGenre, AllPlaylists: s.AllPlaylists, PlaylistIDs: s.PlaylistIDs, Genres: s.Genres, Enhance: s.Enhance}
@@ -133,6 +140,24 @@ type Request struct {
 	// ArtistID creates an artist station.
 	ArtistID     *string `json:"artist_id"`
 	SimilarSongs *bool   `json:"similar_songs"`
+}
+
+// refusePool refuses playlists and genres, which a station of this sort is not
+// combined with.
+func (r Request) refusePool(sort string) error {
+	if len(r.PlaylistIDs) > 0 || len(r.Genres) > 0 || (r.AllPlaylists != nil && *r.AllPlaylists) {
+		return fmt.Errorf("%w: %s has no playlists or genres", ErrInvalid, sort)
+	}
+	return nil
+}
+
+// givenName is the name in the request, nil for none.
+func (r Request) givenName() (*string, error) {
+	if r.Name == nil {
+		return nil, nil
+	}
+	name, err := validName(*r.Name)
+	return &name, err
 }
 
 // Normalize trims, dedupes and sorts the definition of a playlist station and
