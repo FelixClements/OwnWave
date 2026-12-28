@@ -498,7 +498,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** An artist with their songs by release */
+        /**
+         * An artist with their songs by release
+         * @description An artist without songs has a page only for a user who follows them
+         *     or has a station of them, with no releases. For others it is a 404.
+         */
         get: operations["getArtist"];
         put?: never;
         post?: never;
@@ -1028,6 +1032,108 @@ export interface paths {
         put: operations["movePersonalPlaylistEntry"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/saved-releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The releases the user saved, newest first
+         * @description All of them in one answer, so that clients can sort and filter.
+         *     Only the user sees what they saved. The cover is at
+         *     `/api/releases/{id}/cover`.
+         *
+         *     A release can get another id when its files are tagged again or
+         *     moved. The save goes along at once, with its `saved_at`: do not keep
+         *     ids for longer than the list. A release whose songs have all left the
+         *     library is not in the list, and is there again when they return.
+         */
+        get: operations["listSavedReleases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/releases/{id}/saved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save a release
+         * @description Twice is fine; it stays where it is in the list.
+         */
+        put: operations["saveRelease"];
+        post?: never;
+        /**
+         * Take a release off the saved ones
+         * @description Also right when it is not saved, or not in the library any more. A
+         *     release that has another id by now can be named by its old one.
+         */
+        delete: operations["unsaveRelease"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/followed-artists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The artists the user follows, newest first
+         * @description All of them in one answer, so that clients can sort and filter.
+         *     Only the user sees whom they follow. The cover is at
+         *     `/api/artists/{id}/cover`.
+         *
+         *     An artist whose songs have all left the library stays in the list,
+         *     with a `song_count` of 0.
+         */
+        get: operations["listFollowedArtists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artists/{id}/followed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Follow an artist
+         * @description Twice is fine; they stay where they are in the list. It does not
+         *     look for music outside the library.
+         */
+        put: operations["followArtist"];
+        post?: never;
+        /**
+         * Stop following an artist
+         * @description Also right when the user does not follow them, or they are not in the library any more.
+         */
+        delete: operations["unfollowArtist"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1865,6 +1971,8 @@ export interface components {
             similar_count?: number;
             /** @description The user's station of this artist; left out when they have none */
             station?: components["schemas"]["Station"];
+            /** @description The user follows the artist */
+            followed?: boolean;
         };
         ArtistRelease: {
             /** @description Left out for the songs without a release */
@@ -1900,6 +2008,30 @@ export interface components {
              */
             duration_seconds: number;
             songs: components["schemas"]["Track"][];
+            /** @description The user saved the release */
+            saved?: boolean;
+        };
+        /** @description A release the user saved; GET /api/releases/{id} is its page */
+        SavedRelease: {
+            id: string;
+            title: string;
+            /** @description Left out when the files name none */
+            album_artist?: string;
+            /** @description The latest year in the date tags of its songs; left out when they have none */
+            year?: number;
+            /** @description Songs on the release, several files of one song counted once */
+            song_count: number;
+            /** Format: date-time */
+            saved_at: string;
+        };
+        /** @description An artist the user follows; GET /api/artists/{id} is their page */
+        FollowedArtist: {
+            id: string;
+            name: string;
+            /** @description Songs that credit the artist, copies counted once; 0 when all have left the library */
+            song_count: number;
+            /** Format: date-time */
+            followed_at: string;
         };
         Station: {
             id: string;
@@ -2891,7 +3023,7 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
-                    /** @description Station it played on ('' = none) */
+                    /** @description Station it played on ('' = none). One that does not exist (any more) is left out, and the play still counts */
                     station_id?: string;
                 };
             };
@@ -3932,6 +4064,136 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    listSavedReleases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved releases */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        releases: components["schemas"]["SavedRelease"][];
+                    };
+                };
+            };
+        };
+    };
+    saveRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    unsaveRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not saved (any more) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+        };
+    };
+    listFollowedArtists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Followed artists */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        artists: components["schemas"]["FollowedArtist"][];
+                    };
+                };
+            };
+        };
+    };
+    followArtist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Followed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    unfollowArtist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not followed (any more) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
         };
     };
     listGenres: {

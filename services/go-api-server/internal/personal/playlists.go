@@ -1,9 +1,11 @@
-// Package personal keeps what belongs to one user alone: personal playlists
-// (docs/adr/0012), which are not the Spotify playlists of package playlists.
+// Package personal keeps what belongs to one user alone (docs/adr/0012):
+// personal playlists, which are not the Spotify playlists of package playlists,
+// saved releases and followed artists.
 //
-// It is the only writer of personal_playlists and personal_playlist_entries
-// (ADR 0005). Every function takes the user and finds only what is theirs:
-// anything else is ErrNotFound, for admins too.
+// It is the only writer of personal_playlists, personal_playlist_entries,
+// saved_releases and followed_artists (ADR 0005). Every function for a request
+// takes the user and finds only what is theirs: a playlist of anybody else is
+// ErrNotFound, for admins too.
 package personal
 
 import (

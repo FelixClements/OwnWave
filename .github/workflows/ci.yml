@@ -101,6 +101,15 @@ jobs:
           TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           DATABASE_URL=postgres://unused@localhost/unused PYTHONPATH=src pytest -q tests
 
+      # The Go service on libraries that the real scan of the analytics service
+      # makes. These tests are skipped above, where that is not installed yet.
+      - name: Test Go with real scans
+        run: |
+          cd services/go-api-server
+          OWNWAVE_TEST_PYTHON=python \
+          OWNWAVE_TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          go test -tags=integration -run '^TestRealScan' .
+
       - name: Build Docker images
         env:
           DOWNLOAD_GENRE_MODELS: "false"
