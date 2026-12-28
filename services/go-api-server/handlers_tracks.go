@@ -73,13 +73,49 @@ func (h *Handler) RecordPlay(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// ID and PlayedAt take any JSON value: one that is no text is a mistake of
+	// a client that reports late, and must not count as a play now.
 	var req struct {
 		StationID string `json:"station_id"`
+		ID        any    `json:"id"`
+		PlayedAt  any    `json:"played_at"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.ID != nil || req.PlayedAt != nil {
+		h.recordLatePlay(w, r, user.ID, trackID, req.StationID, req.ID, req.PlayedAt)
+		return
+	}
 	if err := h.listening.Record(r.Context(), user.ID, trackID, req.StationID); err != nil {
 		writeInternalError(w, r, "record play", err)
 		return
+	}
+	w.WriteHeader(204)
+}
+
+// recordLatePlay stores a play that has an id or a time. Clients never send a
+// refused report again and keep on sending one that failed, so a play that
+// cannot be stored is left out, and that is no error.
+func (h *Handler) recordLatePlay(w http.ResponseWriter, r *http.Request, userID, trackID, stationID string, id, playedAt any) {
+	play := listening.LatePlay{TrackID: trackID, StationID: stationID}
+	ok := true
+	for _, v := range []struct {
+		given any
+		text  *string
+	}{{id, &play.ID}, {playedAt, &play.PlayedAt}} {
+		if v.given != nil {
+			*v.text, _ = v.given.(string)
+			ok = ok && *v.text != ""
+		}
+	}
+	if ok {
+		var err error
+		if ok, err = h.listening.RecordLate(r.Context(), userID, play); err != nil {
+			writeInternalError(w, r, "record late play", err)
+			return
+		}
+	}
+	if !ok {
+		slog.Warn("a play with a bad id or time left out")
 	}
 	w.WriteHeader(204)
 }

@@ -275,6 +275,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tracks/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a song as a whole file, to keep
+         * @description Sends only files that are complete: with a `Content-Length`, an
+         *     `ETag` and Range support, also in the qualities that are transcoded.
+         *     A file that must be made first is waited for, up to 5 seconds. After
+         *     that the answer is a 503, and the work goes on: ask again.
+         *
+         *     **A download is finished when the status was 200 or 206, there was an
+         *     `ETag`, and all bytes of the file have arrived.** Nothing else is a
+         *     file, and an answer that ends early is not one either.
+         *
+         *     To go on with a part, send `Range: bytes=<n>-` with the `ETag` of the
+         *     first answer in `If-Range` (another file is a 200 with all of it from
+         *     the start: throw the part away) or in `If-Match` (another file is a
+         *     412). Use `If-Match` with a client that takes the 200 of a Range
+         *     request for the old file and skips the bytes it has, as Media3 does.
+         *     The part stays good for as long as the song does not change, also when
+         *     the server was restarted or made the file again.
+         *
+         *     Downloads have their own budget per user, 300 requests and 5 more
+         *     every second, whatever the address. It has nothing to do with the
+         *     limit of `/api/stream/{id}`. Every request counts, also for a part and
+         *     after a 503. Playing goes first: downloads get at most half of the
+         *     transcoding slots, and give one up when a play needs it.
+         *
+         *     What to do with each answer:
+         *
+         *     - 200, 206: the file, or the part. Keep `X-Download-Version` with it.
+         *     - 204: the song is gone. There is no file: remove the song.
+         *     - 304: only with `If-None-Match`: the file is still the same.
+         *     - 412: the file is another one by now. Start again without the part.
+         *     - 416: the part begins at or after the end of the file. If it has all
+         *       the bytes, it is finished; else start again.
+         *     - 429: wait `Retry-After` seconds before the next download of any song.
+         *     - 503: this song is not ready, or its file is away for now (the music
+         *       folder is not mounted). Ask again after `Retry-After` seconds, and
+         *       go on with other songs meanwhile. What was downloaded stays good.
+         *     - 500: this song cannot be converted now. Leave it for some hours.
+         *     - 401: sign in again. Downloads stay.
+         *     - 400, 428: a mistake in the request. Sending it again gives the same
+         *       answer.
+         *     - 404: the server is older than this endpoint. Ask for no other song:
+         *       hundreds of 404s get a client banned by some proxies. To find out
+         *       with one request, call `POST /api/downloads/check` first.
+         */
+        get: operations["downloadTrack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/downloads/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Which downloaded songs are gone or have changed
+         * @description Asks about up to 500 downloads and gets an answer for each, in the
+         *     same order. An id may be there twice, with two versions.
+         *
+         *     A song has `changed` when a download would sound different now: other
+         *     audio in the file, a loudness that differs by half a dB or more, or
+         *     another setting of the transcoder. New tags or covers, another folder
+         *     and a better copy of the song are no change. A song whose file is away
+         *     for a time, such as while the music folder is not mounted, is `there`.
+         *
+         *     `version` replaces the one the client has: files get new tags, and
+         *     with the new version the server need not read them again next time.
+         *
+         *     Now and then it takes longer to find out than the 5 seconds the
+         *     server takes for an answer, after many files got new tags. Such a song
+         *     is `there` with the version it had, and is known the next time.
+         *
+         *     Call it once before downloading too. A 404 or 405 means that the
+         *     server is too old for downloads.
+         */
+        post: operations["checkDownloads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tracks/{id}/played": {
         parameters: {
             query?: never;
@@ -284,7 +382,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record a play (for history and "recently played first") */
+        /**
+         * Record a play (for history and "recently played first")
+         * @description Without `id` and `played_at` it is a play of this moment, and every
+         *     call counts.
+         *
+         *     With them a client can report later and send a report again when it
+         *     got no answer. An `id` the user already reported is ignored. A play
+         *     that cannot be stored is left out without an error: its song no longer
+         *     exists, it is more than 90 days old, or its `id` or `played_at` is not
+         *     as described. So a 204 means that the report is done with, and only a
+         *     5xx or no answer is a reason to send it again.
+         *
+         *     A server that does not know `/api/downloads/check` does not know `id`
+         *     and `played_at` either: it counts the play now, each time.
+         *
+         *     There is no limit on these calls, and plays may arrive in any order:
+         *     the history, the station order and "Recently played" go by
+         *     `played_at`. Hundreds of them can be sent one after the other.
+         */
         post: operations["recordPlay"];
         delete?: never;
         options?: never;
@@ -1978,6 +2094,19 @@ export interface components {
             /** @description The id of that station, release, playlist or artist, if it has one. The listen is stored without it when it is not a UUID, or names a station the user may not see */
             from_id?: string | null;
         };
+        CheckedDownload: {
+            /** @description As in the request */
+            id: string;
+            /**
+             * @description `there`: keep the download.
+             *     `changed`: download it again; until then the old one can be played.
+             *     `gone`: the song no longer exists.
+             * @enum {string}
+             */
+            state: "there" | "changed" | "gone";
+            /** @description Keep this one from now on. Left out for a song that is not `there` or had none in the request */
+            version?: string;
+        };
         HistoryEntry: {
             track_id: string;
             title: string;
@@ -2659,6 +2788,17 @@ export interface components {
         };
     };
     responses: {
+        /** @description Not now */
+        TryLater: {
+            headers: {
+                /** @description Seconds to wait */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "text/plain": string;
+            };
+        };
         /** @description Error message */
         Error: {
             headers: {
@@ -2757,7 +2897,10 @@ export interface components {
         id: string;
     };
     requestBodies: never;
-    headers: never;
+    headers: {
+        /** @description What the download was made from, for `POST /api/downloads/check`. Any text without spaces, up to 200 characters */
+        DownloadVersion: string;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
@@ -3093,6 +3236,122 @@ export interface operations {
             503: components["responses"]["Error"];
         };
     };
+    downloadTrack: {
+        parameters: {
+            query?: {
+                /** @description As for a stream, but Opus 160 kbps when it is left out */
+                quality?: components["schemas"]["Quality"];
+                /** @description Loudness normalisation (default true). It says nothing about `original` */
+                normalize?: boolean;
+            };
+            header?: {
+                /** @description Needs `If-Range` or `If-Match`, unless it begins at 0 */
+                Range?: string;
+                "If-Range"?: string;
+                "If-Match"?: string;
+                "If-None-Match"?: string;
+            };
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole file */
+            200: {
+                headers: {
+                    "Content-Length"?: number;
+                    /** @description Names the bytes of this file */
+                    ETag?: string;
+                    "X-Download-Version": components["headers"]["DownloadVersion"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/ogg": string;
+                    "audio/flac": string;
+                    "audio/mpeg": string;
+                    "audio/aac": string;
+                };
+            };
+            /** @description The song no longer exists. Not a 404, so that hundreds of them don't look like path probing to the edge proxy */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The part that was asked for, of the same file */
+            206: {
+                headers: {
+                    "Content-Range"?: string;
+                    ETag?: string;
+                    "X-Download-Version": components["headers"]["DownloadVersion"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The client has this file */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            /** @description The file is not the one of If-Match */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The part begins after the end of the file */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            428: components["responses"]["Error"];
+            429: components["responses"]["TryLater"];
+            500: components["responses"]["Error"];
+            503: components["responses"]["TryLater"];
+        };
+    };
+    checkDownloads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    tracks: {
+                        id: string;
+                        /** @description `X-Download-Version` of the download, or the last `version` of this endpoint. Without it a song is only `there` or `gone` */
+                        version?: string | null;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description One answer for each */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        tracks: components["schemas"]["CheckedDownload"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+        };
+    };
     recordPlay: {
         parameters: {
             query?: never;
@@ -3107,6 +3366,13 @@ export interface operations {
                 "application/json": {
                     /** @description Station it played on ('' = none). One that does not exist (any more) is left out, and the play still counts */
                     station_id?: string;
+                    /** @description A random UUID the client makes for this play */
+                    id?: string | null;
+                    /**
+                     * Format: date-time
+                     * @description When the play counted: after 30 seconds, or half the song if that is shorter, which is when it is reported online. A time in the future is stored as now
+                     */
+                    played_at?: string | null;
                 };
             };
         };

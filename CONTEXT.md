@@ -122,6 +122,20 @@ _Avoid_: play (that is what the history counts, from 30 seconds or half the song
 A listen that ended because the user went to the next song or removed this one before 30 seconds or half the song, whichever is shorter, had been heard. Going back, starting something else or stopping is not a skip.
 _Avoid_: dislike, next (that is the button)
 
+**Late play**:
+A play that a phone reports afterwards, because it was offline. It counts from when the song was played, and once however often it is sent.
+_Avoid_: offline play, delayed play
+
+### Offline
+
+**Download**:
+A whole song that an app keeps to play without a connection, as the original or in one of the stream qualities. It is of one file, so a better copy of the song changes nothing about it.
+_Avoid_: offline copy (a copy is another file of the song), cached song
+
+**Version** (of a download):
+What a download was made from. It becomes another one when the song would sound different if it were downloaded again, and not when only its tags or its place in the music folder changed.
+_Avoid_: ETag (that names the exact bytes, to go on with a part), revision
+
 ### Genres
 
 **Genre**:

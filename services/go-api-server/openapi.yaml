@@ -258,16 +258,179 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /api/tracks/{id}/download:
+    get:
+      operationId: downloadTrack
+      tags: [playback]
+      summary: Download a song as a whole file, to keep
+      description: |
+        Sends only files that are complete: with a `Content-Length`, an
+        `ETag` and Range support, also in the qualities that are transcoded.
+        A file that must be made first is waited for, up to 5 seconds. After
+        that the answer is a 503, and the work goes on: ask again.
+
+        **A download is finished when the status was 200 or 206, there was an
+        `ETag`, and all bytes of the file have arrived.** Nothing else is a
+        file, and an answer that ends early is not one either.
+
+        To go on with a part, send `Range: bytes=<n>-` with the `ETag` of the
+        first answer in `If-Range` (another file is a 200 with all of it from
+        the start: throw the part away) or in `If-Match` (another file is a
+        412). Use `If-Match` with a client that takes the 200 of a Range
+        request for the old file and skips the bytes it has, as Media3 does.
+        The part stays good for as long as the song does not change, also when
+        the server was restarted or made the file again.
+
+        Downloads have their own budget per user, 300 requests and 5 more
+        every second, whatever the address. It has nothing to do with the
+        limit of `/api/stream/{id}`. Every request counts, also for a part and
+        after a 503. Playing goes first: downloads get at most half of the
+        transcoding slots, and give one up when a play needs it.
+
+        What to do with each answer:
+
+        - 200, 206: the file, or the part. Keep `X-Download-Version` with it.
+        - 204: the song is gone. There is no file: remove the song.
+        - 304: only with `If-None-Match`: the file is still the same.
+        - 412: the file is another one by now. Start again without the part.
+        - 416: the part begins at or after the end of the file. If it has all
+          the bytes, it is finished; else start again.
+        - 429: wait `Retry-After` seconds before the next download of any song.
+        - 503: this song is not ready, or its file is away for now (the music
+          folder is not mounted). Ask again after `Retry-After` seconds, and
+          go on with other songs meanwhile. What was downloaded stays good.
+        - 500: this song cannot be converted now. Leave it for some hours.
+        - 401: sign in again. Downloads stay.
+        - 400, 428: a mistake in the request. Sending it again gives the same
+          answer.
+        - 404: the server is older than this endpoint. Ask for no other song:
+          hundreds of 404s get a client banned by some proxies. To find out
+          with one request, call `POST /api/downloads/check` first.
+      parameters:
+        - { $ref: "#/components/parameters/id" }
+        - name: quality
+          in: query
+          description: As for a stream, but Opus 160 kbps when it is left out
+          schema: { $ref: "#/components/schemas/Quality" }
+        - name: normalize
+          in: query
+          description: Loudness normalisation (default true). It says nothing about `original`
+          schema: { type: boolean, default: true }
+        - { name: Range, in: header, description: "Needs `If-Range` or `If-Match`, unless it begins at 0", schema: { type: string, example: "bytes=1048576-" } }
+        - { name: If-Range, in: header, schema: { type: string } }
+        - { name: If-Match, in: header, schema: { type: string } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        "200":
+          description: The whole file
+          headers:
+            Content-Length: { schema: { type: integer } }
+            ETag: { description: Names the bytes of this file, schema: { type: string } }
+            X-Download-Version: { $ref: "#/components/headers/DownloadVersion" }
+          content:
+            audio/ogg: { schema: { type: string, format: binary } }
+            audio/flac: { schema: { type: string, format: binary } }
+            audio/mpeg: { schema: { type: string, format: binary } }
+            audio/aac: { schema: { type: string, format: binary } }
+        "206":
+          description: The part that was asked for, of the same file
+          headers:
+            Content-Range: { schema: { type: string } }
+            ETag: { schema: { type: string } }
+            X-Download-Version: { $ref: "#/components/headers/DownloadVersion" }
+        "204": { description: "The song no longer exists. Not a 404, so that hundreds of them don't look like path probing to the edge proxy" }
+        "304": { description: The client has this file }
+        "400": { $ref: "#/components/responses/Error" }
+        "412": { description: The file is not the one of If-Match }
+        "416": { description: The part begins after the end of the file }
+        "428": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/TryLater" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/TryLater" }
+  /api/downloads/check:
+    post:
+      operationId: checkDownloads
+      tags: [playback]
+      summary: Which downloaded songs are gone or have changed
+      description: |
+        Asks about up to 500 downloads and gets an answer for each, in the
+        same order. An id may be there twice, with two versions.
+
+        A song has `changed` when a download would sound different now: other
+        audio in the file, a loudness that differs by half a dB or more, or
+        another setting of the transcoder. New tags or covers, another folder
+        and a better copy of the song are no change. A song whose file is away
+        for a time, such as while the music folder is not mounted, is `there`.
+
+        `version` replaces the one the client has: files get new tags, and
+        with the new version the server need not read them again next time.
+
+        Now and then it takes longer to find out than the 5 seconds the
+        server takes for an answer, after many files got new tags. Such a song
+        is `there` with the version it had, and is known the next time.
+
+        Call it once before downloading too. A 404 or 405 means that the
+        server is too old for downloads.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tracks]
+              properties:
+                tracks:
+                  type: array
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [id]
+                    properties:
+                      id: { type: string }
+                      version: { type: [string, "null"], description: "`X-Download-Version` of the download, or the last `version` of this endpoint. Without it a song is only `there` or `gone`" }
+      responses:
+        "200":
+          description: One answer for each
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tracks]
+                properties:
+                  tracks: { type: array, items: { $ref: "#/components/schemas/CheckedDownload" } }
+        "400": { $ref: "#/components/responses/Error" }
   /api/tracks/{id}/played:
     post:
       operationId: recordPlay
       tags: [playback]
       summary: Record a play (for history and "recently played first")
+      description: |
+        Without `id` and `played_at` it is a play of this moment, and every
+        call counts.
+
+        With them a client can report later and send a report again when it
+        got no answer. An `id` the user already reported is ignored. A play
+        that cannot be stored is left out without an error: its song no longer
+        exists, it is more than 90 days old, or its `id` or `played_at` is not
+        as described. So a 204 means that the report is done with, and only a
+        5xx or no answer is a reason to send it again.
+
+        A server that does not know `/api/downloads/check` does not know `id`
+        and `played_at` either: it counts the play now, each time.
+
+        There is no limit on these calls, and plays may arrive in any order:
+        the history, the station order and "Recently played" go by
+        `played_at`. Hundreds of them can be sent one after the other.
       parameters: [{ $ref: "#/components/parameters/id" }]
       requestBody:
         content:
           application/json:
-            schema: { type: object, properties: { station_id: { type: string, description: "Station it played on ('' = none). One that does not exist (any more) is left out, and the play still counts" } } }
+            schema:
+              type: object
+              properties:
+                station_id: { type: string, description: "Station it played on ('' = none). One that does not exist (any more) is left out, and the play still counts" }
+                id: { type: [string, "null"], description: "A random UUID the client makes for this play" }
+                played_at: { type: [string, "null"], format: date-time, description: "When the play counted: after 30 seconds, or half the song if that is shorter, which is when it is reported online. A time in the future is stored as now" }
       responses:
         "204": { description: Recorded }
   /api/listens:
@@ -1743,7 +1906,17 @@ components:
       required: true
       schema: { type: string, format: uuid }
 
+  headers:
+    DownloadVersion:
+      description: "What the download was made from, for `POST /api/downloads/check`. Any text without spaces, up to 200 characters"
+      schema: { type: string }
+
   responses:
+    TryLater:
+      description: Not now
+      headers:
+        Retry-After: { description: Seconds to wait, schema: { type: integer } }
+      content: { text/plain: { schema: { type: string } } }
     Error:
       description: Error message
       content: { text/plain: { schema: { type: string } } }
@@ -1893,6 +2066,19 @@ components:
             `queued` or `similar`. Plain text, because later versions add
             types; one the server does not know is stored as it is.
         from_id: { type: [string, "null"], description: "The id of that station, release, playlist or artist, if it has one. The listen is stored without it when it is not a UUID, or names a station the user may not see" }
+    CheckedDownload:
+      type: object
+      required: [id, state]
+      properties:
+        id: { type: string, description: As in the request }
+        state:
+          type: string
+          enum: [there, changed, gone]
+          description: |
+            `there`: keep the download.
+            `changed`: download it again; until then the old one can be played.
+            `gone`: the song no longer exists.
+        version: { type: string, description: "Keep this one from now on. Left out for a song that is not `there` or had none in the request" }
     HistoryEntry:
       type: object
       required: [track_id, title, played_at]
