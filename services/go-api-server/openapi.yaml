@@ -13,7 +13,9 @@ info:
 
     Errors are plain-text bodies with the HTTP status (400 bad input,
     401 not signed in, 403 not allowed, 404 not found, 409 conflict,
-    429 rate limited, 503 busy).
+    429 rate limited, 503 busy). Only a 401 means that the session has
+    ended. When the server cannot check it, such as while its database is
+    down, any endpoint may answer 503: keep the session and try again.
 
     Server-generated id fields are UUIDs. This file is checked against the
     router by a test (`openapi_test.go`): every route must be listed here.
@@ -30,6 +32,7 @@ tags:
   - name: stations
   - name: playlists
   - name: personal playlists
+  - name: your music
   - name: genres
   - name: admin
 
@@ -264,7 +267,7 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: { type: object, properties: { station_id: { type: string, description: "Station it played on ('' = none)" } } }
+            schema: { type: object, properties: { station_id: { type: string, description: "Station it played on ('' = none). One that does not exist (any more) is left out, and the play still counts" } } }
       responses:
         "204": { description: Recorded }
   /api/listens:
@@ -441,6 +444,9 @@ paths:
       operationId: getArtist
       tags: [library]
       summary: An artist with their songs by release
+      description: |
+        An artist without songs has a page only for a user who follows them
+        or has a station of them, with no releases. For others it is a 404.
       parameters: [{ $ref: "#/components/parameters/id" }]
       responses:
         "200": { description: Artist, content: { application/json: { schema: { $ref: "#/components/schemas/ArtistPage" } } } }
@@ -1015,6 +1021,96 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+
+  # --- your music ---------------------------------------------------------
+  /api/saved-releases:
+    get:
+      operationId: listSavedReleases
+      tags: [your music]
+      summary: The releases the user saved, newest first
+      description: |
+        All of them in one answer, so that clients can sort and filter.
+        Only the user sees what they saved. The cover is at
+        `/api/releases/{id}/cover`.
+
+        A release can get another id when its files are tagged again or
+        moved. The save goes along at once, with its `saved_at`: do not keep
+        ids for longer than the list. A release whose songs have all left the
+        library is not in the list, and is there again when they return.
+      responses:
+        "200":
+          description: Saved releases
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [releases]
+                properties: { releases: { type: array, items: { $ref: "#/components/schemas/SavedRelease" } } }
+  /api/releases/{id}/saved:
+    put:
+      operationId: saveRelease
+      tags: [your music]
+      summary: Save a release
+      description: Twice is fine; it stays where it is in the list.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: unsaveRelease
+      tags: [your music]
+      summary: Take a release off the saved ones
+      description: |
+        Also right when it is not saved, or not in the library any more. A
+        release that has another id by now can be named by its old one.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "204": { description: Not saved (any more) }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/followed-artists:
+    get:
+      operationId: listFollowedArtists
+      tags: [your music]
+      summary: The artists the user follows, newest first
+      description: |
+        All of them in one answer, so that clients can sort and filter.
+        Only the user sees whom they follow. The cover is at
+        `/api/artists/{id}/cover`.
+
+        An artist whose songs have all left the library stays in the list,
+        with a `song_count` of 0.
+      responses:
+        "200":
+          description: Followed artists
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [artists]
+                properties: { artists: { type: array, items: { $ref: "#/components/schemas/FollowedArtist" } } }
+  /api/artists/{id}/followed:
+    put:
+      operationId: followArtist
+      tags: [your music]
+      summary: Follow an artist
+      description: |
+        Twice is fine; they stay where they are in the list. It does not
+        look for music outside the library.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "204": { description: Followed }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: unfollowArtist
+      tags: [your music]
+      summary: Stop following an artist
+      description: Also right when the user does not follow them, or they are not in the library any more.
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "204": { description: Not followed (any more) }
+        "400": { $ref: "#/components/responses/Error" }
 
   # --- genres -------------------------------------------------------------
   /api/genres:
@@ -1771,6 +1867,7 @@ components:
           items: { $ref: "#/components/schemas/ArtistRelease" }
         similar_count: { type: integer, description: "Similar songs a station of this artist plays besides their own, the user's bans aside" }
         station: { $ref: "#/components/schemas/Station", description: "The user's station of this artist; left out when they have none" }
+        followed: { type: boolean, description: The user follows the artist }
     ArtistRelease:
       type: object
       required: [songs]
@@ -1799,6 +1896,27 @@ components:
         song_count: { type: integer, description: "Songs on the release, several files of one song counted once" }
         duration_seconds: { type: number, format: double, description: Length of all songs together }
         songs: { type: array, items: { $ref: "#/components/schemas/Track" } }
+        saved: { type: boolean, description: The user saved the release }
+    SavedRelease:
+      type: object
+      description: A release the user saved; GET /api/releases/{id} is its page
+      required: [id, title, song_count, saved_at]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        album_artist: { type: string, description: Left out when the files name none }
+        year: { type: integer, description: "The latest year in the date tags of its songs; left out when they have none" }
+        song_count: { type: integer, description: "Songs on the release, several files of one song counted once" }
+        saved_at: { type: string, format: date-time }
+    FollowedArtist:
+      type: object
+      description: An artist the user follows; GET /api/artists/{id} is their page
+      required: [id, name, song_count, followed_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        song_count: { type: integer, description: "Songs that credit the artist, copies counted once; 0 when all have left the library" }
+        followed_at: { type: string, format: date-time }
     Station:
       type: object
       required: [id, name, shared, kind, all_playlists, playlist_ids, genres, main_genres, enhance, track_count, updated_at]

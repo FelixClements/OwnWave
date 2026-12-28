@@ -415,16 +415,24 @@ func (s *Service) Logout(ctx context.Context, rawToken string) error {
 	return s.deleteSession(ctx, HashToken(rawToken))
 }
 
-func (s *Service) UserFromRequest(r *http.Request) (User, bool) {
+// UserFromRequest returns who sent the request. ErrUnauthorized means they are
+// not signed in: there is no token, or no such session (any more). Any other
+// error means that this is not known, as when the database cannot be reached;
+// answer that with WriteSessionError, never as "not signed in", because the
+// apps end their session on a 401.
+func (s *Service) UserFromRequest(r *http.Request) (User, error) {
 	token := TokenFromRequest(r)
 	if token == "" {
-		return User{}, false
+		return User{}, ErrUnauthorized
 	}
 	user, err := s.getUserByTokenHash(r.Context(), HashToken(token))
-	if err != nil {
-		return User{}, false
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrUnauthorized
 	}
-	return user, true
+	if err != nil {
+		return User{}, err
+	}
+	return user, nil
 }
 
 func (s *Service) createSession(ctx context.Context, q querier, userID string) (string, error) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 
 	"ownwave/api/internal/auth"
@@ -13,7 +14,13 @@ func (h *Handler) requireSetupAccess(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, ok := auth.UserFromContext(r.Context())
 		if !ok {
-			user, ok = h.auth.UserFromRequest(r)
+			var err error
+			user, err = h.auth.UserFromRequest(r)
+			if err != nil && !errors.Is(err, auth.ErrUnauthorized) {
+				auth.WriteSessionError(w, r, err)
+				return
+			}
+			ok = err == nil
 		}
 		if !ok || !user.IsAdmin {
 			http.Error(w, "forbidden", http.StatusForbidden)

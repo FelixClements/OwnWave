@@ -103,11 +103,14 @@ func TestArtistPage(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, get("6f1b8c6e-6a43-4e4b-9b1e-2b3f8d1a0c55").Code)
 	require.Equal(t, http.StatusBadRequest, get("nope").Code)
 
-	// The scan removed every song and the pipeline has not run yet.
+	// The scan removed every song and the pipeline has not run yet. Who follows
+	// the artist still has the page.
+	require.NoError(t, f.h.personal.Follow(f.ctx, user.ID, f.artistID("virtua")))
 	f.exec(`DELETE FROM tracks`)
+	require.Equal(t, http.StatusNotFound, get(f.artistID("akraa")).Code)
 	rec = get(f.artistID("virtua"))
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.JSONEq(t, `{"id":"`+f.artistID("virtua")+`","name":"Virtua","song_count":0,"main_genres":[],"releases":[],"similar_count":0}`, rec.Body.String())
+	require.JSONEq(t, `{"id":"`+f.artistID("virtua")+`","name":"Virtua","song_count":0,"main_genres":[],"releases":[],"similar_count":0,"followed":true}`, rec.Body.String())
 }
 
 func TestArtistCover(t *testing.T) {

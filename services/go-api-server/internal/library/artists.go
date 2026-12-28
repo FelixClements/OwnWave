@@ -28,17 +28,17 @@ type Release struct {
 	Songs []Track `json:"songs"`
 }
 
-// bestCopy is an SQL predicate that holds for a file of track_credits tc
+// BestCopy is an SQL predicate that holds for a file of track_credits tc
 // that is its song's best copy. It is not spelled through songs.best_copy,
 // which Postgres estimates badly (see Definition.where in stations).
-const bestCopy = `NOT EXISTS (SELECT 1 FROM track_copies c WHERE c.track_id = tc.track_id)`
+const BestCopy = `NOT EXISTS (SELECT 1 FROM track_copies c WHERE c.track_id = tc.track_id)`
 
 // artistsSQL selects every artist a with songs as n.songs.
 const artistsSQL = `
 	SELECT a.id::text, a.name, n.songs
 	FROM credited_artists a
 	JOIN (
-		SELECT tc.artist_id, COUNT(*)::int AS songs FROM track_credits tc WHERE ` + bestCopy + ` GROUP BY tc.artist_id
+		SELECT tc.artist_id, COUNT(*)::int AS songs FROM track_credits tc WHERE ` + BestCopy + ` GROUP BY tc.artist_id
 	) n ON n.artist_id = a.id`
 
 func (s *Service) queryArtists(ctx context.Context, sql string, args ...any) ([]Artist, error) {
@@ -58,13 +58,23 @@ func (s *Service) ListArtists(ctx context.Context) ([]Artist, error) {
 	return s.queryArtists(ctx, artistsSQL+` ORDER BY a.name_key`)
 }
 
-// GetArtist returns an artist; ErrNotFound for an unknown id.
-func (s *Service) GetArtist(ctx context.Context, id string) (Artist, error) {
+// ArtistVisible is an SQL predicate on credited_artists a: the user at this
+// argument may know of the artist. One without songs is only kept because
+// someone follows them or has a station of them (artists.Sync), so to anybody
+// else they do not exist: their page would tell that somebody does.
+func ArtistVisible(userArg string) string {
+	return `(EXISTS (SELECT 1 FROM track_credits tc WHERE tc.artist_id = a.id AND ` + BestCopy + `)
+		OR EXISTS (SELECT 1 FROM followed_artists f WHERE f.artist_id = a.id AND f.user_id = ` + userArg + `::uuid)
+		OR EXISTS (SELECT 1 FROM stations st WHERE st.artist_id = a.id AND st.user_id = ` + userArg + `::uuid))`
+}
+
+// GetArtist returns an artist; ErrNotFound for one the user may not know of.
+func (s *Service) GetArtist(ctx context.Context, userID, id string) (Artist, error) {
 	var a Artist
 	err := s.pool.QueryRow(ctx, `
-		SELECT a.id::text, a.name, (SELECT COUNT(*) FROM track_credits tc WHERE tc.artist_id = a.id AND `+bestCopy+`)::int
-		FROM credited_artists a WHERE a.id = $1::uuid
-	`, id).Scan(&a.ID, &a.Name, &a.SongCount)
+		SELECT a.id::text, a.name, (SELECT COUNT(*) FROM track_credits tc WHERE tc.artist_id = a.id AND `+BestCopy+`)::int
+		FROM credited_artists a WHERE a.id = $1::uuid AND `+ArtistVisible("$2")+`
+	`, id, userID).Scan(&a.ID, &a.Name, &a.SongCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -79,7 +89,7 @@ func (s *Service) ArtistReleases(ctx context.Context, userID, artistID string) (
 		SELECT r.title, `+trackColumns+`
 		FROM track_credits tc
 		JOIN tracks t ON t.id = tc.track_id`+trackJoins+`
-		WHERE tc.artist_id = $1::uuid AND `+bestCopy+`
+		WHERE tc.artist_id = $1::uuid AND `+BestCopy+`
 		ORDER BY r.id IS NULL, COUNT(*) OVER (PARTITION BY r.id) DESC, r.title, r.id,
 		         t.track_number NULLS LAST, t.title, t.id
 	`, artistID)
@@ -126,7 +136,7 @@ func (s *Service) ArtistCoverCandidates(ctx context.Context, artistID string, li
 		SELECT id FROM (
 			SELECT DISTINCT ON (COALESCE(t.album_id, t.id)) t.id::text AS id
 			FROM track_credits tc JOIN tracks t ON t.id = tc.track_id
-			WHERE tc.artist_id = $1::uuid AND `+bestCopy+`
+			WHERE tc.artist_id = $1::uuid AND `+BestCopy+`
 			ORDER BY COALESCE(t.album_id, t.id), t.id
 		) x ORDER BY md5(id) LIMIT $2
 	`, artistID, limit)

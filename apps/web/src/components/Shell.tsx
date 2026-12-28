@@ -13,7 +13,7 @@ import { NowPlaying, PlayerBar } from './player-ui';
 import { Shortcuts } from './Shortcuts';
 import { SongMenuProvider } from './song-menu';
 import { StationEditor } from './StationEditor';
-import { Art, IconButton } from './ui';
+import { Art, Button, ErrorText, IconButton } from './ui';
 
 export function Logo({ className }: { className?: string }) {
   // Per-instance id: a gradient referenced from a hidden (display:none) copy does not render.
@@ -280,5 +280,20 @@ export function AuthLayout({ title, subtitle, children }: { title: string; subti
         </div>
       </div>
     </div>
+  );
+}
+
+/** In place of the app and of the sign-in page while the server cannot check the session. */
+export function SessionCheckFailed() {
+  const { failed, retry } = useAuth();
+  return (
+    <AuthLayout title="Could not reach OwnWave" subtitle="Your session could not be checked.">
+      <div className="flex flex-col items-center gap-4 text-center">
+        <ErrorText error={failed} />
+        <Button variant="primary" onClick={retry}>
+          Try again
+        </Button>
+      </div>
+    </AuthLayout>
   );
 }

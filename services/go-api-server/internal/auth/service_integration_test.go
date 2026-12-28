@@ -112,20 +112,20 @@ func TestChangePasswordRevokesOtherSessions(t *testing.T) {
 	token2, _, err := svc.Login(ctx, "alice", "password123")
 	require.NoError(t, err)
 
-	loaded, ok := svc.UserFromRequest(requestWithBearer(token1))
-	require.True(t, ok)
+	loaded, err := svc.UserFromRequest(requestWithBearer(token1))
+	require.NoError(t, err)
 	require.Equal(t, user.ID, loaded.ID)
 
 	newToken, err := svc.ChangePassword(ctx, loaded, "password123", "password456")
 	require.NoError(t, err)
 	require.NotEmpty(t, newToken)
 
-	_, ok = svc.UserFromRequest(requestWithBearer(token1))
-	require.False(t, ok)
-	_, ok = svc.UserFromRequest(requestWithBearer(token2))
-	require.False(t, ok)
-	_, ok = svc.UserFromRequest(requestWithBearer(newToken))
-	require.True(t, ok)
+	_, err = svc.UserFromRequest(requestWithBearer(token1))
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+	_, err = svc.UserFromRequest(requestWithBearer(token2))
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+	_, err = svc.UserFromRequest(requestWithBearer(newToken))
+	require.NoError(t, err)
 }
 
 func TestPurgeExpired(t *testing.T) {

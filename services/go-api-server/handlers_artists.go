@@ -19,6 +19,8 @@ type ArtistPage struct {
 	SimilarCount int `json:"similar_count"`
 	// Station is the user's station of the artist, if they have one.
 	Station *stations.Station `json:"station,omitempty"`
+	// Followed says whether the user follows the artist.
+	Followed bool `json:"followed"`
 }
 
 func (h *Handler) ListArtists(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +39,7 @@ func (h *Handler) GetArtist(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	artist, ok := h.artist(w, r)
+	artist, ok := h.artist(w, r, user.ID)
 	if !ok {
 		return
 	}
@@ -65,6 +67,10 @@ func (h *Handler) GetArtist(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, "artist station", err)
 		return
 	}
+	if page.Followed, err = h.personal.Follows(r.Context(), user.ID, artist.ID); err != nil {
+		writeInternalError(w, r, "artist followed", err)
+		return
+	}
 	// The songs above are the ones to count, should a scan run in between.
 	page.SongCount = len(songs)
 	writeJSON(w, http.StatusOK, page)
@@ -73,7 +79,11 @@ func (h *Handler) GetArtist(w http.ResponseWriter, r *http.Request) {
 // GetArtistCover returns the cover art of one of the artist's songs (the
 // same one every time while their songs are unchanged), 204 without any.
 func (h *Handler) GetArtistCover(w http.ResponseWriter, r *http.Request) {
-	artist, ok := h.artist(w, r)
+	user, ok := h.currentUser(w, r)
+	if !ok {
+		return
+	}
+	artist, ok := h.artist(w, r, user.ID)
 	if !ok {
 		return
 	}
@@ -85,14 +95,14 @@ func (h *Handler) GetArtistCover(w http.ResponseWriter, r *http.Request) {
 	h.writeFirstCover(w, r, "artist cover", ids)
 }
 
-// artist reads the {id} artist, answering the request itself when there is
-// none.
-func (h *Handler) artist(w http.ResponseWriter, r *http.Request) (library.Artist, bool) {
+// artist reads the {id} artist as the user may see them, answering the request
+// itself when there is none.
+func (h *Handler) artist(w http.ResponseWriter, r *http.Request, userID string) (library.Artist, bool) {
 	id, ok := parseUUIDParam(w, r, "id")
 	if !ok {
 		return library.Artist{}, false
 	}
-	artist, err := h.library.GetArtist(r.Context(), id)
+	artist, err := h.library.GetArtist(r.Context(), userID, id)
 	if errors.Is(err, library.ErrNotFound) {
 		http.Error(w, "artist not found", http.StatusNotFound)
 		return artist, false

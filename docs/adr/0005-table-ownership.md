@@ -76,6 +76,8 @@ Python).
 | `track_credits` | `internal/artists/sync.go` (#164, migration 039) |
 | `personal_playlists` | `internal/personal/playlists.go`, `internal/personal/changes.go` (#186, migration 043) |
 | `personal_playlist_entries` | `internal/personal/changes.go` (#186, migration 043) |
+| `saved_releases` | `internal/personal/releases.go` (#189, migration 044) |
+| `followed_artists` | `internal/personal/artists.go` (#189, migration 044) |
 
 ### `app_state`, split by key
 
@@ -118,6 +120,11 @@ duration within tolerance, unambiguous on both sides). Prune then deletes
 the fresh row and moves its path, size and mtime onto the old row. An
 ambiguous pair, such as two copies of one file, is not matched, and the
 vanished track is deleted as before.
+
+Releases have no such contract: a scan makes one again under a new id when its
+files gain a MusicBrainz id or their folder or title changes. What Go keeps for
+a release (`saved_releases`) goes by the ids of its tracks, so it relies on the
+contract too (ADR 0012).
 
 Any change to scans keeps this contract. ADR 0006 (#116, incremental scans)
 relies on it: prune still sees the full listing.

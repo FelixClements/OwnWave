@@ -17,7 +17,8 @@ const personalCoverCandidates = 50
 // playlist of another user gets the same answer as one that does not exist.
 func writePersonalError(w http.ResponseWriter, r *http.Request, op string, err error) {
 	switch {
-	case errors.Is(err, personal.ErrNotFound), errors.Is(err, personal.ErrEntryNotFound):
+	case errors.Is(err, personal.ErrNotFound), errors.Is(err, personal.ErrEntryNotFound),
+		errors.Is(err, personal.ErrReleaseNotFound), errors.Is(err, personal.ErrArtistNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, personal.ErrStale), errors.Is(err, personal.ErrFull):
 		http.Error(w, err.Error(), http.StatusConflict)

@@ -4,6 +4,7 @@ package auth_test
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -35,15 +36,15 @@ func TestDeviceTokensLoginListSlideAndRevoke(t *testing.T) {
 	// The token authenticates as a Bearer header.
 	req := httptest.NewRequest("GET", "/api/me", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	got, ok := svc.UserFromRequest(req)
-	require.True(t, ok)
+	got, err := svc.UserFromRequest(req)
+	require.NoError(t, err)
 	require.Equal(t, user.ID, got.ID)
 
 	// Use slides the expiry once the last use is over an hour old.
 	_, err = pool.Exec(ctx, `UPDATE sessions SET expires_at = NOW() + INTERVAL '1 day', last_used_at = NOW() - INTERVAL '2 hours' WHERE id = $1::uuid`, device.ID)
 	require.NoError(t, err)
-	_, ok = svc.UserFromRequest(req)
-	require.True(t, ok)
+	_, err = svc.UserFromRequest(req)
+	require.NoError(t, err)
 	var expires time.Time
 	require.NoError(t, pool.QueryRow(ctx, `SELECT expires_at FROM sessions WHERE id = $1::uuid`, device.ID).Scan(&expires))
 	require.WithinDuration(t, time.Now().Add(365*24*time.Hour), expires, time.Minute)
@@ -64,7 +65,26 @@ func TestDeviceTokensLoginListSlideAndRevoke(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, svc.RevokeDevice(ctx, other.ID, device.ID), auth.ErrDeviceNotFound)
 	require.NoError(t, svc.RevokeDevice(ctx, user.ID, device.ID))
-	_, ok = svc.UserFromRequest(req)
-	require.False(t, ok)
+	_, err = svc.UserFromRequest(req)
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
 	require.ErrorIs(t, svc.RevokeDevice(ctx, user.ID, device.ID), auth.ErrDeviceNotFound)
+}
+
+// A session that has run out is no session, although its row may still be
+// there. So the answer is a 401, not an error of the server.
+func TestAnExpiredSessionIsSignedOut(t *testing.T) {
+	pool := setupAuthDB(t)
+	svc := auth.NewService(pool, auth.WithSetupToken(testSetupToken))
+	token, _, err := svc.Register(context.Background(), "alice", "password123", "", testSetupToken)
+	require.NoError(t, err)
+	get := func(token string) int {
+		rec := httptest.NewRecorder()
+		svc.RequireUser(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(rec, requestWithBearer(token))
+		return rec.Code
+	}
+	require.Equal(t, http.StatusOK, get(token))
+	require.Equal(t, http.StatusUnauthorized, get("made-up"))
+	_, err = pool.Exec(context.Background(), `UPDATE sessions SET expires_at = NOW() - INTERVAL '1 second'`)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnauthorized, get(token))
 }

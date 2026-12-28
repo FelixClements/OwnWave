@@ -78,7 +78,11 @@ MusicBrainz artist id.
   stored as `enhance`, and setting either sets both, so the Enhance button of
   those apps works.
 - **An artist without songs** stays in `credited_artists` while a station uses
-  them, with the same id and name. Lists and searches leave them out.
+  them, with the same id and name. Lists and searches leave them out. Since
+  #189 the same holds while a user follows them, and their page and cover are
+  there only for the users of the station or the follow. To anybody else the
+  artist does not exist, or the page would tell that somebody has one
+  ([ADR 0012](0012-your-music.md)).
 
 On a copy of the live library, counting an artist station takes about 1 ms.
 For the largest artist (91 songs) it takes 3 ms, and a queue 18 ms.

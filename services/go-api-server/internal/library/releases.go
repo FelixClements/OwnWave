@@ -12,12 +12,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// isRelease is an SQL predicate on releases r. The scan files songs without
+// IsRelease is an SQL predicate on releases r. The scan files songs without
 // an album tag under "Unknown Album", which is no release.
-const isRelease = `(r.mb_release_id IS NOT NULL OR r.title <> 'Unknown Album')`
+const IsRelease = `(r.mb_release_id IS NOT NULL OR r.title <> 'Unknown Album')`
 
 // ReleaseJoin is an SQL join from tracks t to its release r, if it has one.
-const ReleaseJoin = `LEFT JOIN releases r ON r.id = t.release_id AND ` + isRelease
+const ReleaseJoin = `LEFT JOIN releases r ON r.id = t.release_id AND ` + IsRelease
 
 // ReleasePage is a release with its songs (CONTEXT.md: Release).
 type ReleasePage struct {
@@ -42,7 +42,7 @@ type ReleasePage struct {
 func (s *Service) GetRelease(ctx context.Context, userID, id string) (ReleasePage, error) {
 	page := ReleasePage{}
 	err := s.pool.QueryRow(ctx, `
-		SELECT r.id::text, r.title, r.album_artist, r.is_compilation FROM releases r WHERE r.id = $1::uuid AND `+isRelease,
+		SELECT r.id::text, r.title, r.album_artist, r.is_compilation FROM releases r WHERE r.id = $1::uuid AND `+IsRelease,
 		id).Scan(&page.ID, &page.Title, &page.AlbumArtist, &page.IsCompilation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return page, ErrNotFound
@@ -77,7 +77,7 @@ func (s *Service) ReleaseCoverCandidates(ctx context.Context, id string, limit i
 	var ids []string
 	err := s.pool.QueryRow(ctx, `
 		SELECT ARRAY(SELECT t.id::text FROM tracks t WHERE t.release_id = r.id ORDER BY t.path LIMIT $2)
-		FROM releases r WHERE r.id = $1::uuid AND `+isRelease, id, limit).Scan(&ids)
+		FROM releases r WHERE r.id = $1::uuid AND `+IsRelease, id, limit).Scan(&ids)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

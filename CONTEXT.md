@@ -26,6 +26,14 @@ _Avoid_: artist genres (that is a weak source)
 A song's artist line that names several artists, such as "Virtua; Akraa" or "A feat. B". The song belongs to each of them.
 _Avoid_: collaboration, multi-artist
 
+**Saved release**:
+A release one user keeps in their library, as long as it takes. Nobody else sees that, not even an admin. When a scan files its songs under another release, the save goes along.
+_Avoid_: favorite, liked release (likes are for songs), saved album
+
+**Followed artist**:
+An artist one user wants to hear new songs of. It is about songs in the library: nothing outside it is looked up. Nobody else sees who follows whom. An artist without songs stays for as long as someone follows them.
+_Avoid_: subscribed artist, favorite artist
+
 ### Stations
 
 **Artist station**:

@@ -1,6 +1,6 @@
 # 0012: Your music: personal playlists, saved releases and followed artists
 
-Status: accepted, 2026-12-27. Personal playlists are built on the server (issue #186, migration 043) and in the web player (issue #187) and the Android app (issue #188). Saved releases and followed artists (#189 to #191) follow.
+Status: accepted, 2026-12-27. Personal playlists are built on the server (issue #186, migration 043) and in the web player (issue #187) and the Android app (issue #188). Saved releases and followed artists are built on the server (issue #189, migration 044); the web player and the Android app (#190 and #191) follow.
 
 ## Context
 
@@ -21,7 +21,8 @@ change at the same time, while a library scan may be deleting its songs.
    library songs.** A Spotify playlist stays shared and managed by admins.
 2. **It has its own tables**, `personal_playlists` and
    `personal_playlist_entries`, so nothing that reads `playlists` can see it.
-3. **Following an artist does not look for releases outside the library.**
+3. **Following an artist does not look for releases outside the library.** The
+   rest about saves and follows is [below](#saved-releases-and-followed-artists).
 4. **Anybody else gets the 404 of a playlist that does not exist**, admins
    included, on every endpoint.
 5. **An entry has its own id.** Moving and removing name entries, never places
@@ -95,6 +96,105 @@ On a copy of the live library (9527 files), with 300 playlists of 100 songs and
 one of 10,000, the list of all of them takes 15 ms. Of the long one, a page
 takes 20 to 23 ms, all pages one after another 1.1 s, a move 15 to 19 ms, and a
 move that numbers all entries again about 150 ms. Search takes 10 to 20 ms more.
+
+## Saved releases and followed artists
+
+### Decision
+
+1. **A save and a follow are private**, like a personal playlist: to anybody
+   else, admins included, no answer of any endpoint depends on them.
+2. **On and off are idempotent**, so a repeated request or a second device does no
+   harm. A second save keeps the first date. Taking off always succeeds,
+   also for something that has left the library or never was there. Saving or
+   following something that is not there is a 404.
+3. **The lists come whole**, newest first, and by id when the dates are equal, like
+   the list of artists. Clients sort and filter them without asking again. They
+   have what a card shows, and the number of songs is that of the page.
+4. **A save belongs to the songs, not to the row in `releases`.** A scan makes a
+   release again, with another id, when its files gain a MusicBrainz id or their
+   folder or title changes. The save then goes along with its date.
+   - **As long as the old release is there, the save stays on it.** A scan moves
+     the files one by one, so for a while there are two releases. The list and the
+     pages show the save on the old one until its last file has gone, and from
+     that moment on the new one. There is no moment without it, and none
+     with two.
+   - **When only some files go elsewhere**, the save goes with them if they are more
+     than half, all on one release. Otherwise it stays.
+   - **When a release splits**, the save goes to the part with most of the files. It
+     does not become two: nobody saved two.
+   - **When two saved releases become one**, there is one save, with the older date.
+   - **When all songs leave the library**, the save is kept but not listed: there is
+     nothing to open or play. It is listed again, with its old date, when they
+     return.
+   - **A device that still has the old id** can take the save off with it.
+5. **An artist whose songs have all gone stays in the list of who follows them**,
+   with 0 songs, and has a page. An artist is little more than a name, and to
+   unfollow one there must be something to press. To everybody else the artist does
+   not exist, and once nobody follows them and no station uses them, they go.
+   Songs tagged with another name have another artist ([ADR 0009](0009-artist-stations.md)),
+   whom nobody follows yet.
+6. **Search results and the releases on an artist's page do not say what is saved.**
+   Only the page of the release or artist does. A client that needs it elsewhere
+   has the whole list.
+
+### How the server does it
+
+- **A save remembers the files of its release**, and the MusicBrainz id, folder,
+  title and album artist. Files keep their ids when they are tagged again or moved
+  ([ADR 0005](0005-table-ownership.md)). So once the release is gone, the save is on
+  the release that has most of its files.
+- **Files can come back as new ones**: a library that was not mounted, or a tagger
+  that changes and moves files at once. Then the save goes to the release with
+  the same MusicBrainz id or, if it had none, with the same folder and title, or
+  else to one that is newer than the save and has the same title and album artist.
+- **Every reader works that out**, so no list waits for anything to run. After a
+  scan `personal.SyncReleases`, a step of the pipeline, writes down where each save is
+  now and which files its release has. Without that, a second change of the same
+  release could not be followed. It also makes the decision about a part of the
+  files, which readers leave to it. It may run in the middle of a scan: a file
+  goes over only once, so more than half stays more than half.
+- **A save has no foreign key to releases or tracks.** With one, the database would
+  delete the save or refuse the scan. So a scan and a save never wait for each
+  other either.
+- **The step locks the table first** and takes nothing that others hold while they
+  wait for the table. The deletion of a user holds the user and waits for the
+  table, so the step leaves out users it cannot lock at once.
+- **A follow locks the artist**, as an artist station does. So the artist sync either
+  sees the follow and keeps the artist, or it was first, and the answer is a 404.
+
+On a copy of the live library (8030 releases, 6499 artists), for a user with 5000
+saves and 5000 follows, the list of saves takes 35 to 50 ms, about 100 ms just after a
+scan made every release again, and that of follows 15 to 25 ms. For a user with 30
+of each it is 6 ms and 2 ms. A release's page takes 6 ms more with 5000 saves and
+1.5 ms with 30, an artist's page 0.1 ms. The step after a scan takes 75 ms with nothing
+to do and 350 ms to move 5000 saves.
+
+### Considered options
+
+- **Identify a release by its title and artist, or its folder.** Those are what
+  changes. Two editions of an album would share a save.
+- **Save the songs, and show the releases they are on.** A split would give two saved
+  releases, and songs that were added to a release later would not count.
+- **Let the scan move the saves.** It knows best what it does to a release, but then
+  Python writes a table of Go, and each scan would lock rows that users change.
+- **Only the step after the scan, and lists that read the table.** A saved release
+  would be missing for as long as a scan takes, which can be hours.
+- **Show a release without songs**, greyed out. The title could be shown, but no
+  cover, and a library that is not mounted would turn all of it grey. Artists do
+  it differently because the page must stay for artist stations anyway.
+- **Pages of a list on the server.** Sorting and filtering then have to be there as
+  well, in every order a client wants.
+
+### Consequences
+
+- A release without a MusicBrainz id whose files were replaced by new ones in
+  another folder **and** whose title or album artist changed at that moment is a new
+  release to OwnWave. Its save is kept, but not seen again.
+- A save of a release that never returns stays in the table until the user is
+  deleted. It is one row.
+- The date of a release (`releases.created_at`) is new when a scan makes it again. "New
+  releases of the artists you follow" (#197) should go by the date of its songs.
+- Who follows an artist and how many do (#194) is one look at an index.
 
 ## How the web player does it
 
@@ -171,6 +271,8 @@ What differs comes from the phone.
   list them.
 
 ## Considered options
+
+These are about personal playlists.
 
 - **Rows in `playlists` with an owner.** One table less, but every query on it,
   now and later, would have to leave personal ones out. One that forgets shows

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -18,7 +19,7 @@ import (
 	"ownwave/api/internal/library"
 )
 
-// ErrNotFound means the track to hide does not exist.
+// ErrNotFound means the track to hide, or the station, does not exist.
 var ErrNotFound = errors.New("not found")
 
 // Service writes and reads a user's listening data.
@@ -30,21 +31,32 @@ func NewService(pool *pgxpool.Pool) *Service {
 	return &Service{pool: pool}
 }
 
-// Record appends listening history; stationID (optional) must be the user's
-// own station or a shared one.
+// byUserOnStation starts a statement by user $1 about station $2. me is the
+// user, and station the station if they may see it, both locked until the
+// statement is done: neither can go before the row that names them is stored.
+// The user is locked first, as when a user is deleted with their stations.
+// The other way round, the two could wait for each other.
+const byUserOnStation = `
+	WITH me AS MATERIALIZED (
+		SELECT id FROM users WHERE id = $1::uuid FOR KEY SHARE
+	), station AS MATERIALIZED (
+		SELECT s.id FROM me JOIN stations s ON s.user_id = me.id OR s.user_id IS NULL
+		WHERE s.id = $2::uuid FOR KEY SHARE OF s
+	)`
+
+// Record appends listening history. stationID (optional) is the station it
+// was played on, the user's own or a shared one. Any other, such as one that
+// was deleted meanwhile, is left out: the song was played all the same.
 func (s *Service) Record(ctx context.Context, userID, trackID, stationID string) error {
-	if stationID != "" {
-		var visible int
-		if err := s.pool.QueryRow(ctx, `
-			SELECT 1 FROM stations WHERE id = $1::uuid AND (user_id = $2::uuid OR user_id IS NULL)
-		`, stationID, userID).Scan(&visible); err != nil {
-			return err
-		}
+	var station *string
+	if id, err := uuid.Parse(stationID); err == nil {
+		text := id.String()
+		station = &text
 	}
-	_, err := s.pool.Exec(ctx, `
+	_, err := s.pool.Exec(ctx, byUserOnStation+`
 		INSERT INTO listening_history (user_id, track_id, station_id)
-		VALUES ($1::uuid, $2, NULLIF($3, '')::uuid)
-	`, userID, trackID, stationID)
+		SELECT me.id, $3::uuid, (SELECT id FROM station) FROM me
+	`, userID, station, trackID)
 	return err
 }
 
@@ -160,7 +172,7 @@ type HiddenTrack struct {
 
 // HideTrack keeps a song off one station for one user. Other stations and
 // other users are not affected; a ban is the way to never hear it anywhere.
-// An unknown track is ErrNotFound.
+// An unknown track or station is ErrNotFound.
 func (s *Service) HideTrack(ctx context.Context, userID, stationID, trackID string) error {
 	var song string
 	err := s.pool.QueryRow(ctx, `SELECT song_id::text FROM songs WHERE track_id = $1::uuid`, trackID).Scan(&song)
@@ -170,12 +182,20 @@ func (s *Service) HideTrack(ctx context.Context, userID, stationID, trackID stri
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `
-		INSERT INTO station_hidden_tracks (user_id, station_id, track_id)
-		VALUES ($1::uuid, $2::uuid, $3::uuid)
-		ON CONFLICT DO NOTHING
-	`, userID, stationID, song)
-	return err
+	var there bool
+	if err := s.pool.QueryRow(ctx, byUserOnStation+`, hidden AS (
+			INSERT INTO station_hidden_tracks (user_id, station_id, track_id)
+			SELECT me.id, station.id, $3::uuid FROM me, station
+			ON CONFLICT DO NOTHING
+		)
+		SELECT EXISTS (SELECT FROM station)
+	`, userID, stationID, song).Scan(&there); err != nil {
+		return err
+	}
+	if !there {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // UnhideTrack brings a song back to the station, through any of its copies.

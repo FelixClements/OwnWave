@@ -232,7 +232,7 @@ func (s *Service) newFinder(ctx context.Context, q *search.Query) (*finder, erro
 	}{
 		{`SELECT id, name FROM artists`, []any{&id, &title}, func() { credits[id] = f.name(title) }},
 		{`SELECT id, title FROM albums`, []any{&id, &title}, func() { f.albums[id] = f.name(title) }},
-		{`SELECT r.id, r.title, r.album_artist FROM releases r WHERE ` + isRelease, []any{&id, &title, &artist}, func() {
+		{`SELECT r.id, r.title, r.album_artist FROM releases r WHERE ` + IsRelease, []any{&id, &title, &artist}, func() {
 			r := &release{id: id, title: f.name(title)}
 			if artist != nil {
 				r.artist = f.name(artist)
@@ -404,7 +404,7 @@ func (s *Service) artistHits(ctx context.Context, f *finder) ([]hit, error) {
 	var hits []hit
 	var songs int
 	err := s.each(ctx, `
-		SELECT tc.artist_id, COUNT(*)::int FROM track_credits tc WHERE tc.artist_id = ANY($1::uuid[]) AND `+bestCopy+`
+		SELECT tc.artist_id, COUNT(*)::int FROM track_credits tc WHERE tc.artist_id = ANY($1::uuid[]) AND `+BestCopy+`
 		GROUP BY tc.artist_id
 	`, []any{ids}, []any{&id, &songs}, func() {
 		h := found[id]

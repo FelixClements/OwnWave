@@ -7,7 +7,15 @@ import (
 	"ownwave/api/internal/library"
 )
 
-// GetRelease returns a release with its songs in order.
+// ReleasePage is what a release's page shows.
+type ReleasePage struct {
+	library.ReleasePage
+	// Saved says whether the user saved the release.
+	Saved bool `json:"saved"`
+}
+
+// GetRelease returns a release with its songs in order, and whether the user
+// saved it.
 func (h *Handler) GetRelease(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.currentUser(w, r)
 	if !ok {
@@ -17,9 +25,14 @@ func (h *Handler) GetRelease(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := h.library.GetRelease(r.Context(), user.ID, id)
-	if err != nil {
+	var page ReleasePage
+	var err error
+	if page.ReleasePage, err = h.library.GetRelease(r.Context(), user.ID, id); err != nil {
 		writeReleaseError(w, r, "get release", err)
+		return
+	}
+	if page.Saved, err = h.personal.Saved(r.Context(), user.ID, id); err != nil {
+		writeInternalError(w, r, "release saved", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)

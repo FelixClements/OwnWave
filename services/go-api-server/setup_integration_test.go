@@ -120,3 +120,48 @@ func TestSetupRoutesNeedAdminBeforeFirstAccount(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	require.False(t, called)
 }
+
+// When the session or the state of the setup cannot be read, the answer is an
+// error. "Not signed in" or "not set up" would send the admin of a running
+// server to the sign-in or the setup page.
+func TestSetupAccessWhenTheDatabaseFails(t *testing.T) {
+	pool := testdb.NewPool(t)
+	h := NewHandler(pool, Config{SetupToken: "env-setup-token-0123456789"})
+	rec := register(t, h, `{"username":"admin","password":"password123","setup_token":"env-setup-token-0123456789"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	cookies := rec.Result().Cookies()
+	called := false
+	guarded := h.requireSetupAccess(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	send := func(handler http.Handler, signedIn bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/setup/status", nil)
+		if signedIn {
+			for _, c := range cookies {
+				req.AddCookie(c)
+			}
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	status := http.HandlerFunc(h.SetupStatus)
+	rename := func(from, to string) {
+		_, err := pool.Exec(t.Context(), `ALTER TABLE `+from+` RENAME TO `+to)
+		require.NoError(t, err)
+	}
+
+	rename("sessions", "sessions_gone")
+	require.Equal(t, http.StatusServiceUnavailable, send(guarded, true).Code)
+	require.False(t, called, "an error lets nobody in")
+	require.Equal(t, http.StatusForbidden, send(guarded, false).Code)
+	require.Equal(t, http.StatusServiceUnavailable, send(status, true).Code)
+	require.Equal(t, http.StatusOK, send(status, false).Code, "public, and there is no session to check")
+	rename("sessions_gone", "sessions")
+
+	rename("app_state", "app_state_gone")
+	require.Equal(t, http.StatusInternalServerError, send(status, true).Code)
+	rename("app_state_gone", "app_state")
+
+	require.Contains(t, send(status, true).Body.String(), `"track_count":0`)
+	send(guarded, true)
+	require.True(t, called)
+}

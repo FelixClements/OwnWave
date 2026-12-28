@@ -6,8 +6,12 @@ import { keys } from './queries';
 import { forgetSearches } from './recent-searches';
 
 type AuthValue = {
+  /** Null when signed out, and also while that is not known: see `loading` and `failed`. */
   user: User | null;
   loading: boolean;
+  /** Why the server could not say who is signed in. That is not signed out. */
+  failed: unknown;
+  retry: () => void;
   login: (username: string, password: string) => Promise<void>;
   register: (username: string, password: string, inviteToken?: string, setupToken?: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -51,6 +55,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value: AuthValue = {
     user: me.data ?? null,
     loading: me.isLoading,
+    failed: me.data === undefined ? me.error : null,
+    retry: () => void me.refetch(),
     login: async (username, password) => {
       await call(api.POST('/api/login', { body: { username, password } }));
       await refresh();
