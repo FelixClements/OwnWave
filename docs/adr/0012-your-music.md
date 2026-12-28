@@ -309,7 +309,7 @@ What differs comes from the phone.
 - **When Android ends the app** in the middle of a change, the server has made it
   or not. Nothing about it is saved, and the page reads the playlist again, so it
   never shows a change that was not made. Changes that still waited are lost, and
-  so is Undo. Keeping them is part of the offline work (#201).
+  so is Undo. The outbox ([ADR 0014](0014-android-offline.md)) does not take them.
 - **A change is sent once.** OkHttp sends a request again when its connection
   breaks, also when the server has it already. An added song would then be there
   twice. So these requests cannot be repeated, and a broken connection is a

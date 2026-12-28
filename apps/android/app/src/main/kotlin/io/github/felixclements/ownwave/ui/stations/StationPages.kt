@@ -242,10 +242,11 @@ fun StationScreen(id: String, session: Session) {
     val active = player.isActive(id)
     val preview = rememberQuery("queue:$id", enabled = uuid != null && !active) { apiBody { apis.stations.getQueue(uuid!!) }.map { it.queue } }
     val hidden = rememberQuery("hidden:$id", enabled = uuid != null) { apiBody { apis.stations.listHiddenTracks(uuid!!) }.map { it.tracks } }
+    // Without those the user has just taken off, also when the server cannot be asked again.
+    val coming = preview.data?.filterNot { player.banned(it.id, false) || player.hidden(id, it.id, false) }
     // Play starts the list shown here, not a fresh shuffle.
-    LaunchedEffect(id, preview.data, active) {
-        val shown = preview.data
-        if (!active && shown != null) StationPreviews.put(session.server, id, shown)
+    LaunchedEffect(id, coming, active) {
+        if (!active && coming != null) StationPreviews.put(session.server, id, coming)
     }
     DisposableEffect(id) { onDispose { StationPreviews.remove(session.server, id) } }
     val playlists = rememberPlaylists().data.orEmpty()
@@ -253,7 +254,6 @@ fun StationScreen(id: String, session: Session) {
     val color = rememberArtColor(app.stationCover(id), station.data?.name ?: id)
     val save = rememberMutation()
     val del = rememberMutation()
-    val restore = rememberMutation()
     var editing by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var showHidden by rememberSaveable { mutableStateOf(false) }
@@ -274,13 +274,13 @@ fun StationScreen(id: String, session: Session) {
     val tracks: List<Pair<Song, Source>> = if (active) {
         (listOfNotNull(player.state.current) + player.state.queued + player.state.upNext).mapNotNull { t -> t.toSong()?.let { it to (t.from ?: from) } }
     } else {
-        preview.data.orEmpty().map { it.toSong() to from }
+        coming.orEmpty().map { it.toSong() to from }
     }
     val queued = if (active) player.state.queued.size + (if (player.state.isQueued) 1 else 0) else 0
     val shown = minOf(tracks.size - queued, PREVIEW_TRACKS)
     // A small station's list can hold the playing track again further down.
     val playingAt = tracks.indexOfFirst { it.first.id == player.state.current?.trackId }
-    val hiddenList = hidden.data.orEmpty()
+    val hiddenList = hidden.data.orEmpty().filter { player.hidden(id, it.trackId, true) }
     fun change(body: StationRequest) =
         save.run<Station?> { apiCall { apis.stations.updateStation(UUID.fromString(s.id), body) }.onSuccess { it?.let(::stationSaved) } }
 
@@ -447,15 +447,12 @@ fun StationScreen(id: String, session: Session) {
                         }
                         OwButton(
                             "Bring back",
-                            { restore.run<Unit?>(tag = t.trackId) { apiCall { apis.stations.unhideTrack(UUID.fromString(s.id), t.trackId) } } },
+                            { player.bringBack(s.id, t.trackId) },
                             small = true,
-                            enabled = !restore.pending,
-                            loading = restore.pending && restore.tag == t.trackId,
                         )
                         SongMenu(target, state = menu)
                     }
                 }
-                item(key = "hidden-err") { ErrorText(restore.error, Modifier.padding(horizontal = PagePad)) }
             }
         }
         item(key = "end") { Spacer(Modifier.height(32.dp)) }

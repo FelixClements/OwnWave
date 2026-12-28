@@ -3,16 +3,17 @@ package io.github.felixclements.ownwave.ui.player
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.staticCompositionLocalOf
-import io.github.felixclements.ownwave.api.models.FeedbackRequest
-import io.github.felixclements.ownwave.data.apiCall
+import io.github.felixclements.ownwave.outbox.Answered
+import io.github.felixclements.ownwave.outbox.Choices
+import io.github.felixclements.ownwave.outbox.Outbox
+import io.github.felixclements.ownwave.outbox.Report
+import io.github.felixclements.ownwave.outbox.Report.What
+import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.playback.ListStart
 import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.SongList
 import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.common.AppData
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import java.util.UUID
 
 /**
  * What pages need from the player (the web's `usePlayer()`): what plays, play a station or a list,
@@ -25,7 +26,7 @@ class PlayerHandle(
     private val loadingRef: State<ListStart?>,
     private val startingRef: State<String?>,
     private val app: AppData,
-    private val scope: CoroutineScope,
+    private val outbox: Outbox,
     val expand: () -> Unit,
 ) {
     val state: PlayerUiState get() = stateRef.value
@@ -36,6 +37,9 @@ class PlayerHandle(
     /** Like state the user changed here, over what the server last said. */
     private val likes = mutableStateMapOf<String, Boolean>()
     private val bans = mutableStateMapOf<String, Boolean>()
+
+    /** By station and song. */
+    private val hides = mutableStateMapOf<Pair<String, String>, Boolean>()
 
     fun isActive(stationId: String) = state.stationId == stationId
 
@@ -93,88 +97,77 @@ class PlayerHandle(
     fun liked(trackId: String, fallback: Boolean = false): Boolean =
         if (trackId == currentTrackId()) state.liked else likes[trackId] ?: fallback
 
-    fun toggleLike(trackId: String, fallback: Boolean = false) {
-        if (trackId == currentTrackId()) {
-            likes[trackId] = !state.liked
-            vm.toggleLike()
-            return
-        }
-        val now = !liked(trackId, fallback)
-        likes[trackId] = now
-        scope.launch {
-            val body = FeedbackRequest(FeedbackRequest.Feedback.LIKE)
-            val id = UUID.fromString(trackId)
-            apiCall { if (now) app.apis.playback.recordFeedback(id, body) else app.apis.feedback.deleteFeedback(id, body) }
-                .onSuccess { vm.likeChanged(trackId, now) }
-                .onFailure { likes[trackId] = !now }
-        }
-    }
+    fun toggleLike(trackId: String, fallback: Boolean = false) = like(trackId, !liked(trackId, fallback))
 
     /** Takes a like away, on a page that shows liked songs. */
-    suspend fun unlike(trackId: String): Result<Unit?> {
-        if (trackId == currentTrackId() && state.liked) {
-            vm.toggleLike()
-            return Result.success(Unit)
-        }
-        return apiCall { app.apis.feedback.deleteFeedback(UUID.fromString(trackId), FeedbackRequest(FeedbackRequest.Feedback.LIKE)) }
-            .onSuccess {
-                likes[trackId] = false
-                vm.likeChanged(trackId, false)
-            }
+    fun unlike(trackId: String) = like(trackId, false)
+
+    private fun like(trackId: String, on: Boolean) {
+        likes[trackId] = on
+        if (trackId == currentTrackId() && state.liked != on) return vm.toggleLike()
+        tell(What.LIKE, trackId, on)
+        vm.likeChanged(trackId, on)
     }
 
     /** Whether lists leave the track out. */
     fun banned(trackId: String, fallback: Boolean): Boolean = bans[trackId] ?: fallback
 
     /** The track may play again. */
-    suspend fun allow(trackId: String): Result<Unit?> =
-        apiCall { app.apis.feedback.deleteFeedback(UUID.fromString(trackId), FeedbackRequest(FeedbackRequest.Feedback.BAN)) }.onSuccess {
-            bans[trackId] = false
-            vm.banChanged(trackId, false)
-        }
-
-    /** [allow], from a menu. */
-    fun allowAgain(trackId: String) {
-        scope.launch {
-            allow(trackId).onFailure { say(it.message ?: "Could not allow the song again.") }
-            app.invalidate()
-        }
+    fun allow(trackId: String) {
+        bans[trackId] = false
+        tell(What.BAN, trackId, false)
+        vm.banChanged(trackId, false)
     }
 
     /** Never play the track again, on any station. Skips it when it plays. */
-    fun ban(trackId: String, onDone: () -> Unit = {}) {
-        if (trackId == currentTrackId()) {
-            bans[trackId] = true
-            vm.ban()
-            onDone()
-            return
-        }
-        scope.launch {
-            apiCall { app.apis.playback.recordFeedback(UUID.fromString(trackId), FeedbackRequest(FeedbackRequest.Feedback.BAN)) }
-                .onSuccess {
-                    bans[trackId] = true
-                    vm.banChanged(trackId, true)
-                }
-            app.invalidate()
-            onDone()
-        }
+    fun ban(trackId: String) {
+        bans[trackId] = true
+        if (trackId == currentTrackId()) return vm.ban()
+        tell(What.BAN, trackId, true)
+        vm.banChanged(trackId, true)
     }
+
+    /** Whether the station leaves the track out. */
+    fun hidden(stationId: String, trackId: String, fallback: Boolean): Boolean = hides[stationId to trackId] ?: fallback
 
     /** "Not in this station". Skips the track when it plays from there, also when the user queued it. */
     fun hide(stationId: String, trackId: String) {
-        if (trackId == currentTrackId() && state.current?.from?.let { it.isStation && it.id == stationId } == true) {
-            vm.hide()
-            return
+        hides[stationId to trackId] = true
+        if (trackId == currentTrackId() && state.current?.from?.let { it.isStation && it.id == stationId } == true) return vm.hide()
+        tell(What.HIDE, trackId, true, stationId)
+        vm.hidden(stationId, trackId)
+    }
+
+    /** Back in the station. */
+    fun bringBack(stationId: String, trackId: String) {
+        hides[stationId to trackId] = false
+        tell(What.HIDE, trackId, false, stationId)
+    }
+
+    private fun tell(what: What, trackId: String, on: Boolean, stationId: String? = null) =
+        outbox.add(app.session, Report.Switch(what, trackId, on, stationId))
+
+    /** What waits for the server, also from the notification, a headset or before the app was started. */
+    fun chosen(choices: Choices) {
+        likes += choices.likes
+        bans += choices.bans
+        hides += choices.hides
+    }
+
+    /** The server has the last word. The pages read again what it says about a ban, and after it refused something. */
+    fun answered(answer: Answered) {
+        val switch = answer.report as? Report.Switch ?: return
+        if (answer.owner != app.session.owner) return
+        val on = switch.on == answer.accepted
+        when (switch.what) {
+            What.LIKE -> likes[switch.trackId] = on
+            What.BAN -> bans[switch.trackId] = on
+            What.HIDE -> hides[switch.stationId.orEmpty() to switch.trackId] = on
         }
-        scope.launch {
-            apiCall {
-                app.apis.stations.hideTrack(
-                    UUID.fromString(stationId),
-                    io.github.felixclements.ownwave.api.models.HideTrackRequest(trackId = trackId),
-                )
-            }.onSuccess { vm.hidden(stationId, trackId) }.onFailure { say(it.message ?: "Could not take the song off the station.") }
-            app.invalidate()
-        }
+        // The user can have changed it again since.
+        chosen(outbox.choices.value)
+        if (!answer.accepted) vm.say("Your server did not take that. The song may be gone from the library.")
+        if (!answer.accepted || switch.what != What.LIKE) app.invalidate()
     }
 }
 

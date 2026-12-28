@@ -106,7 +106,7 @@ private fun songEntries(target: SongMenuTarget, onNavigate: () -> Unit): List<Me
             add(MenuEntry("Not in this station", Icons.Default.VisibilityOff) { player.hide(from.id.orEmpty(), song.id) })
         }
         if (player.banned(song.id, song.banned)) {
-            add(MenuEntry("Allow again", Icons.Default.Restore) { player.allowAgain(song.id) })
+            add(MenuEntry("Allow again", Icons.Default.Restore) { player.allow(song.id) })
         } else {
             add(MenuEntry("Never play", Icons.Default.Block) { player.ban(song.id) })
         }

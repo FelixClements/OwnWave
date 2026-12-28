@@ -19,20 +19,34 @@ import io.github.felixclements.ownwave.data.RecentSearches
 import io.github.felixclements.ownwave.data.ResumeStore
 import io.github.felixclements.ownwave.data.SettingsStore
 import io.github.felixclements.ownwave.data.StationRepository
+import io.github.felixclements.ownwave.data.currentNetwork
 import io.github.felixclements.ownwave.data.forget
 import io.github.felixclements.ownwave.data.personalPlaylistRequests
 import io.github.felixclements.ownwave.data.yourMusicRequests
+import io.github.felixclements.ownwave.outbox.Answered
+import io.github.felixclements.ownwave.outbox.ChosenAnswers
+import io.github.felixclements.ownwave.outbox.JobWaker
+import io.github.felixclements.ownwave.outbox.Outbox
+import io.github.felixclements.ownwave.outbox.OutboxFile
+import io.github.felixclements.ownwave.outbox.Report
 import io.github.felixclements.ownwave.ui.library.YourMusic
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylists
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylistsOfUser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import java.io.File
+import java.io.InterruptedIOException
 
 private val Context.sessionDataStore by preferencesDataStore(name = "session")
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
@@ -62,6 +76,16 @@ class AppContainer(context: Context) {
         SingletonImageLoader.get(context).forget()
     }
 
+    private val chosenAnswers = ChosenAnswers(session = { sessionStore.current }) { session ->
+        // On a thread of OkHttp, for the moment that the file takes after the app was started.
+        try {
+            runBlocking { outbox.loaded() }
+        } catch (_: InterruptedException) {
+            throw InterruptedIOException()
+        }
+        outbox.choicesOf(session)
+    }
+
     /**
      * Shared by Retrofit, Coil, ExoPlayer and the artwork provider.
      * Redirects are not followed: a redirect means a login gate, not OwnWave.
@@ -70,6 +94,8 @@ class AppContainer(context: Context) {
         .followRedirects(false)
         .followSslRedirects(false)
         .cache(answers)
+        // Outside of the cache, so it sees every answer.
+        .addInterceptor(chosenAnswers)
         .addInterceptor(
             AuthInterceptor(session = { sessionStore.current }) { dead ->
                 appScope.launch { sessionStore.clear(dead) }
@@ -85,6 +111,26 @@ class AppContainer(context: Context) {
     val stationRepository = StationRepository(apis)
     val playbackRepository = PlaybackRepository(apis)
 
+    /** The likes, bans and hides that the server took or refused, for what shows them. */
+    val answered = MutableSharedFlow<Answered>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * What the user did, until the server has it. It outlives a session that the server ended: the same
+     * user can sign in again. Not in a backup, like everything of the app.
+     */
+    val outbox: Outbox = Outbox(
+        OutboxFile(File(context.noBackupFilesDir, "outbox")),
+        appScope,
+        disk = Dispatchers.IO.limitedParallelism(1),
+        sessions = sessionStore.state,
+        sender = playbackRepository,
+        network = context.currentNetwork(),
+        waker = JobWaker(context),
+    ) {
+        chosenAnswers.answered(it)
+        if (it.report is Report.Switch) answered.tryEmit(it)
+    }
+
     /** What the user does with their own playlists outlives the screens, and ends with the session. */
     val personalPlaylists = PersonalPlaylistsOfUser(sessionStore.state, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { session, scope ->
         PersonalPlaylists(apis.forServer(session.server).personalPlaylistRequests(), scope)
@@ -99,17 +145,33 @@ class AppContainer(context: Context) {
     val songStations = MutableSharedFlow<Pair<Session, Station>>(extraBufferCapacity = 8)
 
     /** Set by the player: its last report has to go out while the token still works. */
-    var beforeSignOut: suspend (Session) -> Unit = {}
+    var beforeSignOut: suspend () -> Unit = {}
+
+    private val _signingOut = MutableStateFlow(false)
+
+    /** The user is signing out: the last reports are on their way. */
+    val signingOut: StateFlow<Boolean> = _signingOut.asStateFlow()
 
     /**
-     * Revokes the device token when the server is reachable, then forgets the session. The player stops
-     * itself. In the app's scope: the screen that asks can close at any time.
+     * Sends what waits and revokes the device token when the server is reachable, then forgets the
+     * session. The player stops itself. In the app's scope: the screen that asks can close at any time.
      */
     fun signOut(session: Session) {
+        if (!_signingOut.compareAndSet(expect = false, update = true)) return
         appScope.launch {
-            beforeSignOut(session)
-            accountRepository.logout(session)
-            sessionStore.clear(session)
+            try {
+                beforeSignOut()
+                outbox.signOut(session)
+                withTimeoutOrNull(LOGOUT_MS) { accountRepository.logout(session) }
+                sessionStore.clear(session)
+            } finally {
+                _signingOut.value = false
+            }
         }
+    }
+
+    private companion object {
+        /** A server that is away should not hold up the user. */
+        const val LOGOUT_MS = 5_000L
     }
 }

@@ -114,6 +114,10 @@ _Avoid_: offline play, delayed play
 
 ### Offline
 
+**Outbox**:
+What the user did on a phone that the server does not know yet: likes, bans, songs hidden on a station, plays and listens. It is sent in order, belongs to one user on one server, and goes when the user signs out.
+_Avoid_: queue (that is what plays next), sync, pending changes
+
 **Download**:
 A whole song that an app keeps to play without a connection, as the original or in one of the stream qualities. It is of one file, so a better copy of the song changes nothing about it.
 _Avoid_: offline copy (a copy is another file of the song), cached song

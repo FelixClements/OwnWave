@@ -161,7 +161,9 @@ fun SignedInApp(session: Session) {
     val position = vm.positionMs.collectAsStateWithLifecycle()
     val loading = vm.loading.collectAsStateWithLifecycle()
     val starting = vm.starting.collectAsStateWithLifecycle()
-    val player = remember(vm, appData) { PlayerHandle(vm, playerState, position, loading, starting, appData, scope) { nowPlaying = true } }
+    val player = remember(vm, appData) { PlayerHandle(vm, playerState, position, loading, starting, appData, app.outbox) { nowPlaying = true } }
+    LaunchedEffect(player) { app.outbox.choices.collect(player::chosen) }
+    LaunchedEffect(player) { app.answered.collect(player::answered) }
     LaunchedEffect(vm) {
         // Only the last one: queueing five songs should not show five after each other.
         var toast: Toast? = null
