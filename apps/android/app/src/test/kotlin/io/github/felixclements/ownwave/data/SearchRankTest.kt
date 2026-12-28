@@ -1,6 +1,7 @@
 package io.github.felixclements.ownwave.data
 
 import io.github.felixclements.ownwave.api.models.Artist
+import io.github.felixclements.ownwave.api.models.PersonalPlaylistHit
 import io.github.felixclements.ownwave.api.models.ReleaseHit
 import io.github.felixclements.ownwave.api.models.SearchHit
 import io.github.felixclements.ownwave.api.models.SearchHit.Reason
@@ -18,9 +19,12 @@ class SearchRankTest {
     private fun artist(name: String, rank: Int? = null) = Artist(id = name, name = name, matchRank = rank)
     private fun release(title: String, rank: Int) = ReleaseHit(id = title, title = title, songCount = 3, matchRank = rank)
 
+    private fun playlist(name: String, rank: Int) = PersonalPlaylistHit(id = name, name = name, songCount = 3, matchRank = rank)
+
     private fun top(found: Found): Pair<String, String>? = when (val t = topResult(found)) {
         null -> null
         is TopResult.OfStation -> "station" to t.hit.title
+        is TopResult.OfPlaylist -> "playlist" to t.playlist.name
         is TopResult.OfArtist -> "artist" to t.artist.name
         is TopResult.OfRelease -> "release" to t.release.title
         is TopResult.OfSong -> "song" to t.song.title
@@ -65,6 +69,13 @@ class SearchRankTest {
         assertEquals("artist", top(all.copy(stations = emptyList()))?.first)
         assertEquals("release", top(all.copy(stations = emptyList(), artists = emptyList()))?.first)
         assertEquals("song", top(all.copy(stations = emptyList(), artists = emptyList(), releases = emptyList()))?.first)
+    }
+
+    @Test fun `it is a playlist of the user before an artist, but after a station`() {
+        val all = Found("deep", stations = listOf(hit("Deep")), playlists = listOf(playlist("Deep", 0)), artists = listOf(artist("Deep", 0)))
+        assertEquals("station", top(all)?.first)
+        assertEquals("playlist" to "Deep", top(all.copy(stations = emptyList())))
+        assertEquals("artist", top(all.copy(stations = emptyList(), playlists = listOf(playlist("Deep Night", 1))))?.first)
     }
 
     @Test fun `it is never a typo match when something matches as typed`() {

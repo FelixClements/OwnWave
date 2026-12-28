@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import retrofit2.Response
 import java.io.IOException
 
-/** A failed call, with the server's own message when it sent one (`{"error": "..."}`). */
+/** A failed call, with the server's own message when it sent one (`{"error": "..."}` or plain text). */
 class ApiException(message: String, val code: Int? = null) : IOException(message)
 
 /**
@@ -35,13 +35,16 @@ suspend fun <T : Any> apiBody(request: suspend () -> Response<T>): Result<T> =
     apiCall(request).mapCatching { it ?: throw ApiException("The server sent an empty answer.") }
 
 private fun errorMessage(response: Response<*>): String {
-    val text = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
+    val body = response.errorBody()
+    val text = runCatching { body?.string() }.getOrNull().orEmpty()
     val fromJson = runCatching {
         (Serializer.kotlinxSerializationJson.parseToJsonElement(text) as? JsonObject)
             ?.get("error")
             ?.let { (it as? JsonPrimitive)?.content }
     }.getOrNull()
-    return fromJson?.takeIf { it.isNotBlank() } ?: when (response.code()) {
+    // What the server refuses, it explains in plain text. Something in front of it sends a page.
+    val plain = text.trim().takeIf { body?.contentType()?.subtype == "plain" && response.code() in EXPLAINED }
+    return (fromJson ?: plain)?.takeIf { it.isNotBlank() } ?: when (response.code()) {
         401 -> "Signed out. Sign in again."
         403 -> "You are not allowed to do that."
         404 -> "Not found."
@@ -50,3 +53,5 @@ private fun errorMessage(response: Response<*>): String {
         else -> "HTTP ${response.code()}"
     }
 }
+
+private val EXPLAINED = setOf(400, 409, 503)

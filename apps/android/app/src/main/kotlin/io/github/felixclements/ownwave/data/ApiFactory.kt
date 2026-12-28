@@ -4,6 +4,7 @@ import io.github.felixclements.ownwave.api.apis.AdminApi
 import io.github.felixclements.ownwave.api.apis.AuthApi
 import io.github.felixclements.ownwave.api.apis.GenresApi
 import io.github.felixclements.ownwave.api.apis.LibraryApi
+import io.github.felixclements.ownwave.api.apis.PersonalPlaylistsApi
 import io.github.felixclements.ownwave.api.apis.PlaybackApi
 import io.github.felixclements.ownwave.api.apis.PlaylistsApi
 import io.github.felixclements.ownwave.api.apis.StationsApi
@@ -16,6 +17,8 @@ import kotlinx.serialization.serializer
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody
+import okio.BufferedSink
 import retrofit2.Converter
 import retrofit2.Response
 import retrofit2.Retrofit
@@ -40,6 +43,7 @@ class ApiFactory(private val client: OkHttpClient) {
         val feedback: FeedbackApi,
         val library: LibraryApi,
         val playlists: PlaylistsApi,
+        val personalPlaylists: PersonalPlaylistsApi,
         val genres: GenresApi,
         val admin: AdminApi,
         val untyped: UntypedApi,
@@ -78,6 +82,24 @@ class ApiFactory(private val client: OkHttpClient) {
         suspend fun createInvite(@Body body: CreateInviteRequest): Response<JsonElement>
     }
 
+    /**
+     * OkHttp sends a request again when its connection breaks, also when the server has it already. For a
+     * song that is added a second time or a new playlist that is one too many. A body that can be sent
+     * once is not sent again.
+     */
+    private val sendsOnce = client.newBuilder().addInterceptor { chain ->
+        val request = chain.request()
+        val body = request.body
+        chain.proceed(if (body == null) request else request.newBuilder().method(request.method, SentOnce(body)).build())
+    }.build()
+
+    private class SentOnce(private val body: RequestBody) : RequestBody() {
+        override fun contentType() = body.contentType()
+        override fun contentLength() = body.contentLength()
+        override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+        override fun isOneShot() = true
+    }
+
     @Volatile private var cached: Pair<HttpUrl, Apis>? = null
 
     fun forServer(server: HttpUrl): Apis {
@@ -96,6 +118,7 @@ class ApiFactory(private val client: OkHttpClient) {
             feedback = retrofit.create(FeedbackApi::class.java),
             library = retrofit.create(LibraryApi::class.java),
             playlists = retrofit.create(PlaylistsApi::class.java),
+            personalPlaylists = retrofit.newBuilder().client(sendsOnce).build().create(PersonalPlaylistsApi::class.java),
             genres = retrofit.create(GenresApi::class.java),
             admin = retrofit.create(AdminApi::class.java),
             untyped = retrofit.create(UntypedApi::class.java),

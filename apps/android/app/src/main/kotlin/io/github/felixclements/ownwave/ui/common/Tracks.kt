@@ -15,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,7 @@ import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.player.PlayerHandle
 import io.github.felixclements.ownwave.ui.player.playingRow
+import io.github.felixclements.ownwave.ui.player.playsOn
 import io.github.felixclements.ownwave.ui.theme.Ow
 
 /**
@@ -68,7 +70,7 @@ fun TrackListRow(
 /** What a page needs to play its list, and to show which row plays. */
 class SongRows(private val player: PlayerHandle, val list: SongList, private val only: Boolean, private val current: String?) {
     /** The row itself plays, and not the same song from somewhere else. */
-    private fun plays(row: String) = row == current && player.isActive(list.source) && !player.state.isQueued
+    private fun plays(row: String) = row == current && playsOn(list.source, player.state) && !player.state.isQueued
 
     fun isCurrent(row: String) = row == current
 
@@ -114,6 +116,11 @@ fun SongRow(
     from: Source? = rows?.list?.source,
     /** The user does something with it: plays it, follows a link or opens the menu. */
     onUse: () -> Unit = {},
+    /** What only this page has in the menu. */
+    extra: List<MenuEntry> = emptyList(),
+    /** See [TrackRow]. */
+    place: String? = null,
+    actions: List<CustomAccessibilityAction> = emptyList(),
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val app = LocalAppData.current
@@ -143,8 +150,10 @@ fun SongRow(
             }
         },
         clickLabel = rows?.label(song, kind).orEmpty(),
-        menu = SongMenuTarget(song.title, song, from),
+        menu = SongMenuTarget(song.title, song, from, extra = extra),
         onMenu = onUse,
+        place = place,
+        actions = actions,
         trailing = trailing,
     )
 }
@@ -153,13 +162,12 @@ fun SongRow(
 @Composable
 fun ListButtons(list: SongList, what: String, modifier: Modifier = Modifier, primary: Boolean = false) {
     val player = LocalPlayer.current
-    val active = player.isActive(list.source)
-    val pauses = active && player.state.isPlaying
+    val pauses = player.isActive(list.source) && player.state.isPlaying
     val play = if (pauses) "Pause" else "Play"
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OwButton(
             play,
-            { if (active) player.toggle() else player.playList(list) },
+            { player.playOrToggle(list) },
             Modifier.semantics { contentDescription = "$play $what" },
             variant = if (primary) Variant.Primary else Variant.Secondary,
             icon = if (pauses) Icons.Default.Pause else Icons.Default.PlayArrow,

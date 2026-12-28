@@ -4,7 +4,9 @@ import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.SongList
 import io.github.felixclements.ownwave.playback.Source
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayingRowTest {
@@ -25,5 +27,14 @@ class PlayingRowTest {
         assertEquals("1", playingRow(list, playing("a", Source.station("s"), null)))
         assertNull(playingRow(list, playing("c", playlist, "3")))
         assertNull(playingRow(list, PlayerUiState()))
+    }
+
+    @Test fun `Play on a page starts what it shows when the list is over, and goes on or pauses else`() {
+        fun presses(state: PlayerUiState) = playsOn(playlist, state)
+        val current = playing("a", playlist, "1").copy(playing = playlist)
+        assertTrue(presses(current))
+        assertTrue(presses(current.copy(isPlaying = true)))
+        assertFalse(presses(current.copy(over = true)))
+        assertFalse(presses(current.copy(playing = Source.playlist("other", "Mix"))))
     }
 }

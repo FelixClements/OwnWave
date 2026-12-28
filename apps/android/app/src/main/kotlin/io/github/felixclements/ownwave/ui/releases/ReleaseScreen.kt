@@ -1,6 +1,8 @@
 package io.github.felixclements.ownwave.ui.releases
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,10 +10,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
@@ -49,6 +54,8 @@ import io.github.felixclements.ownwave.ui.common.aspectSquare
 import io.github.felixclements.ownwave.ui.common.rememberArtColor
 import io.github.felixclements.ownwave.ui.common.rememberRelease
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
+import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
+import io.github.felixclements.ownwave.ui.playlists.ToAdd
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.theme.Ow
 
@@ -59,6 +66,7 @@ private const val LONG_TITLE = 40
 @Composable
 fun ReleaseScreen(id: String) {
     val app = LocalAppData.current
+    val playlists = LocalPersonalPlaylists.current
     val release = rememberRelease(id)
     val r = release.data
     // First: a release that a scan has removed can still be here from an earlier visit.
@@ -96,7 +104,21 @@ fun ReleaseScreen(id: String) {
         if (list.songs.isEmpty()) {
             item(key = "empty") { Empty("No songs right now", body = "This release has no songs in the library right now.") }
         } else {
-            item(key = "play") { ListButtons(list, r.title, Modifier.padding(horizontal = PagePad, vertical = 24.dp), primary = true) }
+            item(key = "play") {
+                FlowRow(
+                    Modifier.padding(horizontal = PagePad, vertical = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ListButtons(list, r.title, primary = true)
+                    OwButton(
+                        "Add to playlist",
+                        { playlists.addToPlaylist(ToAdd(r.title, list.songs)) },
+                        Modifier.semantics { contentDescription = "Add ${r.title} to a playlist" },
+                        icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                    )
+                }
+            }
         }
         discs.forEach { disc ->
             if (discs.size > 1) {

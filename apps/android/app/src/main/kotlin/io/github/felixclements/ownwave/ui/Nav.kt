@@ -22,6 +22,9 @@ sealed interface Route {
     data object Settings : Route
     data class Station(val id: String) : Route
     data class Playlist(val id: String) : Route
+
+    /** One of the user's own. */
+    data class PersonalPlaylist(val id: String) : Route
     data class Genre(val id: String) : Route
     data class Artist(val id: String) : Route
     data class Release(val id: String) : Route
@@ -41,6 +44,7 @@ sealed interface Route {
         Settings -> "settings"
         is Station -> "station/$id"
         is Playlist -> "playlist/$id"
+        is PersonalPlaylist -> "personal-playlist/$id"
         is Genre -> "genre/$id"
         is Artist -> "artist/$id"
         is Release -> "release/$id"
@@ -52,6 +56,7 @@ sealed interface Route {
         fun decode(s: String): Route = when {
             s.startsWith("station/") -> Station(s.removePrefix("station/"))
             s.startsWith("playlist/") -> Playlist(s.removePrefix("playlist/"))
+            s.startsWith("personal-playlist/") -> PersonalPlaylist(s.removePrefix("personal-playlist/"))
             s.startsWith("genre/") -> Genre(s.removePrefix("genre/"))
             s.startsWith("artist/") -> Artist(s.removePrefix("artist/"))
             s.startsWith("release/") -> Release(s.removePrefix("release/"))
@@ -78,6 +83,7 @@ fun Source.route(): Route? = when (type) {
     Source.ARTIST -> id?.let(Route::Artist)
     Source.RELEASE -> id?.let(Route::Release)
     Source.PLAYLIST -> id?.let(Route::Playlist)
+    Source.PERSONAL_PLAYLIST -> id?.let(Route::PersonalPlaylist)
     Source.LIKED -> Route.LibraryList(LibraryTab.Liked)
     Source.LIBRARY -> if (recent) Route.LibraryList(LibraryTab.History) else Route.LibraryList(LibraryTab.Tracks, query)
     Source.SEARCH -> Route.SearchFor(query)

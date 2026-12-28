@@ -1,6 +1,6 @@
 # 0012: Your music: personal playlists, saved releases and followed artists
 
-Status: accepted, 2026-12-27. Personal playlists are built on the server (issue #186, migration 043) and in the web player (issue #187). The Android app (#188), saved releases and followed artists (#189 to #191) follow.
+Status: accepted, 2026-12-27. Personal playlists are built on the server (issue #186, migration 043) and in the web player (issue #187) and the Android app (issue #188). Saved releases and followed artists (#189 to #191) follow.
 
 ## Context
 
@@ -143,6 +143,32 @@ move that numbers all entries again about 150 ms. Search takes 10 to 20 ms more.
 - **The two kinds** have their own section on the Playlists page: "Your playlists"
   and "From Spotify". Pages, cards and the top result of a search say "Your
   playlist" or "Spotify playlist".
+
+## How the Android app does it
+
+The rules are the same, with the same `PlaylistChanges` and the same test cases.
+What differs comes from the phone.
+
+- **What the user does with playlists belongs to the session**, not to a screen.
+  So a change, its message and its Undo outlive the page and a turn of the phone.
+  They end when the session does, also when the server ends it. The API answers
+  and covers that are kept on the disk are removed then too.
+- **When Android ends the app** in the middle of a change, the server has made it
+  or not. Nothing about it is saved, and the page reads the playlist again, so it
+  never shows a change that was not made. Changes that still waited are lost, and
+  so is Undo. Keeping them is part of the offline work (#201).
+- **A change is sent once.** OkHttp sends a request again when its connection
+  breaks, also when the server has it already. An added song would then be there
+  twice. So these requests cannot be repeated, and a broken connection is a
+  change without an answer: the playlist is read again.
+- **The message** stands above the keyboard, the mini player and Now Playing. With
+  Undo it stays for 10 seconds, or for as long as the accessibility settings of
+  the phone ask for.
+- **A song is dragged by its handle**, so a finger on the rest of the row scrolls.
+  The handle is left of the menu button, away from the edge where the back gesture
+  starts. TalkBack has "Move up", "Move down" and "Remove" on the row.
+- **Android Auto** shows and resumes a personal playlist that plays, but does not
+  list them.
 
 ## Considered options
 

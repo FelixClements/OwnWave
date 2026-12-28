@@ -121,6 +121,9 @@ class PlaybackQueue(
 
         /** Shuffle is on, but the rest of the list has to be read first. */
         var shuffling = false
+
+        /** See [PlaybackQueue.over]. */
+        var over = false
     }
 
     private val stationQueue = StationQueue()
@@ -172,6 +175,13 @@ class PlaybackQueue(
     /** Whether the list is shuffled, or will be when all of it is read. */
     val shuffled: Boolean
         get() = run?.let { it.shuffling || it.list?.seed != null || it.resumed?.list?.seed != null } ?: false
+
+    /**
+     * Whether a list has ended and waits at its first song, also after the app was ended. The play
+     * button of the player, the notification and a headset start it again. Play on a page starts what
+     * the page shows, because its list can have changed since (ADR 0010).
+     */
+    val over: Boolean get() = run?.over == true
 
     private val current: MediaIds.TrackRef? get() = player.trackAt(player.index)
 
@@ -236,6 +246,7 @@ class PlaybackQueue(
         begin(source?.let { Run(it) })
         run?.resumed = point
         run?.at = At(0, point.list?.row?.takeIf { it.isNotEmpty() })
+        run?.over = point.list?.over == true
         expected = ref(point.song(), point.playedFrom)
         if (point.key != null) {
             entries[point.key] = Queued(point.song(), point.playedFrom)
@@ -275,9 +286,9 @@ class PlaybackQueue(
     /** What to save of a list to find [row] in it again, or null when no list plays. Without a row: where the list is while a queued song plays. */
     fun listPoint(row: String? = run?.at?.row): ListPoint? {
         val run = run ?: return null
-        val list = run.list ?: return run.resumed?.list?.takeIf { it.row == row.orEmpty() }
+        val list = run.list ?: return run.resumed?.list?.takeIf { it.row == row.orEmpty() }?.copy(over = run.over)
         val place = if (row == null) -1 else list.placeOf(row) ?: return null
-        return ListPoint(run.source, row.orEmpty(), place, list.began, list.seed, list.mixed)
+        return ListPoint(run.source, row.orEmpty(), place, list.began, list.seed, list.mixed, run.over)
     }
 
     // --- The songs the user queues ---------------------------------------------------------------
@@ -567,9 +578,15 @@ class PlaybackQueue(
         goOn()
     }
 
+    /** The user wants to hear something, wherever they pressed play. */
+    fun onPlay() {
+        run?.over = false
+    }
+
     /** A song makes sound: so it can be played, and there is a connection to ask again what failed. */
     fun onHeard() {
         if (!arrived()) return
+        run?.over = false
         failures = 0
         // It was left, and only waited for the next one to be here.
         if (leaving != null && leaving == current) return goOn()
@@ -580,6 +597,7 @@ class PlaybackQueue(
     /** The user went to another place, so nothing waits for the next song any more. */
     fun onSeek() {
         run?.waiting = false
+        run?.over = false
     }
 
     private fun refill(run: Run) = load(run, {
@@ -695,6 +713,7 @@ class PlaybackQueue(
             end()
             empty()
         } else {
+            run.over = true
             show(run, list, null)
         }
     }

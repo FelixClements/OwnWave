@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
+import coil3.SingletonImageLoader
 import io.github.felixclements.ownwave.auth.AccountRepository
 import io.github.felixclements.ownwave.auth.AuthInterceptor
 import io.github.felixclements.ownwave.auth.DeviceRepository
@@ -16,6 +17,10 @@ import io.github.felixclements.ownwave.data.RecentSearches
 import io.github.felixclements.ownwave.data.ResumeStore
 import io.github.felixclements.ownwave.data.SettingsStore
 import io.github.felixclements.ownwave.data.StationRepository
+import io.github.felixclements.ownwave.data.forget
+import io.github.felixclements.ownwave.data.personalPlaylistRequests
+import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylists
+import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylistsOfUser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,10 +46,15 @@ class AppContainer(context: Context) {
     val resumeStore = ResumeStore(context.resumeDataStore, context.queueDataStore)
     val recentSearches = RecentSearches(context.searchesDataStore) { sessionStore.current?.userId }
 
-    /** What was played, queued and searched belongs to the user who did, so it goes with the session. */
+    /** OkHttp keeps every answer here, the user's playlists too. */
+    private val answers = Cache(File(context.cacheDir, "http"), 50L * 1024 * 1024)
+
+    /** What was played, queued, searched and shown belongs to the user who did, so it goes with the session. */
     val sessionStore: SessionStore = SessionStore(context.sessionDataStore, TokenCipher(), appScope) {
         resumeStore.clear()
         recentSearches.clear()
+        answers.forget()
+        SingletonImageLoader.get(context).forget()
     }
 
     /**
@@ -54,7 +64,7 @@ class AppContainer(context: Context) {
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
-        .cache(Cache(File(context.cacheDir, "http"), 50L * 1024 * 1024))
+        .cache(answers)
         .addInterceptor(
             AuthInterceptor(session = { sessionStore.current }) { dead ->
                 appScope.launch { sessionStore.clear(dead) }
@@ -69,6 +79,11 @@ class AppContainer(context: Context) {
     val deviceRepository = DeviceRepository(apis)
     val stationRepository = StationRepository(apis)
     val playbackRepository = PlaybackRepository(apis)
+
+    /** What the user does with their own playlists outlives the screens, and ends with the session. */
+    val personalPlaylists = PersonalPlaylistsOfUser(sessionStore.state, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { session, scope ->
+        PersonalPlaylists(apis.forServer(session.server).personalPlaylistRequests(), scope)
+    }
 
     /** Set by the player: its last report has to go out while the token still works. */
     var beforeSignOut: suspend (Session) -> Unit = {}

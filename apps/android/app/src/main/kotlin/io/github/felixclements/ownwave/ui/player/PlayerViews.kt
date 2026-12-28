@@ -148,6 +148,7 @@ private fun playingFrom(source: Source?) = when (source?.type) {
     Source.ARTIST -> "PLAYING FROM ARTIST"
     Source.RELEASE -> "PLAYING FROM RELEASE"
     Source.PLAYLIST -> "PLAYING FROM PLAYLIST"
+    Source.PERSONAL_PLAYLIST -> "PLAYING FROM YOUR PLAYLIST"
     Source.LIKED, Source.LIBRARY -> "PLAYING FROM YOUR LIBRARY"
     Source.SEARCH -> "PLAYING FROM SEARCH"
     else -> "PLAYING FROM STATION"

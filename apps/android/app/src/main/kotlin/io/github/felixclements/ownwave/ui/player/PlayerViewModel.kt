@@ -83,6 +83,8 @@ data class PlayerUiState(
     val playing: Source? = null,
     val shuffled: Boolean = false,
     val repeat: Repeat = Repeat.OFF,
+    /** The list has ended and waits at its first song. */
+    val over: Boolean = false,
 ) {
     /** The station playing (or loading). */
     val stationId: String? get() = playing?.takeIf { it.isStation }?.id
@@ -284,6 +286,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             playing = loading ?: if (ref?.key != null) playing else source,
             shuffled = extras.getBoolean(Commands.EXTRA_SHUFFLED),
             repeat = Repeat.entries.find { it.name == extras.getString(Commands.EXTRA_REPEAT) } ?: Repeat.OFF,
+            over = extras.getBoolean(Commands.EXTRA_OVER),
             queued = (next until following).map { c.getMediaItemAt(it).toUi() },
             upNext = (following until minOf(c.mediaItemCount, following + UP_NEXT_COUNT)).map { c.getMediaItemAt(it).toUi(playing) },
         )

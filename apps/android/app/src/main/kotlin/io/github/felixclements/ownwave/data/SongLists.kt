@@ -32,6 +32,11 @@ suspend fun ApiFactory.Apis.songPage(source: Source, offset: Int, limit: Int = M
             apiBody { library.listTracks(limit, offset, source.query.ifEmpty { null }) }.map { page(it.tracks.map(Track::toSong), null) }
         source.type == Source.ARTIST -> apiBody { library.getArtist(UUID.fromString(source.id)) }.map { whole(it.songs()) }
         source.type == Source.RELEASE -> apiBody { library.getRelease(UUID.fromString(source.id)) }.map { whole(it.songs.inOrder()) }
+        source.type == Source.PERSONAL_PLAYLIST ->
+            apiBody { personalPlaylists.getPersonalPlaylist(UUID.fromString(source.id), limit, offset) }
+                .map { page(it.songs(), it.playlist.songCount) }
+                // It was deleted: what was read of it plays to its end.
+                .recoverCatching { if ((it as? ApiException)?.code == 404) SongPage(emptyList(), offset, offset, more = false) else throw it }
         source.type == Source.PLAYLIST -> apiBody { playlists.getPlaylist(UUID.fromString(source.id)) }.map { whole(it.items.toSongs()) }
         // A search result plays alone.
         else -> Result.success(whole(emptyList()))

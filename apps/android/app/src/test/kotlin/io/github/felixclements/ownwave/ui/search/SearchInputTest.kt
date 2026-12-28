@@ -42,7 +42,7 @@ class SearchInputTest {
     }
 
     @Test fun `it survives the process, as saved values`() {
-        for (input in listOf(SearchInput(), typed, typed.show(Kind.Releases), SearchInput("a/b", "c").show(Kind.Stations))) {
+        for (input in listOf(SearchInput(), typed, typed.show(Kind.Releases), typed.show(Kind.Playlists), SearchInput("a/b", "c").show(Kind.Stations))) {
             assertEquals(input, SearchInput.restore(input.save()))
         }
     }
@@ -58,5 +58,6 @@ class SearchInputTest {
         assertEquals("2 stations, 9 songs, 1 artist for “deep”", summaryOf("deep", null, counts))
         assertEquals("9 songs for “deep”", summaryOf("deep", Kind.Songs, counts))
         assertEquals("No results for “deep”", summaryOf("deep", Kind.Releases, counts))
+        assertEquals("9 songs, 1 playlist, 1 artist for “deep”", summaryOf("deep", null, counts + (Kind.Stations to 0) + (Kind.Playlists to 1)))
     }
 }

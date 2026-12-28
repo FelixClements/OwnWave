@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Favorite
@@ -37,6 +38,8 @@ import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
+import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
+import io.github.felixclements.ownwave.ui.playlists.ToAdd
 import io.github.felixclements.ownwave.ui.theme.Ow
 
 class MenuEntry(val label: String, val icon: ImageVector, val onSelect: () -> Unit)
@@ -68,12 +71,14 @@ fun rememberSongMenu(): SongMenuState = remember { SongMenuState() }
 private fun songEntries(target: SongMenuTarget, onNavigate: () -> Unit): List<MenuEntry> {
     val player = LocalPlayer.current
     val nav = LocalNavigator.current
+    val playlists = LocalPersonalPlaylists.current
     val song = target.song ?: return target.extra
     val from = target.from ?: return target.extra
     val liked = player.liked(song.id, song.liked)
     return buildList {
         add(MenuEntry("Play next", Icons.AutoMirrored.Filled.PlaylistPlay) { player.enqueue(song, from, first = true) })
-        add(MenuEntry("Add to queue", Icons.AutoMirrored.Filled.PlaylistAdd) { player.enqueue(song, from) })
+        add(MenuEntry("Add to queue", Icons.AutoMirrored.Filled.QueueMusic) { player.enqueue(song, from) })
+        add(MenuEntry("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { playlists.addToPlaylist(ToAdd(song.title, listOf(song))) })
         song.artists.forEach { artist ->
             add(
                 MenuEntry(if (song.artists.size > 1) "Go to ${artist.name}" else "Go to artist", Icons.Default.Person) {

@@ -2,7 +2,7 @@
 
 Native client: Kotlin, Jetpack Compose, Media3. Plan and decisions: [docs/redesign/ANDROID.md](../../docs/redesign/ANDROID.md).
 
-Status: sign in, stations, lists of songs (library, liked, recently played, artists, releases, playlists), artist and release pages, artist stations, search with filters and recent searches, background playback with like and ban, Android Auto, signed-in devices, and signed releases.
+Status: sign in, stations, lists of songs (library, liked, recently played, artists, releases, playlists), playlists of your own, artist and release pages, artist stations, search with filters and recent searches, background playback with like and ban, Android Auto, signed-in devices, and signed releases.
 
 ## Install
 

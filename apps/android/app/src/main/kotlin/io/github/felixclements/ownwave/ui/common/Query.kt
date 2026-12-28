@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -57,6 +58,10 @@ class AppData(val session: Session, val apis: ApiFactory.Apis, val stations: Sta
 
     fun stationCover(id: String) = url("api/stations/$id/cover")
     fun trackCover(id: String) = url("api/tracks/$id/cover")
+
+    /** With the [version] in the address, a change of the playlist gives it another cover. */
+    fun personalPlaylistCover(id: String, version: String?) =
+        url("api/personal-playlists/$id/cover") + version?.let { "?v=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
     fun playlistCover(id: String) = url("api/playlists/$id/cover")
     fun artistCover(id: String) = url("api/artists/$id/cover")
     fun releaseCover(id: String) = url("api/releases/$id/cover")
