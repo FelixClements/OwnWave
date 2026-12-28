@@ -35,7 +35,6 @@ import io.github.felixclements.ownwave.playback.SongPage
 import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LibraryTab
 import io.github.felixclements.ownwave.ui.common.Empty
-import io.github.felixclements.ownwave.ui.common.ErrorText
 import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.ListButtons
 import io.github.felixclements.ownwave.ui.common.LoadFailed
@@ -46,7 +45,6 @@ import io.github.felixclements.ownwave.ui.common.SearchField
 import io.github.felixclements.ownwave.ui.common.SongRow
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.Variant
-import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.theme.Ow
@@ -104,7 +102,6 @@ internal fun songsTab(tab: LibraryTab, openFilter: String, place: PagePlace): Ta
     }
     val list = remember(songs.page, source) { SongList(source ?: Source(Source.LIBRARY, name = "Banned songs"), songs.page) }
     val rows = rememberSongRows(list).takeIf { source != null }
-    val remove = rememberMutation()
 
     // Load the next page near the end of the list, like the web's sentinel.
     LaunchedEffect(place, songs) {
@@ -119,7 +116,6 @@ internal fun songsTab(tab: LibraryTab, openFilter: String, place: PagePlace): Ta
     }
 
     val above = buildList<Pair<String, @Composable () -> Unit>> {
-        if (remove.error != null) add("remove-error" to { ErrorText(remove.error, Modifier.padding(horizontal = PagePad).padding(bottom = 8.dp)) })
         if (tab == LibraryTab.Tracks) {
             add(
                 "filter" to {
@@ -161,14 +157,12 @@ internal fun songsTab(tab: LibraryTab, openFilter: String, place: PagePlace): Ta
                             OwButton(
                                 action,
                                 {
-                                    remove.run<Unit?>(tag = song.id, onSuccess = { songs.remove(song.row) }) {
-                                        if (tab == LibraryTab.Liked) player.unlike(song.id) else player.allow(song.id)
-                                    }
+                                    if (tab == LibraryTab.Liked) player.unlike(song.id) else player.allow(song.id)
+                                    songs.remove(song.row)
                                 },
                                 Modifier.semantics { contentDescription = "$action ${song.title}" },
                                 variant = Variant.Ghost,
                                 small = true,
-                                loading = remove.pending && remove.tag == song.id,
                             )
                         }
                     }

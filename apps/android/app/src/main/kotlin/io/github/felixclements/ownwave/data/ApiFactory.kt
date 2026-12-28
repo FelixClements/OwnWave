@@ -13,6 +13,8 @@ import io.github.felixclements.ownwave.api.infrastructure.Serializer
 import io.github.felixclements.ownwave.api.models.CreateInviteRequest
 import io.github.felixclements.ownwave.api.models.FeedbackRequest
 import io.github.felixclements.ownwave.api.models.StartScanRequest
+import io.github.felixclements.ownwave.auth.SentBy
+import io.github.felixclements.ownwave.auth.Session
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.serializer
 import okhttp3.HttpUrl
@@ -34,6 +36,7 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.converter.scalars.ScalarsConverterFactory
 import java.lang.reflect.Type
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 /** Builds the generated Retrofit APIs for one server, sharing the app's OkHttp client. */
 class ApiFactory(private val client: OkHttpClient) {
@@ -106,17 +109,45 @@ class ApiFactory(private val client: OkHttpClient) {
         override fun isOneShot() = true
     }
 
+    /** What the outbox sends for one session, one request at a time: [by] tells about the last one. */
+    class Reports(val by: SentBy, val playback: PlaybackApi, val feedback: FeedbackApi, val stations: StationsApi)
+
+    private val reportsClient = sendsOnce.newBuilder()
+        // One that hangs would hold back all others.
+        .callTimeout(30, TimeUnit.SECONDS)
+        // Only here there is a connection to the server.
+        .addNetworkInterceptor { chain ->
+            chain.request().tag(SentBy::class.java)?.reached = true
+            chain.proceed(chain.request())
+        }
+        .build()
+
+    @Volatile private var lastReports: Reports? = null
+
+    /** The outbox sends again by itself, so nothing here is sent twice, also not by OkHttp after a 408. */
+    fun reports(session: Session): Reports {
+        lastReports?.let { if (it.by.session == session) return it }
+        val by = SentBy(session)
+        val retrofit = retrofit(session.server).callFactory { reportsClient.newCall(it.newBuilder().tag(SentBy::class.java, by).build()) }.build()
+        return Reports(
+            by,
+            playback = retrofit.create(PlaybackApi::class.java),
+            feedback = retrofit.create(FeedbackApi::class.java),
+            stations = retrofit.create(StationsApi::class.java),
+        ).also { lastReports = it }
+    }
+
+    private fun retrofit(server: HttpUrl) = Retrofit.Builder()
+        .baseUrl(server)
+        .addConverterFactory(EnumQueryConverter)
+        .addConverterFactory(ScalarsConverterFactory.create())
+        .addConverterFactory(Serializer.kotlinxSerializationJson.asConverterFactory("application/json".toMediaType()))
+
     @Volatile private var cached: Pair<HttpUrl, Apis>? = null
 
     fun forServer(server: HttpUrl): Apis {
         cached?.let { (url, apis) -> if (url == server) return apis }
-        val retrofit = Retrofit.Builder()
-            .baseUrl(server)
-            .client(client)
-            .addConverterFactory(EnumQueryConverter)
-            .addConverterFactory(ScalarsConverterFactory.create())
-            .addConverterFactory(Serializer.kotlinxSerializationJson.asConverterFactory("application/json".toMediaType()))
-            .build()
+        val retrofit = retrofit(server).client(client).build()
         val once = retrofit.newBuilder().client(sendsOnce).build()
         return Apis(
             auth = retrofit.create(AuthApi::class.java),

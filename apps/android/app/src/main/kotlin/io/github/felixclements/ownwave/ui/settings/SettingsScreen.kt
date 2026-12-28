@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,6 +47,7 @@ import io.github.felixclements.ownwave.api.models.Quality
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.data.apiCall
+import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.playback.QualityPolicy
 import io.github.felixclements.ownwave.ui.common.CardBox
 import io.github.felixclements.ownwave.ui.common.ErrorText
@@ -67,6 +69,8 @@ fun SettingsScreen(session: Session) {
     val app = LocalContext.current.container
     val settings by app.settingsStore.settings.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val entries by app.outbox.entries.collectAsStateWithLifecycle()
+    val (late, waiting) = entries.filter { it.owner == session.owner }.partition(app.outbox::waitsForUpdate)
 
     LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
         item(key = "body") {
@@ -98,7 +102,11 @@ fun SettingsScreen(session: Session) {
                         OwButton(stringResource(R.string.sign_out), { app.signOut(session) }, variant = Variant.Danger)
                     }
                 }
-                Text(stringResource(R.string.settings_version, BuildConfig.VERSION_NAME), fontSize = 12.sp, color = Ow.Faint)
+                Column {
+                    if (waiting.isNotEmpty()) Text(pluralStringResource(R.plurals.settings_waiting, waiting.size, waiting.size), fontSize = 12.sp, color = Ow.Muted)
+                    if (late.isNotEmpty()) Text(pluralStringResource(R.plurals.settings_waiting_update, late.size, late.size), fontSize = 12.sp, color = Ow.Muted)
+                    Text(stringResource(R.string.settings_version, BuildConfig.VERSION_NAME), fontSize = 12.sp, color = Ow.Faint)
+                }
                 Spacer(Modifier.height(16.dp))
             }
         }

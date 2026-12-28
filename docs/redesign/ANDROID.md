@@ -136,7 +136,7 @@ The login screen asks for a server URL, a username and a password.
 - **Server URL:** reduced to its origin. `https://` is added when no scheme is given. `http://` is allowed only in debug builds, for a dev server such as `http://10.0.2.2:8080`. The release network security config is HTTPS only.
 - **Sign-in:** calls `POST /api/auth/device` with `device_name = Build.MODEL` and stores `{server, token, user}`.
 - **Bearer header:** `AuthInterceptor` adds it only to requests with the stored scheme, host and port.
-- **401:** the app clears the session and shows the login screen. PR 2 also has to stop the player.
+- **401:** the app clears the session and shows the login screen, and the player stops. What waits in the outbox stays for when the same user signs in again.
 - **Sign out:** calls `POST /api/logout`, then clears the session.
 - **Redirects:** OkHttp does not follow them. A 3xx, or a non-JSON 200, shows "The server did not answer like OwnWave" (a login gate in front of the server).
 - **Backups:** off (`allowBackup=false`, data extraction rules exclude everything), because the token is bound to this device's Keystore key.
@@ -160,9 +160,10 @@ The plan:
 - **Refill:** when the player is 3 items from the end, the app fetches the queue again and appends tracks that are not among the last 50 played. A station keeps playing without end.
   - A station of 50 songs or fewer has nothing left to append at some point. It then starts another round: the songs that waited longest come first, so each song returns only after all the others. A station of one song repeats it. The rules are those of the web player (`engine.ts`).
 - **Quality:** `QualityPolicy` checks `NET_CAPABILITY_NOT_METERED`. Defaults are `high` (Opus 160) on Wi-Fi and `normal` (Opus 96) on mobile data. Both can be changed in Settings. `original` is only offered for Wi-Fi.
-- **Plays:** `PlayReporter` posts `POST /api/tracks/{id}/played {station_id}` once per item, after 30 s or half the track (the same rule as the web player).
-- **Listens:** every song that made a sound is also reported once when it ends or is left, with `POST /api/listens` (issue #177). `PlayReporter` counts the seconds from `onIsPlayingChanged`, so pauses, buffering, lost audio focus and jumps add nothing, and Media3's transition reason says how it ended. A report that fails is dropped, and so is the listen that is running when Android kills the app; #201 adds sending later.
-- **Like and ban:** custom `SessionCommand`s, shown through `setMediaButtonPreferences` (heart and block icons) in the notification and in Auto. Ban calls `POST /feedback {ban}`, removes the item and skips. Like toggles between `POST` and `DELETE`.
+- **Plays:** `PlayReporter` reports a play once per item, after 30 s or half the track (the same rule as the web player).
+- **Listens:** every song that made a sound is also reported once when it ends or is left, as a listen (issue #177). `PlayReporter` counts the seconds from `onIsPlayingChanged`, so pauses, buffering, lost audio focus and jumps add nothing, and Media3's transition reason says how it ended. The listen that is running when Android kills the app is lost.
+- **Without a connection:** plays, listens, likes, bans and hidden songs go into the outbox (`outbox/`, issue #201), which keeps them on the disk and sends them in order when the server can be reached, also when the app is gone. The rules are in [ADR 0014](../adr/0014-android-offline.md#decisions-for-the-outbox-201).
+- **Like and ban:** custom `SessionCommand`s, shown through `setMediaButtonPreferences` (heart and block icons) in the notification and in Auto. Ban removes the item and skips. Both go through the outbox.
 - **Buffering:** `DefaultLoadControl` with a modest buffer (about 30 s minimum, 120 s maximum). It is enough for tunnels in the car without fetching a whole track over mobile data. The first play of a track in a new quality streams while the server transcodes it (no Content-Length), so the seek bar may be unknown until the transcode is cached.
 - **Audio focus and noisy audio:** `setAudioAttributes(..., handleAudioFocus = true)` and `setHandleAudioBecomingNoisy(true)`.
 
@@ -236,6 +237,7 @@ The original plan:
     - `StationRepositoryTest`: browse node, a failure that is not retried, the search query trimmed, a blank search sends nothing.
   - ✅ PR 4 adds 7 tests, for 59 in all: `DeviceRepositoryTest` (this device first, failures not retried, an HTML page, DELETE path, 404 counts as done, never revokes this device or a non-UUID id).
   - ✅ Artists: the route's encoding and the back stack (`WebParityTest`), the artist and create calls (`StationRepositoryTest`), saved songs with and without artists (`ResumeStoreTest`), cached pages after a station is saved or deleted (`AppDataTest`), and whole plays of stations of 1 to 120 songs (`StationQueueTest`).
+  - ✅ Outbox: `AnswersTest` (what each answer means, `Retry-After`, pauses), `OutboxTest` (a server, a phone and a clock that are not real), `OutboxFileTest`, `ChosenAnswersTest`, and the requests in `PlaybackRepositoryTest`.
 - **Smoke test (manual):** `AutoBrowseSmokeTest`, 8 tests against a signed-in device (see "Picking this up later"). It is not run in CI.
 - **Manual:** emulator or phone through the T3 device panel. Android Auto through the Desktop Head Unit (DHU, in the SDK extras) with "unknown sources" turned on in Auto's developer settings.
 - `openapi_test.go` already keeps the spec complete. The Android build checks that the spec still generates and compiles against the app.

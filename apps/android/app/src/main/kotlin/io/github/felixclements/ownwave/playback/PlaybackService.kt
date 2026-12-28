@@ -65,6 +65,9 @@ import io.github.felixclements.ownwave.data.QueueJson
 import io.github.felixclements.ownwave.data.ResumePoint
 import io.github.felixclements.ownwave.data.SavedQueue
 import io.github.felixclements.ownwave.data.StationPreviews
+import io.github.felixclements.ownwave.outbox.Answered
+import io.github.felixclements.ownwave.outbox.Report
+import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.data.bannedOrLiked
 import io.github.felixclements.ownwave.data.songPage
 import io.github.felixclements.ownwave.data.source
@@ -249,11 +252,14 @@ class PlaybackService : MediaLibraryService() {
             .setMediaButtonPreferences(buttons(liked = false))
             .build()
 
-        app.beforeSignOut = { session ->
-            val listen = withContext(Dispatchers.Main.immediate) { playReporter.end(Listen.EndReason.STOPPED) }
-            // Without a connection, signing out should not wait long for this.
-            if (listen != null) withTimeoutOrNull(LAST_REPORT_MS) { app.playbackRepository.recordListen(session, listen) }
+        app.beforeSignOut = { withContext(Dispatchers.Main.immediate) { endListen(Listen.EndReason.STOPPED) } }
+        scope.launch {
+            app.outbox.choices.collect {
+                liked += it.likes
+                publishState()
+            }
         }
+        scope.launch { app.answered.collect(::onAnswered) }
         scope.launch {
             app.settingsStore.playOn.filterNotNull().collect {
                 queue.setPlayOn(it)
@@ -262,7 +268,9 @@ class PlaybackService : MediaLibraryService() {
         }
         restored = scope.launch {
             queue.setPlayOn(app.settingsStore.playOn.filterNotNull().first())
-            if (app.sessionStore.state.first { it !is SessionState.Loading } is SessionState.SignedOut) return@launch
+            val state = app.sessionStore.state.first { it !is SessionState.Loading } as? SessionState.SignedIn ?: return@launch
+            app.outbox.loaded()
+            app.outbox.choicesOf(state.session).bans.forEach { (id, on) -> queue.setBanned(id, on) }
             savedQueue = app.resumeStore.loadQueue()
             queue.restore(savedQueue.queued, savedQueue.repeat)
         }
@@ -270,7 +278,7 @@ class PlaybackService : MediaLibraryService() {
             var last: SessionState = SessionState.Loading
             app.sessionStore.state.collect {
                 // Someone can sign in before this has seen that the one before signed out.
-                if (it is SessionState.SignedOut || (last is SessionState.SignedIn && it != last)) stopAndClear()
+                if (it is SessionState.SignedOut || (last is SessionState.SignedIn && it != last)) stopAndClear((last as? SessionState.SignedIn)?.session)
                 // A car that stays connected would go on showing the music of the user before.
                 if (last !is SessionState.Loading && it != last) browsed.toList().forEach(::browseChanged)
                 last = it
@@ -403,9 +411,9 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** The ids of all songs the user banned. */
+    /** The ids of all songs the user banned, also those that the server does not know yet. */
     private suspend fun bans(session: Session): Result<Set<String>> {
-        val ids = mutableSetOf<String>()
+        val ids = container.outbox.choicesOf(session).bans.filterValues { it }.keys.toMutableSet()
         var offset = 0
         while (true) {
             val (songs, total) = container.apiFactory.forServer(session.server).bannedOrLiked(FeedbackListFeedback.BAN, offset)
@@ -416,13 +424,14 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** What was saved goes with the session, see [AppContainer]. */
-    private fun stopAndClear() {
+    /** What was saved goes with the session of [user], see [AppContainer]. */
+    private fun stopAndClear(user: Session?) {
         restored.cancel()
         savedQueue = SavedQueue()
         savedPoint = null
+        // The server can have ended the session, and the same user signs in again.
+        endListen(Listen.EndReason.STOPPED, user)
         queue.clear() // first, so stopping does not save a resume point
-        endListen(Listen.EndReason.STOPPED)
         player.stop()
         player.clearMediaItems()
         liked.clear()
@@ -456,7 +465,10 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private fun Song.withLike() = copy(liked = this@PlaybackService.liked[id] ?: liked)
+    private fun Song.withLike() = copy(liked = isLiked(id) ?: liked)
+
+    /** Null when it is not known. */
+    private fun isLiked(trackId: String): Boolean? = container.outbox.choices.value.liked(trackId) ?: liked[trackId]
 
     private fun resumePoint(): ResumePoint? {
         val source = queue.source
@@ -486,7 +498,7 @@ class PlaybackService : MediaLibraryService() {
             list = list,
             key = queued?.key,
             from = queued?.from,
-            liked = (queued != null || track.isSimilar) && liked[track.trackId] == true,
+            liked = (queued != null || track.isSimilar) && isLiked(track.trackId) == true,
         )
         return queue.withSimilar(point)
     }
@@ -667,37 +679,51 @@ class PlaybackService : MediaLibraryService() {
     private fun toggleLike() {
         val track = currentTrack() ?: return
         val s = session ?: return
-        val now = !(liked[track.trackId] ?: false)
+        val now = isLiked(track.trackId) != true
         liked[track.trackId] = now
+        container.outbox.add(s, Report.Switch(Report.What.LIKE, track.trackId, now))
         publishState()
-        scope.launch {
-            if (!container.playbackRepository.setLiked(s, track.trackId, now)) {
-                liked[track.trackId] = !now
-                publishState()
-            }
-        }
     }
 
-    /** Skips the current track at once; the ban is sent once and not retried. */
+    /** Skips the current track at once. */
     private fun ban() {
         val track = currentTrack() ?: return
         val s = session ?: return
-        scope.launch { container.playbackRepository.ban(s, track.trackId) }
+        container.outbox.add(s, Report.Switch(Report.What.BAN, track.trackId, on = true))
         queue.ban(track.trackId)
     }
 
-    /** Takes the current track off its station on the server and skips it at once; sent once, not retried. */
+    /** Takes the current track off its station and skips it at once. */
     private fun hide() {
         val track = currentTrack() ?: return
         val stationId = track.stationId ?: return
         val s = session ?: return
-        queue.hide(track.trackId, stationId) { container.playbackRepository.hide(s, stationId, track.trackId) }
+        container.outbox.add(s, Report.Switch(Report.What.HIDE, track.trackId, on = true, stationId))
+        hidden(s, track.trackId, stationId)
+    }
+
+    /** A queue that was on its way when the user hid the song still has it, until the server knows. */
+    private fun hidden(session: Session, trackId: String, stationId: String?) =
+        queue.hide(trackId, stationId) { container.outbox.arrived(session, Report.Switch(Report.What.HIDE, trackId, on = true, stationId)) }
+
+    /** What the server has now. What the user changed since goes over it, see [isLiked]. */
+    private fun onAnswered(answer: Answered) {
+        val switch = answer.report as? Report.Switch ?: return
+        if (answer.owner != session?.owner) return
+        val on = switch.on == answer.accepted
+        when (switch.what) {
+            Report.What.LIKE -> liked[switch.trackId] = on
+            // One that was taken went out of the queue when the user did it.
+            Report.What.BAN -> if (!answer.accepted) queue.setBanned(switch.trackId, container.outbox.choices.value.banned(switch.trackId) ?: on)
+            Report.What.HIDE -> return
+        }
+        publishState()
     }
 
     private fun publishState() {
         val session = librarySession ?: return
         val trackId = currentTrack()?.trackId
-        val isLiked = trackId != null && liked[trackId] == true
+        val isLiked = trackId != null && isLiked(trackId) == true
         session.setMediaButtonPreferences(buttons(isLiked))
         session.setSessionExtras(
             Bundle().apply {
@@ -747,7 +773,7 @@ class PlaybackService : MediaLibraryService() {
         val track = MediaIds.parseTrack(item.mediaId) ?: return
         if (!playReporter.shouldReport(currentPlay ?: return, player.currentPosition, durationMs())) return
         val s = session ?: return
-        scope.launch { container.playbackRepository.recordPlay(s, track.trackId, track.stationId) }
+        container.outbox.add(s, Report.Play(track.trackId, track.stationId))
     }
 
     private fun durationMs() = player.duration.takeIf { it != C.TIME_UNSET } ?: player.currentMediaItem?.mediaMetadata?.durationMs ?: 0L
@@ -755,13 +781,11 @@ class PlaybackService : MediaLibraryService() {
     /**
      * Reports the listen that ends here, if the song was heard. Only the first end of a listen counts,
      * so a caller that knows the reason better than the player's events calls this before it changes
-     * the queue. Sent once, and dropped when that fails. In the app's scope, because the service may
-     * be stopping.
+     * the queue. The outbox has it from then on, so the service may be stopping.
      */
-    private fun endListen(reason: Listen.EndReason): Listen? {
+    private fun endListen(reason: Listen.EndReason, user: Session? = session): Listen? {
         val listen = playReporter.end(reason) ?: return null
-        val s = session ?: return listen
-        container.appScope.launch { container.playbackRepository.recordListen(s, listen) }
+        if (user != null) container.outbox.add(user, Report.Heard(listen))
         return listen
     }
 
@@ -940,7 +964,7 @@ class PlaybackService : MediaLibraryService() {
             val on = args.getBoolean(Commands.ARG_ON)
             when (command) {
                 Commands.BAN_CHANGED -> queue.setBanned(trackId, args.getBoolean(Commands.ARG_BANNED))
-                Commands.HIDDEN -> queue.hide(trackId, args.getString(Commands.ARG_STATION_ID)) {}
+                Commands.HIDDEN -> this@PlaybackService.session?.let { hidden(it, trackId, args.getString(Commands.ARG_STATION_ID)) }
                 Commands.LIKE_CHANGED -> liked[trackId] = on
                 Commands.ENQUEUE -> QueueJson.decode(args.getString(Commands.ARG_SONG))?.let { queue.enqueue(it.song, it.from, first = on) }
                 Commands.DEQUEUE -> queue.dequeue(key)
@@ -1283,7 +1307,6 @@ class PlaybackService : MediaLibraryService() {
         const val START_BUFFER_MS = 2_500
         const val REBUFFER_MS = 5_000
         const val PROGRESS_CHECK_MS = 1_000L
-        const val LAST_REPORT_MS = 3_000L
 
         /** How long a headset waits for the last station, and after which nothing comes any more. */
         const val LAST_STATION_MS = 8_000L

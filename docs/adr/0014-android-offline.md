@@ -1,13 +1,13 @@
 # 0014: Android offline: downloads, and reports that come late
 
 Status: accepted, in progress, 2026-12-28. Decisions 1 to 4 are those of issue
-#175. Built so far: the server's part (issue #200, migration 046), which is what
-this page describes. #202 adds the Android side.
+#175. Built so far: the server's part (issue #200, migration 046) and the outbox
+of the Android app (issue #201). #202 adds the Android side of downloads.
 
 ## Context
 
 The Android app only streams. Without a connection nothing plays, and plays and
-likes are lost. Two things on the server stood in the way of downloads:
+likes were lost before the outbox. Two things on the server stood in the way of downloads:
 
 - `/api/stream/{id}` is made for playing. It allows 60 requests per minute per
   address, and the first request of a transcode has no length and ends like a
@@ -126,8 +126,92 @@ single error.
     applies to it and no answer is a 4xx, so the outbox of #201 sends them one
     after the other, in order with the likes.
 
+## Decisions for the outbox (#201)
+
+O1. **There is one way out.** Likes, bans, "Not in this station", plays and listens
+    of every page, the notification, a headset and Android Auto go through the
+    outbox, also online. So do un-like, "Allow again" and "Bring back": else an
+    undo could arrive before what it undoes. Online an entry is sent at once.
+
+O2. **An entry is on the disk before it is sent, and goes after a final answer.**
+    It keeps its id, so a report that is sent twice counts once. A like, ban or hide
+    that comes twice changes nothing, except that the song moves to the top of the
+    liked or banned songs.
+
+O3. **Order is by entry, first to last, by one sender.** Of several changes of the
+    same thing of the same song only the last is sent, but one that is being sent
+    stays as it is. Listens are the exception: they carry their own time and
+    nothing depends on when they come, so all that wait go together, up to 100.
+    The order is that of a file: the phone does not know which files are copies of
+    one song.
+
+O4. **What an answer means** is in `data/Answers.kt`, for the downloads of #202 too.
+    | Answer | What the phone does |
+    | --- | --- |
+    | 204, or a 2xx with JSON | done |
+    | 4xx, also 408 | drops the entry and goes on. After three in a row it pauses, because of the edge proxy |
+    | 401 | stops after this one request; the entries stay |
+    | 429, or 503 with `Retry-After` | waits so long, at most a day, also after a restart. A senseless value is a pause of our own |
+    | other 5xx | goes on without what is about the same song. After three in a row it pauses |
+    | none, a redirect, or a page | pauses |
+
+    Pauses grow from 10 seconds to an hour, each cut by up to half at random. A new
+    network, and opening the app, end them, but not a wait that the server asked for.
+
+O5. **An entry that got a 500 for a week is given up.** A like of a song that is no
+    longer in the library gets a 500 each time. Listens that fail are sent in
+    smaller and smaller batches, so that one of them does not hold the others.
+
+O6. **Late plays go only to a server that knows them.** The app asks with an empty
+    `/api/downloads/check` before it sends one. It believes a yes for ten minutes,
+    because a server can be rolled back, and a no for a day, because that is a 4xx.
+    - A play of the last minute is sent without asking, so on an old server it
+      counts now, as always.
+    - On an old server late plays wait for its update, for up to 90 days. They hold
+      nothing back and wake nobody.
+    - One that an old server may have counted already is dropped.
+
+O7. **Entries belong to a user at an address.** Another user, another server and
+    the same user at another address of the same server do not send them: the phone
+    cannot tell that two addresses are one server. A request carries its session,
+    and is not sent when somebody else is signed in by then.
+    - After a 401 they wait until the same user signs in again at the same address.
+    - Signing out by hand sends them for up to 5 seconds, and then drops them.
+    - After 90 days they go. The phone's clock has to say so twice, at least an hour
+      apart, because it can be wrong for a moment.
+
+O8. **Android wakes the app with JobScheduler**, which needs no new library and is
+    what Media3 uses for downloads. The job waits for a connection and is still
+    known after a restart of the phone; this needs `RECEIVE_BOOT_COMPLETED`. When the
+    server cannot be reached all the same, the next tries are 5, 10, 20 minutes
+    later, up to 5 hours. So entries can come up to 5 hours after the phone is back
+    in the network of its server, and in Doze only in the next maintenance window,
+    or at the latest when the app is opened. The job does not start on a network
+    without internet: there the app sends only while it runs.
+
+O9. **They are lines in a file of their own**, in a folder that is never in a
+    backup. DataStore writes everything again for each change, and a database
+    brings more than this needs. A change adds a line, and lines that cannot be read
+    are passed over, so a damaged file or one of a later app stops nothing. At most
+    5000 entries are kept: listens go first, then plays, then what the user chose.
+    When the last entry of a user is gone, nothing about them stays in the file.
+
+O10. **What the user chose goes over every answer, where answers come in**
+    (`ChosenAnswers`, an OkHttp interceptor). A song says that it is liked or banned
+    as the user left it, and a banned or hidden song is not in a queue. The lists
+    of liked, banned and hidden songs leave out at once what was taken back, and
+    show a new one when the server has it.
+
+O11. **The user is told only when the server refuses a choice.** The heart then
+    shows the truth again. Nothing is said about a play or a listen. Settings has
+    one line while something waits.
+
 ## Considered and not done
 
+- **WorkManager.** It uses JobScheduler, and adds a database and a library for one
+  job.
+- **Keeping the entries after signing out by hand.** Then the phone would still
+  hold what somebody heard who has left it.
 - **Slots for downloads next to those for plays.** Simpler than stopping one, but
   the server would then run more transcodes than it is set to.
 - **A limit on downloads that are sent at once.** A connection that broke is
@@ -143,7 +227,9 @@ single error.
 - Transcodes in the cache from before this change are other bytes than new ones.
   They stay in use, and a part of one that is made again starts over.
 - When a server from before #200 gets a late play it ignores the id and the time,
-  and counts it now. The app should send plays late only to a server that knows
-  `/api/downloads/check`.
+  and counts it now. So the app sends plays late only to a server that knows
+  `/api/downloads/check` (O6).
+- The time of a play and of a listen is that of the phone's clock. When that is
+  wrong they are at the wrong time in the history.
 - The transcoder's settings are part of every version. Changing them makes every
   phone download everything again.

@@ -4,6 +4,8 @@ Native client: Kotlin, Jetpack Compose, Media3. Plan and decisions: [docs/redesi
 
 Status: sign in, stations, lists of songs (library, liked, recently played, artists, releases, playlists), playlists of your own, saved releases and followed artists, artist and release pages, stations from an artist or a song, similar songs after a list, search with filters and recent searches, background playback with like and ban, Android Auto with stations and your own music, signed-in devices, and signed releases.
 
+Without a connection the app plays only what it has loaded already. Likes, bans, songs hidden on a station, and plays are kept on the phone and sent when the server can be reached again, also when the app is closed. Signing out sends them first, and drops what cannot be sent within a few seconds. The rules are in [ADR 0014](../../docs/adr/0014-android-offline.md#decisions-for-the-outbox-201).
+
 ## Install
 
 1. On the phone, open the repository's [Releases](https://github.com/FelixClements/OwnWave/releases) page and download the newest `ownwave-<version>.apk` from the newest release (tags `v…`).

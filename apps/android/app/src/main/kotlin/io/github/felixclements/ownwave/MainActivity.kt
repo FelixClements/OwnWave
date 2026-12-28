@@ -8,15 +8,26 @@ import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
@@ -27,6 +38,7 @@ import io.github.felixclements.ownwave.auth.SessionState
 import io.github.felixclements.ownwave.playback.PlaybackService
 import io.github.felixclements.ownwave.ui.SignedInApp
 import io.github.felixclements.ownwave.ui.login.LoginScreen
+import io.github.felixclements.ownwave.ui.theme.Ow
 import io.github.felixclements.ownwave.ui.theme.OwnWaveTheme
 
 class MainActivity : ComponentActivity() {
@@ -37,24 +49,34 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) handleVoiceSearch(intent)
-        val sessionStore = container.sessionStore
+        val app = container
         setContent {
             OwnWaveTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    val state by sessionStore.state.collectAsStateWithLifecycle()
+                    val state by app.sessionStore.state.collectAsStateWithLifecycle()
+                    val signingOut by app.signingOut.collectAsStateWithLifecycle()
                     when (val s = state) {
                         SessionState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
                         SessionState.SignedOut -> LoginScreen()
-                        is SessionState.SignedIn -> key(s.session.userId) {
-                            // The pages and the text one user left open are not for the next one.
-                            SignedInApp(session = s.session)
+                        is SessionState.SignedIn -> if (signingOut) {
+                            SigningOut()
+                        } else {
+                            key(s.session.userId) {
+                                // The pages and the text one user left open are not for the next one.
+                                SignedInApp(session = s.session)
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        container.outbox.hurry()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -65,6 +87,20 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         voiceController?.let(MediaController::releaseFuture)
         super.onDestroy()
+    }
+
+    /** For the few seconds that the last likes and plays get. */
+    @Composable
+    private fun SigningOut() {
+        Column(
+            Modifier.fillMaxSize().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            Alignment.CenterHorizontally,
+        ) {
+            CircularProgressIndicator()
+            Text(stringResource(R.string.signing_out), fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.signing_out_detail), color = Ow.Muted, fontSize = 14.sp)
+        }
     }
 
     /**
