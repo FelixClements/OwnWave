@@ -71,6 +71,9 @@ object Commands {
     const val EXTRA_SHUFFLED = "shuffled"
     const val EXTRA_REPEAT = "repeat"
 
+    /** Session extras: the list has ended and waits at its first song, see [PlaybackQueue.over]. */
+    const val EXTRA_OVER = "over"
+
     /** More session extras: the station or list that plays, for "Playing from" and to mark the row that plays. */
     fun Bundle.putSource(source: Source) {
         putString("source_type", source.type)

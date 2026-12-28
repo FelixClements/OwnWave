@@ -82,17 +82,21 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -374,6 +378,19 @@ fun ErrorText(error: String?, modifier: Modifier = Modifier) {
     Text(error, color = Ow.Danger, fontSize = 14.sp, modifier = modifier)
 }
 
+/** In place of the songs, or below those that are there. */
+@Composable
+fun LoadFailed(error: String?, retry: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ErrorText(error)
+        OwButton("Try again", retry, small = true)
+    }
+}
+
 @Composable
 fun SectionHeader(title: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
     Row(
@@ -451,23 +468,45 @@ fun OwTextField(
             keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboardType, imeAction = imeAction),
             keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }, onSearch = { onDone?.invoke() }, onGo = { onDone?.invoke() }),
             modifier = Modifier.fillMaxWidth(),
-            decorationBox = { inner ->
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Ow.Card)
-                        .border(1.dp, Ow.Line, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (value.isEmpty() && placeholder != null) Text(placeholder, color = Ow.Faint, fontSize = 15.sp, maxLines = 1)
-                    inner()
-                }
-            },
+            decorationBox = { inner -> FieldFrame(value.isEmpty(), placeholder, inner) },
         )
         hint?.let { Text(it, fontSize = 12.sp, color = Ow.Muted, modifier = Modifier.padding(top = 4.dp)) }
+    }
+}
+
+/** A field for one line, whose whole text can be selected when it opens. */
+@Composable
+fun OwTextField(value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, label: String, modifier: Modifier = Modifier, onDone: () -> Unit) {
+    Column {
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp).clearAndSetSemantics {})
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = TextStyle(color = Ow.Ink, fontSize = 15.sp),
+            cursorBrush = SolidColor(Ow.Accent),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onDone() }),
+            modifier = modifier.fillMaxWidth().semantics { contentDescription = label },
+            decorationBox = { inner -> FieldFrame(value.text.isEmpty(), null, inner) },
+        )
+    }
+}
+
+@Composable
+private fun FieldFrame(empty: Boolean, placeholder: String?, field: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Ow.Card)
+            .border(1.dp, Ow.Line, RoundedCornerShape(6.dp))
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (empty && placeholder != null) Text(placeholder, color = Ow.Faint, fontSize = 15.sp, maxLines = 1)
+        field()
     }
 }
 
@@ -516,7 +555,14 @@ fun SearchField(
 
 /** The web's modal: raised card with a title, a close button, a scrolling body and a footer. */
 @Composable
-fun OwDialog(title: String, onDismiss: () -> Unit, footer: (@Composable RowScope.() -> Unit)? = null, content: @Composable () -> Unit) {
+fun OwDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    footer: (@Composable RowScope.() -> Unit)? = null,
+    /** False for a body with a list that scrolls by itself. */
+    scrolls: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier
@@ -528,10 +574,11 @@ fun OwDialog(title: String, onDismiss: () -> Unit, footer: (@Composable RowScope
                 .background(Ow.Raised),
         ) {
             Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
                 OwIconButton(Icons.Default.Close, "Close", onDismiss)
             }
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp)) {
+            val scroll = if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier
+            Column(Modifier.weight(1f, fill = false).then(scroll).padding(horizontal = 24.dp, vertical = 12.dp)) {
                 content()
             }
             footer?.let {
@@ -673,6 +720,9 @@ fun TrackRow(
     clickLabel: String = "Play $title",
     menu: SongMenuTarget? = null,
     onMenu: () -> Unit = {},
+    /** Where it is, as "3 of 12", and what can be done with it, for TalkBack. */
+    place: String? = null,
+    actions: List<CustomAccessibilityAction> = emptyList(),
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val opened = rememberSongMenu()
@@ -698,7 +748,9 @@ fun TrackRow(
                         onClick = onClick,
                     ).semantics {
                         contentDescription = clickLabel
-                        if (current) stateDescription = if (playing) "Playing" else "Paused"
+                        val state = listOfNotNull(if (!current) null else if (playing) "Playing" else "Paused", place)
+                        if (state.isNotEmpty()) stateDescription = state.joinToString()
+                        if (actions.isNotEmpty()) customActions = actions
                     },
                 )
             } else if (hold != null) {

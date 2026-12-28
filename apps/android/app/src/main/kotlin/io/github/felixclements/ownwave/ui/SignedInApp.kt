@@ -20,11 +20,15 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +53,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,6 +72,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -91,6 +97,10 @@ import io.github.felixclements.ownwave.ui.player.MiniPlayer
 import io.github.felixclements.ownwave.ui.player.NowPlaying
 import io.github.felixclements.ownwave.ui.player.PlayerHandle
 import io.github.felixclements.ownwave.ui.player.PlayerViewModel
+import io.github.felixclements.ownwave.ui.playlists.AddToPlaylistDialog
+import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
+import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylistScreen
+import io.github.felixclements.ownwave.ui.playlists.PlaylistMessages
 import io.github.felixclements.ownwave.ui.playlists.PlaylistScreen
 import io.github.felixclements.ownwave.ui.playlists.PlaylistsScreen
 import io.github.felixclements.ownwave.ui.releases.ReleaseScreen
@@ -138,6 +148,8 @@ fun SignedInApp(session: Session) {
             toast = Toast.makeText(context, it.text, if (it.brief) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).apply { show() }
         }
     }
+    val playlists = remember(session) { app.personalPlaylists.of(session) }
+    LaunchedEffect(playlists) { playlists.renamed.collect { appData.invalidate() } }
     val nav = rememberNavigator()
     // Each open page keeps its scroll position, search text and tabs, so back returns to where the user was.
     val pageStates = rememberSaveableStateHolder()
@@ -147,6 +159,7 @@ fun SignedInApp(session: Session) {
         openPages = nav.keys
     }
     val scrolled = remember { mutableStateOf(false) }
+    var barsHeight by remember { mutableIntStateOf(0) }
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     // Open without a song when the app was ended meanwhile and nothing plays yet: then the page is on top.
@@ -157,6 +170,7 @@ fun SignedInApp(session: Session) {
         LocalAppData provides appData,
         LocalPlayer provides player,
         LocalNavigator provides nav,
+        LocalPersonalPlaylists provides playlists,
         LocalScrolled provides scrolled,
         LocalTopInset provides statusBar + 64.dp,
     ) {
@@ -168,9 +182,11 @@ fun SignedInApp(session: Session) {
                 pageStates.SaveableStateProvider(nav.keys.last()) { Page(route, session) }
                 TopBar(session, scrolled.value)
             }
-            Spacer(Modifier.height(8.dp))
-            MiniPlayer()
-            BottomNav(session.isAdmin)
+            Column(Modifier.onSizeChanged { barsHeight = it.height }) {
+                Spacer(Modifier.height(8.dp))
+                MiniPlayer()
+                BottomNav(session.isAdmin)
+            }
         }
         AnimatedVisibility(
             visible = playerOnTop,
@@ -179,6 +195,10 @@ fun SignedInApp(session: Session) {
         ) {
             NowPlaying(onClose = { nowPlaying = false })
         }
+        // Over the page and the full player, and above the bars and the keyboard.
+        val bars = if (playerOnTop) WindowInsets.navigationBars else WindowInsets(bottom = barsHeight)
+        Box(Modifier.fillMaxSize().windowInsetsPadding(bars.union(WindowInsets.ime)), contentAlignment = Alignment.BottomCenter) { PlaylistMessages() }
+        AddToPlaylistDialog()
     }
 }
 
@@ -194,6 +214,7 @@ private fun Page(route: Route, session: Session) {
         Route.Settings -> SettingsScreen(session)
         is Route.Station -> StationScreen(route.id, session)
         is Route.Playlist -> PlaylistScreen(route.id, session)
+        is Route.PersonalPlaylist -> PersonalPlaylistScreen(route.id)
         is Route.Genre -> GenreScreen(route.id)
         is Route.Artist -> ArtistScreen(route.id)
         is Route.Release -> ReleaseScreen(route.id)

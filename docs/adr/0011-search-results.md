@@ -1,6 +1,6 @@
 # 0011: Search results have one order for all kinds
 
-Status: accepted, 2026-12-27. Built in the web player (issue #182) and the Android app (issue #185). Personal playlists were added in the web player (issue #187); the Android app follows (issue #188).
+Status: accepted, 2026-12-27. Built in the web player (issue #182) and the Android app (issue #185). Personal playlists were added in the web player (issue #187) and the Android app (issue #188).
 
 ## Context
 
@@ -74,7 +74,7 @@ differs comes from the phone.
 - **Recent searches are removed with the session**, not by a page, so also when
   the server ends it or another user signs in (see ADR 0010).
 - **Voice search and Android Auto find stations only**, in the order of the
-  server, as before.
+  server, as before. They do not find the user's own playlists.
 
 ## Considered options
 

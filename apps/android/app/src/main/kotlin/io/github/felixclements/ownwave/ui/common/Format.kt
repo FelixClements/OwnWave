@@ -28,6 +28,9 @@ object Format {
     /** "1,234". */
     fun number(n: Int): String = NumberFormat.getIntegerInstance().format(n)
 
+    /** “Name”, in its own direction, so that an Arabic name does not turn the text around it. */
+    fun quoted(name: String): String = "“\u2068$name\u2069”"
+
     /** 3:07, or 1:02:03 past an hour. */
     fun duration(seconds: Double?): String {
         if (seconds == null || seconds.isNaN() || seconds.isInfinite() || seconds < 0) return "–:––"

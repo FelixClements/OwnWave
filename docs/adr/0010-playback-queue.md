@@ -30,7 +30,7 @@ and an end.
    song of its shuffled order, a search result to itself.
    That is for the play button of the player. **Play on a page starts what the
    page shows now**, because the list may have more songs than when it was
-   started. The Android app follows with issue #188.
+   started.
 9. **Shuffle takes the whole list**, also the part the page has not loaded. It
    reads the list first, page by page, and then starts.
 10. **A list leaves out banned songs, unless the user picks one.** The picked
@@ -157,6 +157,9 @@ a screen and can be killed at any time.
   skipped.
 - **A shuffled list keeps its order**, also after it was resumed: the order is
   computed from the seed and the row. New songs get a place in between.
+- **A list that is over** is saved as such, so Play on a page also starts what
+  the page shows after Android has ended the app. The play buttons of the mini
+  player, Now Playing, the notification and a headset start the old list again.
 - **"Play OwnWave"** goes on with what played last. A list goes on at its song
   and position, a station starts as before. Any other request searches stations.
 - **Next on the last song** does nothing. The song plays to its end, and then the
@@ -168,8 +171,9 @@ a screen and can be killed at any time.
   service shows one at once, whatever the server does. It asks for the station
   for at most 8 seconds. If there is none, or nobody is signed in, the service
   ends, and so does the notification.
-- **Signing out removes what is saved**: the token, the song, the queue and the
-  recent searches. That belongs to the session and not to the page that asked,
+- **Signing out removes what is saved**: the token, the song, the queue, the
+  recent searches, and the answers and covers that are kept to load faster. That
+  belongs to the session and not to the page that asked,
   so it also happens when the server ends the session, and it is done before
   another user is signed in.
 - **Queued songs** are kept in the service, apart from the player's line of
@@ -211,7 +215,7 @@ a screen and can be killed at any time.
   after the part that is loaded.
 - Releases (issue #182) are a list like the others: in the order of their page,
   disc by disc.
-- Personal playlists (issue #187) are a list too, but one that the user changes
+- Personal playlists (issues #187 and #188) are a list too, but one that the user changes
   while it plays. **What plays keeps the order it was started with**: a song that
   is moved, added or removed on the page is not moved, added or removed in the
   player. While the list plays or is paused part-way, Play goes on with it.

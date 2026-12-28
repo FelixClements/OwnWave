@@ -57,6 +57,7 @@ class ResumeStoreTest {
             ListPoint(Source.Recent, "t 1", 3, began = "t 1"),
             ListPoint(Source.allTracks("daft \"punk\" |"), "t", 5_000),
             ListPoint(Source.search("x"), "t", 0),
+            ListPoint(Source.personalPlaylist("m1", "Mix"), "e2", 1),
         )) {
             store.save(point.copy(stationId = null, list = l))
             assertEquals(point.copy(stationId = null, list = l), store.load())
@@ -104,6 +105,21 @@ class ResumeStoreTest {
         store.save(point.copy(stationId = null, list = list))
         data.edit { it[stringPreferencesKey("list_type")] = "from_a_later_app" }
         assertNull(store.load())
+    }
+
+    @Test fun `a list that was over is not over any more for what an older app played of it`() = runTest {
+        val data = PreferenceDataStoreFactory.create(scope = backgroundScope) { folder.root.resolve("o.preferences_pb") }
+        val store = ResumeStore(data)
+        store.save(point.copy(stationId = null, positionMs = 0, list = ListPoint(Source.Liked, "t", 0, over = true)))
+        assertEquals(true, store.load()!!.list!!.over)
+        // It does not know this value, and leaves it where it is.
+        data.edit { it[longPreferencesKey("position_ms")] = 9_000 }
+        assertEquals(false, store.load()!!.list!!.over)
+        data.edit {
+            it[longPreferencesKey("position_ms")] = 0
+            it[stringPreferencesKey("list_row")] = "t2"
+        }
+        assertEquals(false, store.load()!!.list!!.over)
     }
 
     @Test fun `unknown artists are not encoded`() {

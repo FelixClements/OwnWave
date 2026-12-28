@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.felixclements.ownwave.api.models.Artist
+import io.github.felixclements.ownwave.api.models.PersonalPlaylistHit
 import io.github.felixclements.ownwave.api.models.ReleaseHit
 import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.data.Found
@@ -84,6 +85,7 @@ import io.github.felixclements.ownwave.ui.common.rememberSongRows
 import io.github.felixclements.ownwave.ui.common.toColor
 import io.github.felixclements.ownwave.ui.player.Announcement
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
+import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlinx.coroutines.delay
@@ -102,7 +104,7 @@ private val FILTERS = listOf(TabItem<Kind?>(null, "All")) + Kind.entries.map { T
 
 /**
  * apps/web/src/pages/Search.tsx: recent searches and genres to browse, or everything that matches the
- * text: the best result, then stations, songs, artists and releases, or one kind of them (ADR 0011).
+ * text: the best result, then stations, songs, the user's playlists, artists and releases, or one kind of them (ADR 0011).
  */
 @Composable
 fun SearchScreen(text: String = "") {
@@ -136,7 +138,7 @@ fun SearchScreen(text: String = "") {
     val stationSearch = rememberQuery("search-stations:$query", enabled = searching) { apiBody { apis.stations.searchStations(query) } }
     val librarySearch = rememberQuery("search-library:$query", enabled = searching) { apiBody { apis.library.search(query) } }
     val fromStations = Part(stationSearch, "stations")
-    val fromLibrary = Part(librarySearch, "songs, artists and releases")
+    val fromLibrary = Part(librarySearch, "songs, playlists, artists and releases")
     // The best of all, so it waits for both. A request that failed has nothing to add.
     val ready = !fromStations.waits && !fromLibrary.waits
 
@@ -161,9 +163,10 @@ fun SearchScreen(text: String = "") {
 
     val stations = stationSearch.data?.results.orEmpty().filter { it.stationId != null }
     val tracks = librarySearch.data?.tracks.orEmpty()
+    val playlists = librarySearch.data?.personalPlaylists.orEmpty()
     val artists = librarySearch.data?.artists.orEmpty()
     val releases = librarySearch.data?.releases.orEmpty()
-    val counts = mapOf(Kind.Stations to stations.size, Kind.Songs to tracks.size, Kind.Artists to artists.size, Kind.Releases to releases.size)
+    val counts = mapOf(Kind.Stations to stations.size, Kind.Songs to tracks.size, Kind.Playlists to playlists.size, Kind.Artists to artists.size, Kind.Releases to releases.size)
     var said by remember { mutableStateOf("") }
     val summary = if (searching && ready) summaryOf(query, input.filter, counts) else ""
     LaunchedEffect(summary) {
@@ -172,6 +175,10 @@ fun SearchScreen(text: String = "") {
         said = summary
     }
 
+    // Their covers need the version.
+    val mine = LocalPersonalPlaylists.current
+    LaunchedEffect(playlists) { if (playlists.any { found -> mine.all.value.orEmpty().none { it.id == found.id } }) mine.refresh() }
+
     val player = LocalPlayer.current
     val songs = remember(tracks) { tracks.map { it.toSong() } }
     // A song that was found plays by itself: the others only match the text.
@@ -179,7 +186,7 @@ fun SearchScreen(text: String = "") {
     val top = if (!ready) {
         null
     } else {
-        topResult(Found(query, stationSearch.data?.query ?: query, stations, artists, releases, tracks) { player.banned(it.id, it.banned == true) })
+        topResult(Found(query, stationSearch.data?.query ?: query, stations, playlists, artists, releases, tracks) { player.banned(it.id, it.banned == true) })
     }
     // A search counts once one of its results is used.
     val used = {
@@ -200,7 +207,7 @@ fun SearchScreen(text: String = "") {
                             placed = true
                             input = input.type(it)
                         },
-                        "Stations, songs, artists, releases",
+                        "Stations, songs, playlists, artists",
                         Icons.Default.Search,
                         Modifier.padding(top = 4.dp, bottom = if (searching) 4.dp else 24.dp),
                         onSearch = { search(input) },
@@ -245,6 +252,11 @@ fun SearchScreen(text: String = "") {
                             item(key = "no-songs") { Instead(fromLibrary) { NoMatch("songs") } }
                         }
                         gap("songs")
+                        if (playlists.isNotEmpty()) {
+                            header(Kind.Playlists)
+                            playlistCards(playlists.take(FEW), used)
+                            gap("playlists")
+                        }
                         if (artists.isNotEmpty()) {
                             header(Kind.Artists)
                             artistCards(artists.take(FEW), used)
@@ -262,13 +274,14 @@ fun SearchScreen(text: String = "") {
                             counts.getValue(filter) > 0 -> when (filter) {
                                 Kind.Stations -> cardGrid(stations, key = { "station-${it.stationId}" }) { StationHitCard(it, used) }
                                 Kind.Songs -> songRows(songs, rows, used)
+                                Kind.Playlists -> playlistCards(playlists, used)
                                 Kind.Artists -> artistCards(artists, used)
                                 Kind.Releases -> releaseCards(releases, used)
                             }
                             part.waits && filter == Kind.Songs -> songPlaces()
                             part.waits -> cardGrid((1..FEW).toList(), key = { "card-place-$it" }) { CardPlace() }
                             else -> item(key = "none") {
-                                Instead(part) { Empty("No ${filter.label.lowercase()} match “$query”") }
+                                Instead(part) { Empty(if (filter == Kind.Playlists) "No playlist of yours matches “$query”" else "No ${filter.label.lowercase()} match “$query”") }
                             }
                         }
                     }
@@ -289,6 +302,9 @@ private fun LazyListScope.songRows(songs: List<Song>, rows: SongRows, used: () -
     items(songs, key = { "song-${it.id}" }) { SongRow(it, rows, withRelease = true, kind = "song", onUse = used) }
 
 private fun LazyListScope.songPlaces() = items(FEW, key = { "song-place-$it" }) { SongPlace() }
+
+private fun LazyListScope.playlistCards(playlists: List<PersonalPlaylistHit>, used: () -> Unit) =
+    cardGrid(playlists, key = { "playlist-${it.id}" }) { PlaylistCard(it, used) }
 
 private fun LazyListScope.artistCards(artists: List<Artist>, used: () -> Unit) =
     cardGrid(artists, key = { "artist-${it.id}" }) { ArtistCard(it, used) }

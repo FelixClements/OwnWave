@@ -11,6 +11,7 @@ class RouteTest {
             Source.artist("a", "A") to Route.Artist("a"),
             Source.release("r", "R") to Route.Release("r"),
             Source.playlist("p", "P") to Route.Playlist("p"),
+            Source.personalPlaylist("m", "M") to Route.PersonalPlaylist("m"),
             Source.Liked to Route.LibraryList(LibraryTab.Liked),
             Source.Recent to Route.LibraryList(LibraryTab.History),
             Source.allTracks() to Route.LibraryList(LibraryTab.Tracks),

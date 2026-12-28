@@ -104,7 +104,16 @@ open class QueueHarness {
         }
 
         override fun play() {
+            if (wantsToPlay) return
             wantsToPlay = true
+            queue.onPlay()
+        }
+
+        /** The play button of the player, the notification or a headset. */
+        fun pressPlay() {
+            stopped = false
+            play()
+            if (plays) queue.onHeard()
         }
 
         override fun pause() {
@@ -242,6 +251,14 @@ open class QueueHarness {
         val p = queue.resume { point }!!
         player.set(listOf(p.song()), p.playedFrom, 0)
         player.play()
+    }
+
+    /** What the service does when a page opens: the saved song, paused. */
+    fun show(point: ResumePoint) {
+        scope.async {
+            val p = queue.resume { point }!!
+            player.set(listOf(p.song()), p.playedFrom, 0)
+        }
     }
 
     fun savedPoint(): ResumePoint {

@@ -52,6 +52,11 @@ class PlayerHandle(
 
     fun isActive(source: Source) = source.samePage(state.playing)
 
+    /** The play button of a list, or of one of its rows: see [playsOn]. */
+    fun playOrToggle(list: SongList) {
+        if (playsOn(list.source, state)) toggle() else playList(list)
+    }
+
     /** Plays a list from the row [from], or from its first song, or [shuffle]s all of it. */
     fun playList(list: SongList, from: String? = null, shuffle: Boolean = false) = vm.playList(ListStart(list, from, shuffle))
 
@@ -165,6 +170,12 @@ class PlayerHandle(
         }
     }
 }
+
+/**
+ * Whether Play on the page of this list pauses what plays, or goes on with it, and does not start the
+ * list. One that is over starts anew, with what the page shows now (ADR 0010).
+ */
+fun playsOn(source: Source, state: PlayerUiState): Boolean = source.samePage(state.playing) && !state.over
 
 /**
  * The one row of a list to mark as playing: the row that plays when it is this list's, else the first

@@ -49,6 +49,12 @@ class MediaIdsTest {
         assertEquals(PlayedFrom("release", "r1"), MediaIds.parseTrack(MediaIds.track(song.copy(key = "k1"), release))!!.from)
     }
 
+    @Test fun `a song of a personal playlist knows its entry`() {
+        val id = MediaIds.track(Song("t1", "One", row = "e2"), Source.personalPlaylist("m1", "Mix"))
+        assertEquals("track:t1|personal_playlist:m1|e2", id)
+        assertEquals(MediaIds.TrackRef("t1", null, PlayedFrom("personal_playlist", "m1"), "e2"), MediaIds.parseTrack(id))
+    }
+
     @Test fun `a station's song is written as before`() {
         assertEquals("track:t1|station:s1", MediaIds.track(song, Source.station("s1")))
         assertNull(MediaIds.parseTrack("track:t1|station:s1")!!.row)

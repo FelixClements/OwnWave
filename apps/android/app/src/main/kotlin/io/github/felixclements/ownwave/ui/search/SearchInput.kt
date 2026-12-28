@@ -7,6 +7,7 @@ import io.github.felixclements.ownwave.ui.common.Format
 enum class Kind(val label: String, val one: String) {
     Stations("Stations", "station"),
     Songs("Songs", "song"),
+    Playlists("Your playlists", "playlist"),
     Artists("Artists", "artist"),
     Releases("Releases", "release"),
 }

@@ -557,6 +557,7 @@ class PlaybackService : MediaLibraryService() {
                 putBoolean(Commands.EXTRA_LIKED, isLiked)
                 putBoolean(Commands.EXTRA_SHUFFLED, queue.shuffled)
                 putString(Commands.EXTRA_REPEAT, queue.repeat.name)
+                putBoolean(Commands.EXTRA_OVER, queue.over)
                 queue.source?.let { putSource(it) }
             },
         )
@@ -657,6 +658,12 @@ class PlaybackService : MediaLibraryService() {
             if (playbackState != Player.STATE_ENDED) return
             endListen(Listen.EndReason.FINISHED)
             queue.onEnded()
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady || !queue.over) return
+            queue.onPlay()
+            publishState()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {

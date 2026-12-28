@@ -44,6 +44,7 @@ import io.github.felixclements.ownwave.ui.common.Empty
 import io.github.felixclements.ownwave.ui.common.ErrorText
 import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.ListButtons
+import io.github.felixclements.ownwave.ui.common.LoadFailed
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.OwButton
 import io.github.felixclements.ownwave.ui.common.PagePad
@@ -205,18 +206,6 @@ fun LibraryScreen(openTab: LibraryTab = LibraryTab.Tracks, openFilter: String = 
             }
         }
         item(key = "end") { Spacer(Modifier.height(32.dp)) }
-    }
-}
-
-@Composable
-private fun LoadFailed(error: String?, retry: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ErrorText(error)
-        OwButton("Try again", retry, small = true)
     }
 }
 

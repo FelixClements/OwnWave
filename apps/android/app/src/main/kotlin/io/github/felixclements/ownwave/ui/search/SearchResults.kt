@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +38,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.felixclements.ownwave.api.models.Artist
+import io.github.felixclements.ownwave.api.models.PersonalPlaylistHit
 import io.github.felixclements.ownwave.api.models.ReleaseHit
 import io.github.felixclements.ownwave.api.models.SearchHit
 import io.github.felixclements.ownwave.data.TopResult
@@ -63,6 +66,7 @@ import io.github.felixclements.ownwave.ui.common.SongRows
 import io.github.felixclements.ownwave.ui.common.aspectSquare
 import io.github.felixclements.ownwave.ui.common.rememberSongMenu
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
+import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
 import io.github.felixclements.ownwave.ui.theme.Ow
 
 /** One of the two requests of a search. [what] it loads. */
@@ -113,7 +117,7 @@ private fun reason(hit: SearchHit) = when (hit.reason) {
 internal fun subtitle(release: ReleaseHit) =
     listOfNotNull(release.albumArtist?.ifBlank { null }, Format.plural(release.songCount, "song")).joinToString(" · ")
 
-/** What a card needs of a station, an artist or a release: its page, its cover, and playing it without opening it. */
+/** What a card needs of a station, a playlist, an artist or a release: its page, its cover, and playing it without opening it. */
 private class Result(
     val name: String,
     val kind: String,
@@ -142,14 +146,24 @@ private fun station(hit: SearchHit): Result {
     ) { player.playOrToggle(id, hit.title) }
 }
 
-/** The songs of an artist or a release that no page has read yet: the player reads them when it starts. */
+/** The songs of a playlist, an artist or a release that no page has read yet: the player reads them when it starts. */
 @Composable
 private fun unread(source: Source, name: String, kind: String, about: String?, art: String, shape: Shape, route: Route, what: String): Result {
     val player = LocalPlayer.current
     val active = player.isActive(source)
     return Result(name, kind, about, art, shape, route, active, active && player.state.isPlaying, what) {
-        if (active) player.toggle() else player.playList(SongList(source, SongPage(emptyList(), at = 0, next = 0, more = true)))
+        player.playOrToggle(SongList(source, SongPage(emptyList(), at = 0, next = 0, more = true)))
     }
+}
+
+/** A search does not say which version of a playlist it found, which its cover needs. The list of playlists does. */
+@Composable
+private fun playlist(p: PersonalPlaylistHit): Result {
+    val all by LocalPersonalPlaylists.current.all.collectAsStateWithLifecycle()
+    return unread(
+        Source.personalPlaylist(p.id, p.name), p.name, "Your playlist", Format.plural(p.songCount, "song"),
+        LocalAppData.current.personalPlaylistCover(p.id, all?.find { it.id == p.id }?.version), RoundedCornerShape(6.dp), Route.PersonalPlaylist(p.id), p.name,
+    )
 }
 
 @Composable
@@ -167,6 +181,9 @@ private fun release(r: ReleaseHit) = unread(
 
 @Composable
 internal fun StationHitCard(hit: SearchHit, used: () -> Unit) = Card(station(hit), used)
+
+@Composable
+internal fun PlaylistCard(p: PersonalPlaylistHit, used: () -> Unit) = Card(playlist(p), used)
 
 @Composable
 internal fun ArtistCard(a: Artist, used: () -> Unit) = Card(artist(a), used)
@@ -324,6 +341,7 @@ internal fun TopCard(top: TopResult?, rows: SongRows, used: () -> Unit) {
             Text("No top result.", fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = 20.dp))
         }
         is TopResult.OfStation -> TopPage(station(top.hit), used)
+        is TopResult.OfPlaylist -> TopPage(playlist(top.playlist), used)
         is TopResult.OfArtist -> TopPage(artist(top.artist), used)
         is TopResult.OfRelease -> TopPage(release(top.release), used)
         is TopResult.OfSong -> rows.list.songs.find { it.id == top.song.id }?.let { TopSong(it, rows, used) }

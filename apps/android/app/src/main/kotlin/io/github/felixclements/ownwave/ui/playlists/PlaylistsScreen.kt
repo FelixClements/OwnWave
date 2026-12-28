@@ -13,12 +13,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,7 +36,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import io.github.felixclements.ownwave.api.models.AddPlaylistRequest
+import io.github.felixclements.ownwave.api.models.PersonalPlaylist
 import io.github.felixclements.ownwave.api.models.Playlist
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.data.apiCall
@@ -43,12 +50,14 @@ import io.github.felixclements.ownwave.ui.common.AppData
 import io.github.felixclements.ownwave.ui.common.Empty
 import io.github.felixclements.ownwave.ui.common.ErrorText
 import io.github.felixclements.ownwave.ui.common.Format
+import io.github.felixclements.ownwave.ui.common.LoadFailed
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.MediaCard
 import io.github.felixclements.ownwave.ui.common.OwButton
 import io.github.felixclements.ownwave.ui.common.OwTextField
 import io.github.felixclements.ownwave.ui.common.PagePad
 import io.github.felixclements.ownwave.ui.common.PageTitle
+import io.github.felixclements.ownwave.ui.common.SectionHeader
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.TopSpacer
 import io.github.felixclements.ownwave.ui.common.Variant
@@ -58,6 +67,7 @@ import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberPlaylists
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.theme.Ow
+import kotlinx.coroutines.launch
 
 fun Playlist.matchPct() = percent(matchedCount, trackCount)
 
@@ -71,6 +81,17 @@ fun PlaylistsScreen(session: Session) {
     var url by rememberSaveable { mutableStateOf("") }
     var adding by rememberSaveable { mutableStateOf(false) }
     val list = playlists.data.orEmpty()
+    val mine = LocalPersonalPlaylists.current
+    val own by mine.all.collectAsStateWithLifecycle()
+    var making by rememberSaveable { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var again by remember { mutableIntStateOf(0) }
+    val nav = LocalNavigator.current
+    // Another device can have made one since.
+    LifecycleStartEffect(mine, again) {
+        val reading = lifecycleScope.launch { failed = !mine.refresh().await() }
+        onStopOrDispose { reading.cancel() }
+    }
 
     fun submit() {
         if (url.isBlank()) return
@@ -82,15 +103,37 @@ fun PlaylistsScreen(session: Session) {
 
     LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
         item(key = "head") {
-            Column(Modifier.padding(horizontal = PagePad)) {
-                TopSpacer()
-                PageTitle(
-                    "Playlists",
-                    Modifier.padding(top = 8.dp),
-                    subtitle = "Public Spotify playlists, synced daily. They only grow: songs Spotify drops stay.",
+            TopSpacer()
+            // Above its sections, in line with them.
+            PageTitle("Playlists", Modifier.padding(top = 8.dp))
+        }
+        item(key = "own-head") {
+            SectionHeader("Your playlists", Modifier.padding(horizontal = PagePad)) {
+                if (!own.isNullOrEmpty()) OwButton("New playlist", { making = true }, icon = Icons.Default.Add, small = true)
+            }
+        }
+        val yours = own
+        when {
+            // What was read before is better than nothing.
+            !yours.isNullOrEmpty() -> cardGrid(yours, key = { it.id }) { OwnCard(it) }
+            yours != null -> item(key = "own-empty") {
+                Empty("Make your first playlist", icon = Icons.AutoMirrored.Filled.PlaylistAdd, body = "For songs you want to hear together, in your own order. Only you see it.") {
+                    OwButton("New playlist", { making = true }, variant = Variant.Primary, icon = Icons.Default.Add)
+                }
+            }
+            failed -> item(key = "own-error") { LoadFailed("Could not load your playlists") { again++ } }
+            else -> item(key = "own-spin") { Spinner() }
+        }
+        item(key = "spotify-head") {
+            Column(Modifier.padding(horizontal = PagePad).padding(top = 32.dp)) {
+                SectionHeader("From Spotify")
+                Text(
+                    "Public Spotify playlists that everyone here sees, synced daily. They only grow: songs Spotify drops stay.",
+                    fontSize = 14.sp,
+                    color = Ow.Muted,
                 )
                 if (session.isAdmin && !adding) {
-                    OwButton("Add playlist", { adding = true }, Modifier.padding(top = 16.dp), variant = Variant.Primary, icon = Icons.Default.Add)
+                    OwButton("Add Spotify playlist", { adding = true }, Modifier.padding(top = 16.dp), variant = Variant.Primary, icon = Icons.Default.Add)
                 }
                 if (adding) {
                     Column(
@@ -125,7 +168,7 @@ fun PlaylistsScreen(session: Session) {
             playlists.loading -> item(key = "spin") { Spinner() }
             list.isEmpty() -> item(key = "empty") {
                 Empty(
-                    "No playlists yet",
+                    "No Spotify playlists yet",
                     icon = Icons.AutoMirrored.Filled.QueueMusic,
                     body = playlists.error ?: if (session.isAdmin) "Paste a public Spotify playlist link to start." else "An admin adds Spotify playlists here.",
                 )
@@ -134,6 +177,22 @@ fun PlaylistsScreen(session: Session) {
         }
         item(key = "end") { Spacer(Modifier.height(32.dp)) }
     }
+    if (making) {
+        NewPlaylistDialog(
+            onMade = {
+                making = false
+                nav.push(Route.PersonalPlaylist(it.id))
+            },
+            onClose = { making = false },
+        )
+    }
+}
+
+@Composable
+private fun OwnCard(p: PersonalPlaylist) {
+    val app = LocalAppData.current
+    val nav = LocalNavigator.current
+    MediaCard(app.personalPlaylistCover(p.id, p.version), p.name, Format.plural(p.songCount, "song"), { nav.push(Route.PersonalPlaylist(p.id)) })
 }
 
 @Composable

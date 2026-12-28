@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.felixclements.ownwave.api.models.CreditedArtist
 import io.github.felixclements.ownwave.playback.ListQueue
+import io.github.felixclements.ownwave.playback.PlaybackQueue
 import io.github.felixclements.ownwave.playback.Queued
 import io.github.felixclements.ownwave.playback.Repeat
 import io.github.felixclements.ownwave.playback.Song
@@ -64,6 +65,8 @@ data class ListPoint(
     val seed: Long? = null,
     /** The row that played when it was shuffled, if it was not from the start. */
     val mixed: ListQueue.Mark? = null,
+    /** It has ended and waits at its first song, see [PlaybackQueue.over]. */
+    val over: Boolean = false,
 )
 
 /** The queued songs that are still to come, and repeat. */
@@ -137,6 +140,8 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
         // For this seed: an app from before this leaves it when it shuffles another list.
         mixed = prefs[LIST_MIXED]?.split(' ', limit = 3)?.takeIf { it.size == 3 && it[0] == prefs[LIST_SEED]?.toString() }
             ?.let { (_, place, row) -> place.toIntOrNull()?.let { ListQueue.Mark(row, it) } },
+        // For this row and its start: an app from before this leaves it when it plays on.
+        over = prefs[LIST_OVER] != null && prefs[LIST_OVER] == prefs[LIST_ROW] && prefs[POSITION] == 0L,
     )
 
     /** An app from before lists reads the station first, and finds nothing to resume without one. */
@@ -163,6 +168,7 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
             it.setOrRemove(LIST_BEGAN, list?.began)
             it.setOrRemove(LIST_SEED, list?.seed)
             it.setOrRemove(LIST_MIXED, list?.mixed?.let { mark -> "${list.seed} ${mark.place} ${mark.row}" })
+            it.setOrRemove(LIST_OVER, list?.row?.takeIf { list.over })
             it.setOrRemove(QUEUED_KEY, point.key)
             it.setOrRemove(QUEUED_TRACK, point.trackId.takeIf { point.key != null })
             it.setOrRemove(QUEUED_FROM, point.from?.let(QueueJson::encode))
@@ -200,6 +206,7 @@ class ResumeStore(private val dataStore: DataStore<Preferences>, private val que
         val LIST_BEGAN = stringPreferencesKey("list_began")
         val LIST_SEED = longPreferencesKey("list_seed")
         val LIST_MIXED = stringPreferencesKey("list_mixed")
+        val LIST_OVER = stringPreferencesKey("list_over")
         val QUEUED_KEY = stringPreferencesKey("queued_key")
         val QUEUED_TRACK = stringPreferencesKey("queued_track")
         val QUEUED_FROM = stringPreferencesKey("queued_from")

@@ -26,10 +26,11 @@ data class Source(
         const val ARTIST = "artist"
         const val RELEASE = "release"
         const val PLAYLIST = "playlist"
+        const val PERSONAL_PLAYLIST = "personal_playlist"
         const val SEARCH = "search"
 
         /** What a list can be. A type that is not here is not read from a media id or a resume point. */
-        val LISTS = setOf(LIKED, LIBRARY, ARTIST, RELEASE, PLAYLIST, SEARCH)
+        val LISTS = setOf(LIKED, LIBRARY, ARTIST, RELEASE, PLAYLIST, PERSONAL_PLAYLIST, SEARCH)
 
         fun station(id: String) = Source(STATION, id)
         val Liked = Source(LIKED, name = "Liked songs")
@@ -38,6 +39,7 @@ data class Source(
         fun artist(id: String, name: String) = Source(ARTIST, id, name)
         fun release(id: String, name: String) = Source(RELEASE, id, name)
         fun playlist(id: String, name: String) = Source(PLAYLIST, id, name)
+        fun personalPlaylist(id: String, name: String) = Source(PERSONAL_PLAYLIST, id, name)
         fun search(query: String) = Source(SEARCH, name = "Search: $query", query = query)
     }
 }
