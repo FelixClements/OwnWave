@@ -333,6 +333,7 @@ func newRouter(h *Handler, webDir string) http.Handler {
 			r.Post("/stations/{id}/hidden-tracks", h.HideTrack)
 			r.Delete("/stations/{id}/hidden-tracks/{trackId}", h.UnhideTrack)
 			r.Post("/stations", h.CreateStation)
+			r.Post("/similar-songs", h.SimilarSongs)
 		})
 
 		r.Group(func(r chi.Router) {

@@ -24,6 +24,8 @@ const (
 	// when there are enough similar songs. An artist with more than half of
 	// it gets one similar song per song.
 	artistStationSongs = 40
+
+	anArtistStation = "an artist station"
 )
 
 // artistSongs is Definition.where for an artist station. The set follows from
@@ -98,19 +100,16 @@ func (s *Service) ForArtist(ctx context.Context, userID, artistID string) (*Stat
 // createForArtist stores the user's station of an artist, or returns the one
 // they have as it is. It is personal, for admins too.
 func (s *Service) createForArtist(ctx context.Context, user auth.User, req Request) (Station, error) {
-	if err := req.checkArtistStation(); err != nil {
+	if err := req.refusePool(anArtistStation); err != nil {
 		return Station{}, err
 	}
 	artist, err := uuid.Parse(*req.ArtistID)
 	if err != nil {
 		return Station{}, fmt.Errorf("%w: artist_id must be a valid id", ErrInvalid)
 	}
-	if req.Name != nil {
-		name, err := validName(*req.Name)
-		if err != nil {
-			return Station{}, err
-		}
-		req.Name = &name
+	name, err := req.givenName()
+	if err != nil {
+		return Station{}, err
 	}
 	// The unique index settles two requests at once: the second waits for the
 	// first and then inserts nothing. The lock keeps the artist sync from
@@ -124,7 +123,7 @@ func (s *Service) createForArtist(ctx context.Context, user auth.User, req Reque
 			  AND NOT EXISTS (SELECT 1 FROM track_copies c WHERE c.track_id = tc.track_id))
 		FOR KEY SHARE OF a
 		ON CONFLICT (artist_id, user_id) WHERE artist_id IS NOT NULL DO NOTHING
-	`, user.ID, artist.String(), req.Name, maxNameLen, req.similarSongs(true)); err != nil {
+	`, user.ID, artist.String(), name, maxNameLen, req.similarSongs(true)); err != nil {
 		return Station{}, err
 	}
 	st, err := s.ForArtist(ctx, user.ID, artist.String())
@@ -139,7 +138,7 @@ func (s *Service) createForArtist(ctx context.Context, user auth.User, req Reque
 
 // updateArtistStation changes an artist station's name and similar songs.
 func (s *Service) updateArtistStation(ctx context.Context, userID string, st Station, name string, req Request) (Station, error) {
-	if err := req.checkArtistStation(); err != nil {
+	if err := req.refusePool(anArtistStation); err != nil {
 		return Station{}, err
 	}
 	if _, err := s.pool.Exec(ctx, `
@@ -148,14 +147,6 @@ func (s *Service) updateArtistStation(ctx context.Context, userID string, st Sta
 		return Station{}, err
 	}
 	return s.Get(ctx, userID, st.ID)
-}
-
-// checkArtistStation refuses what an artist is not combined with.
-func (r Request) checkArtistStation() error {
-	if len(r.PlaylistIDs) > 0 || len(r.Genres) > 0 || (r.AllPlaylists != nil && *r.AllPlaylists) {
-		return fmt.Errorf("%w: an artist station has no playlists or genres", ErrInvalid)
-	}
-	return nil
 }
 
 // similarSongs is the similar songs switch of an artist station as the

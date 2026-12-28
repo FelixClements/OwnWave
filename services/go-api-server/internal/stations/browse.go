@@ -375,6 +375,14 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 	for _, st := range list {
 		name := strings.ToLower(st.Name)
 		switch {
+		case st.Song != nil:
+			// A song's title can hold any word. So it must be said in full, or
+			// every other station that fits comes first.
+			if name == q {
+				add(st, "station", 90)
+			} else if strings.Contains(name, q) {
+				add(st, "station", 5)
+			}
 		case name == q:
 			add(st, "station", 100)
 		case strings.Contains(name, q):
@@ -399,7 +407,13 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 		}
 	}
 
-	if len(best) < maxSearchHits {
+	others := 0
+	for _, st := range list {
+		if _, found := best[st.ID]; found && st.Song == nil {
+			others++
+		}
+	}
+	if others < maxSearchHits {
 		if err := s.addArtistHits(ctx, userID, q, list, func(st Station, share float64) { add(st, "artist", 10+30*share) }); err != nil {
 			return nil, err
 		}
@@ -426,7 +440,8 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 // artists whose name matches q.
 func (s *Service) addArtistHits(ctx context.Context, userID, q string, list []Station, add func(Station, float64)) error {
 	for _, st := range list {
-		if st.TrackCount == 0 {
+		// A song station is for its song, whoever else is on it.
+		if st.TrackCount == 0 || st.Song != nil {
 			continue
 		}
 		args := sqlArgs{userID, q}
@@ -446,8 +461,18 @@ func (s *Service) addArtistHits(ctx context.Context, userID, q string, list []St
 
 // CoverCandidates returns up to limit track ids of a station, one per
 // album, in a stable order, to take the station's cover art from. An artist
-// station's are the artist's songs, not the similar ones.
+// station's are the artist's songs, not the similar ones, and a song
+// station's the files of its song.
 func (s *Service) CoverCandidates(ctx context.Context, userID string, st Station, limit int) ([]string, error) {
+	if st.Song != nil {
+		rows, err := s.pool.Query(ctx, `
+			SELECT track_id::text FROM songs WHERE song_id = $1::uuid ORDER BY best_copy DESC, track_id LIMIT $2
+		`, st.Song.ID, limit)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, pgx.RowTo[string])
+	}
 	def := st.Definition()
 	if def.ArtistID != "" {
 		def.Enhance = false

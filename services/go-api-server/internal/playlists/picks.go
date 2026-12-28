@@ -49,28 +49,19 @@ type candidate struct {
 // candidate with the title and an artist of a seed or an earlier pick is
 // left out even when its length differs and so it is no recorded copy.
 func choosePicks(seeds []LocalTrack, cands []candidate, limit int) []candidate {
-	taken := map[string][][]string{}
-	take := func(t LocalTrack) {
-		k := titleKey(t.Title)
-		taken[k] = append(taken[k], artistNames(t.Artist))
-	}
+	taken := SongNames{}
 	for _, s := range seeds {
-		take(s)
+		taken.Add(NameSong(s.Title, s.Artist))
 	}
 	out := make([]candidate, 0, limit)
-candidates:
 	for _, c := range cands {
 		if len(out) == limit {
 			break
 		}
-		names := artistNames(c.Artist)
-		for _, other := range taken[titleKey(c.Title)] {
-			if overlaps(names, other) {
-				continue candidates
-			}
+		if name := NameSong(c.Title, c.Artist); !taken.Has(name) {
+			taken.Add(name)
+			out = append(out, c)
 		}
-		take(c.LocalTrack)
-		out = append(out, c)
 	}
 	return out
 }

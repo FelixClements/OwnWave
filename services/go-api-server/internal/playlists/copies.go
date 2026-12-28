@@ -20,6 +20,60 @@ func sameRecording(a, b indexed) bool {
 		a.DurationSec > 0 && b.DurationSec > 0 && math.Abs(a.DurationSec-b.DurationSec) <= sameLengthWithin
 }
 
+// SameRecording is sameRecording for files that are described by their title,
+// artist and length.
+func SameRecording(a, b LocalTrack) bool { return sameRecording(index(a), index(b)) }
+
+func index(t LocalTrack) indexed {
+	return indexed{LocalTrack: t, key: titleKey(t.Title), artists: artistNames(t.Artist)}
+}
+
+// Recording is a library file found by FindRecordings.
+type Recording struct {
+	LocalTrack
+	SongID string
+}
+
+// FindRecordings finds, for files that have left the library, the one there
+// is now with the same recording: the nearest in length, and of those with
+// the lowest id. The result is by the place in gone.
+func FindRecordings(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, gone []LocalTrack) (map[int]Recording, error) {
+	lengths := make([]float64, len(gone))
+	for i, t := range gone {
+		lengths[i] = t.DurationSec
+	}
+	rows, err := q.Query(ctx, `
+		SELECT t.id::text, t.title, COALESCE(a.name, ''), t.duration_seconds, s.song_id::text
+		FROM tracks t JOIN songs s ON s.track_id = t.id LEFT JOIN artists a ON a.id = t.artist_id
+		WHERE EXISTS (SELECT 1 FROM unnest($1::float8[]) AS l(seconds) WHERE abs(t.duration_seconds - l.seconds) <= $2)
+		ORDER BY t.id
+	`, lengths, sameLengthWithin)
+	if err != nil {
+		return nil, err
+	}
+	wanted := map[string][]int{}
+	files := make([]indexed, len(gone))
+	for i, t := range gone {
+		files[i] = index(t)
+		wanted[files[i].key] = append(wanted[files[i].key], i)
+	}
+	found := map[int]Recording{}
+	var r Recording
+	_, err = pgx.ForEachRow(rows, []any{&r.ID, &r.Title, &r.Artist, &r.DurationSec, &r.SongID}, func() error {
+		file := index(r.LocalTrack)
+		for _, i := range wanted[file.key] {
+			off := func(t LocalTrack) float64 { return math.Abs(t.DurationSec - gone[i].DurationSec) }
+			if best, ok := found[i]; sameRecording(files[i], file) && (!ok || off(r.LocalTrack) < off(best.LocalTrack)) {
+				found[i] = r
+			}
+		}
+		return nil
+	})
+	return found, err
+}
+
 // findCopies groups the files of one song and returns, for every file that
 // is not its song's best copy, the best copy's id. The best copy is the one
 // the matcher prefers: highest sample rate, then largest file; the lowest id
@@ -27,7 +81,7 @@ func sameRecording(a, b indexed) bool {
 func findCopies(tracks []LocalTrack) map[string]string {
 	byKey := map[string][]indexed{}
 	for _, t := range tracks {
-		it := indexed{LocalTrack: t, key: titleKey(t.Title), artists: artistNames(t.Artist)}
+		it := index(t)
 		byKey[it.key] = append(byKey[it.key], it)
 	}
 	out := map[string]string{}

@@ -3,7 +3,8 @@
 // Postgres NOTIFY), after playlist changes, at startup and every hour, it
 // groups copies of a song, updates the credited artists, moves saved releases
 // along with their songs, matches playlist tracks to local files, rebuilds
-// playlist picks and refreshes the genre stations.
+// playlist picks, refreshes the genre stations and brings the song stations in
+// line with the neighbour lists.
 //
 // NOTIFY only wakes the runner: the state it acts on is all in the
 // database, so a missed notice is caught up by the next run.
@@ -92,23 +93,32 @@ type Refresher interface {
 	Refresh(ctx context.Context) ([]stations.Change, error)
 }
 
+// SongStations keeps the stations that start from a song.
+type SongStations interface {
+	// SyncSongStations brings them in line with the library; it reads the
+	// neighbour lists.
+	SyncSongStations(ctx context.Context) (int, error)
+}
+
 type Runner struct {
 	pool    *pgxpool.Pool
 	library Library
 	artists Artists
 	saves   Saves
 	refresh Refresher
+	songs   SongStations
 	kick    chan string
 }
 
 func New(pool *pgxpool.Pool, library *playlists.Service, credits *artists.Service, refresh *stations.Service) *Runner {
-	return &Runner{pool: pool, library: library, artists: credits, saves: personal.NewService(pool), refresh: refresh, kick: make(chan string, 1)}
+	return &Runner{pool: pool, library: library, artists: credits, saves: personal.NewService(pool), refresh: refresh, songs: refresh, kick: make(chan string, 1)}
 }
 
 // Run groups copies, updates the credited artists and saved releases and
 // matches pending playlist tracks (when match is set, as the background runs
 // do; requests stay quick without), rebuilds the picks of playlists that
-// changed, refreshes the genre stations and logs the run. Concurrent runs are
+// changed, refreshes the genre stations, brings the song stations in line (when
+// match is set) and logs the run. Concurrent runs are
 // serialised by each step's lock.
 func (r *Runner) Run(ctx context.Context, trigger string, match bool) (Run, error) {
 	run := Run{Trigger: trigger, StartedAt: time.Now(), Changes: []stations.Change{}}
@@ -136,6 +146,9 @@ func (r *Runner) Run(ctx context.Context, trigger string, match bool) (Run, erro
 		if run.Changes == nil {
 			run.Changes = []stations.Change{}
 		}
+	}
+	if err == nil && match {
+		_, err = r.songs.SyncSongStations(ctx)
 	}
 	now := time.Now()
 	run.FinishedAt = &now

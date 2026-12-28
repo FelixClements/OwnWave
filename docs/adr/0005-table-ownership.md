@@ -60,7 +60,7 @@ Python).
 | `listening_history` | `internal/listening/service.go` |
 | `listens` | `internal/listening/listens.go` (#176, migration 041) |
 | `track_feedback` | `internal/listening/service.go` |
-| `stations` | `internal/stations/service.go`, `internal/stations/artist_stations.go` (`artist_id`, #165, migration 040), `internal/stations/genre_stations.go` |
+| `stations` | `internal/stations/service.go`, `internal/stations/artist_stations.go` (`artist_id`, #165, migration 040), `internal/stations/song_stations.go` (the `song_` columns and `similar_ids`, #192, migration 045), `internal/stations/genre_stations.go` |
 | `station_playlists` | `internal/stations/service.go` |
 | `station_suggestion_dismissals` | `internal/stations/service.go` |
 | `station_refresh_runs` | the genre-station refresh |
@@ -125,6 +125,11 @@ Releases have no such contract: a scan makes one again under a new id when its
 files gain a MusicBrainz id or their folder or title changes. What Go keeps for
 a release (`saved_releases`) goes by the ids of its tracks, so it relies on the
 contract too (ADR 0012).
+
+A song station keeps the id of its song and of the similar songs without a
+foreign key, so that a scan can delete those tracks without touching `stations`
+(ADR 0013). It relies on the contract too, and looks for a file with the same
+recording when its own is gone.
 
 Any change to scans keeps this contract. ADR 0006 (#116, incremental scans)
 relies on it: prune still sees the full listing.

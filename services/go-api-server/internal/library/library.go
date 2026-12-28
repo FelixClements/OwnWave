@@ -6,6 +6,7 @@ package library
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -51,6 +52,24 @@ type Album struct {
 	Title string `json:"title"`
 }
 
+// GetTrack returns one file as the user sees it in a list, with its loudness;
+// pgx.ErrNoRows when there is none.
+func (s *Service) GetTrack(ctx context.Context, userID, id string) (Track, error) {
+	tracks, err := QueryTracks(ctx, s.pool, userID, `WHERE t.id = $1::uuid`, id)
+	if err != nil {
+		return Track{}, err
+	}
+	if len(tracks) == 0 {
+		return Track{}, pgx.ErrNoRows
+	}
+	err = s.pool.QueryRow(ctx, `SELECT loudness FROM audio_features WHERE track_id = $1::uuid`, id).Scan(&tracks[0].Loudness)
+	if errors.Is(err, pgx.ErrNoRows) { // not analysed yet
+		err = nil
+	}
+	return tracks[0], err
+}
+
+// GetTrackByID returns what serving the file takes: its path and loudness.
 func (s *Service) GetTrackByID(ctx context.Context, id string) (Track, error) {
 	var t Track
 	err := s.pool.QueryRow(ctx, `

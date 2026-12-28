@@ -79,8 +79,8 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 
 // CreateStation creates a station from playlists and optional genres.
 // Admins create shared stations, other users personal ones. With an artist_id
-// it creates the user's station of that artist, or answers with the one they
-// have.
+// or a song_id it creates the user's station of that artist or song, or
+// answers with the one they have.
 func (h *Handler) CreateStation(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.currentUser(w, r)
 	if !ok {
@@ -150,6 +150,25 @@ func (h *Handler) GetQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"queue": queue})
+}
+
+// SimilarSongs returns songs that fit the last ones that played, for a player
+// whose list has ended. Having none is a normal answer, with the reason.
+func (h *Handler) SimilarSongs(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.currentUser(w, r)
+	if !ok {
+		return
+	}
+	var req stations.SimilarRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	songs, err := h.stations.Similar(r.Context(), user.ID, req)
+	if err != nil {
+		writeStationError(w, r, "similar songs", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, songs)
 }
 
 // ListHiddenTracks lists the songs the user hid on a station.

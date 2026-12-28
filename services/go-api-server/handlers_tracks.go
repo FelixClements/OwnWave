@@ -195,13 +195,21 @@ func (h *Handler) ListFeedback(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"tracks": tracks, "total": total})
 }
 func (h *Handler) GetTrack(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.currentUser(w, r)
+	if !ok {
+		return
+	}
 	id, ok := parseUUIDParam(w, r, "id")
 	if !ok {
 		return
 	}
-	track, err := h.library.GetTrackByID(r.Context(), id)
+	track, err := h.library.GetTrack(r.Context(), user.ID, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "track not found", http.StatusNotFound)
+		return
+	}
 	if err != nil {
-		http.Error(w, "track not found", 404)
+		writeInternalError(w, r, "get track", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, track)
