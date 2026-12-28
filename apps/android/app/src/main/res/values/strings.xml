@@ -65,5 +65,11 @@
 
     <!-- Android Auto -->
     <string name="auto_sign_in">Sign in to OwnWave on your phone</string>
+    <string name="auto_your_music">Your music</string>
+    <string name="auto_liked_songs">Liked songs</string>
+    <string name="auto_playlists">Playlists</string>
+    <string name="auto_releases">Releases</string>
+    <string name="auto_stations_by_playlist">Stations by playlist</string>
+    <string name="auto_gone">This is not in the library any more</string>
     <string name="auto_load_failed">Can\'t reach OwnWave right now</string>
 </resources>

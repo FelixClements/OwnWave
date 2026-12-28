@@ -7,6 +7,7 @@ import io.github.felixclements.ownwave.api.models.Playlist
 import io.github.felixclements.ownwave.api.models.ReleasePage
 import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.data.apiBody
+import io.github.felixclements.ownwave.ui.library.LocalYourMusic
 import java.util.UUID
 
 /** Queries several pages share (apps/web/src/lib/queries.ts). */
@@ -19,15 +20,19 @@ fun rememberStations(): Query<List<Station>> =
 fun rememberPlaylists(): Query<List<Playlist>> =
     rememberQuery("playlists") { apiBody { apis.playlists.listPlaylists() }.map { it.playlists } }
 
-/** An artist with their songs by release, and the user's station of them. */
+/** An artist with their songs by release, the user's station of them, and whether they are followed. */
 @Composable
-fun rememberArtist(id: String, enabled: Boolean = true): Query<ArtistPage> =
-    rememberQuery("artist:$id", enabled) { stations.artist(session, id) }
+fun rememberArtist(id: String, enabled: Boolean = true): Query<ArtistPage> {
+    val artists = LocalYourMusic.current.artists
+    return rememberQuery("artist:$id", enabled, live = true) { artists.reading(id, { it.followed }) { stations.artist(session, id) } }
+}
 
-/** A release with its songs. */
+/** A release with its songs, and whether it is saved. */
 @Composable
-fun rememberRelease(id: String): Query<ReleasePage> =
-    rememberQuery("release:$id") { apiBody { apis.library.getRelease(UUID.fromString(id)) } }
+fun rememberRelease(id: String): Query<ReleasePage> {
+    val yourMusic = LocalYourMusic.current
+    return rememberQuery("release:$id", live = true) { yourMusic.readRelease(id) { apiBody { apis.library.getRelease(UUID.fromString(id)) } } }
+}
 
 @Composable
 fun rememberGenres(): Query<GenreDistribution> =

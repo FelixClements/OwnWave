@@ -1,9 +1,11 @@
 package io.github.felixclements.ownwave.playback
 
 /**
- * Media ids and URIs the player, the session and (later) Android Auto agree on.
+ * Media ids and URIs the player, the session and Android Auto agree on.
  *
  * - A station to play: `station:<stationId>`.
+ * - A list to play, from its first song: `list:liked`, `list:release:<id>` or `list:personal_playlist:<id>`.
+ *   Only what Android Auto shows; the app itself starts lists with [Commands.PLAY_LIST].
  * - A track of a station: `track:<trackId>|station:<stationId>`.
  * - A track of a list: `track:<trackId>|<type>|<row>`, or `track:<trackId>|<type>:<id>|<row>` when the
  *   list has an id. The type is one of [Source.LISTS], and the row tells a song that is there twice apart.
@@ -52,6 +54,16 @@ object MediaIds {
 
     fun parseStation(mediaId: String): String? =
         mediaId.removePrefix("station:").takeIf { it != mediaId && it.isNotEmpty() && '|' !in it }
+
+    fun list(type: String, id: String?) = if (id == null) "list:$type" else "list:$type:$id"
+
+    fun parseList(mediaId: String): PlayedFrom? {
+        val match = LIST.matchEntire(mediaId) ?: return null
+        val (type, id) = match.destructured
+        return if (type.isEmpty()) PlayedFrom(Source.LIKED) else PlayedFrom(type, id)
+    }
+
+    private val LIST = Regex("list:(?:${Source.LIKED}|(${Source.RELEASE}|${Source.PERSONAL_PLAYLIST}):([0-9a-fA-F-]{36}))")
 
     fun parseTrack(mediaId: String): TrackRef? {
         if (!mediaId.startsWith("track:")) return null

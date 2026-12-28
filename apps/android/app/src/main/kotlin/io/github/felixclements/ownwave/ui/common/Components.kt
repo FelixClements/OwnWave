@@ -37,6 +37,12 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.foundation.ScrollState
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -172,6 +178,22 @@ fun rememberArtColor(url: String?, name: String): Color {
 
 enum class Variant { Primary, Secondary, Ghost, Danger }
 
+/** Its background, what is written on it, and its border. */
+private val Variant.look get() = when (this) {
+    Variant.Primary -> Triple(Ow.Accent, Color.Black, null)
+    Variant.Secondary -> Triple(Color.Transparent, Ow.Ink, Ow.Line)
+    Variant.Ghost -> Triple(Color.Transparent, Ow.Muted, null)
+    Variant.Danger -> Triple(Color.Transparent, Ow.Danger, Ow.Danger.copy(alpha = 0.6f))
+}
+
+private fun Modifier.pill(variant: Variant, small: Boolean): Modifier {
+    val (bg, _, border) = variant.look
+    return height(if (small) 32.dp else 40.dp)
+        .clip(CircleShape)
+        .background(bg)
+        .then(if (border != null) Modifier.border(1.dp, border, CircleShape) else Modifier)
+}
+
 /** The web's pill button. */
 @Composable
 fun OwButton(
@@ -185,19 +207,11 @@ fun OwButton(
     icon: ImageVector? = null,
 ) {
     val active = enabled && !loading
-    val (bg, fg, border) = when (variant) {
-        Variant.Primary -> Triple(Ow.Accent, Color.Black, null)
-        Variant.Secondary -> Triple(Color.Transparent, Ow.Ink, Ow.Line)
-        Variant.Ghost -> Triple(Color.Transparent, Ow.Muted, null)
-        Variant.Danger -> Triple(Color.Transparent, Ow.Danger, Ow.Danger.copy(alpha = 0.6f))
-    }
+    val fg = variant.look.second
     Row(
         modifier
             .alpha(if (active) 1f else 0.5f)
-            .height(if (small) 32.dp else 40.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .then(if (border != null) Modifier.border(1.dp, border, CircleShape) else Modifier)
+            .pill(variant, small)
             .clickable(enabled = active, role = Role.Button, onClick = onClick)
             .padding(horizontal = if (small) 14.dp else 20.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -209,6 +223,30 @@ fun OwButton(
             Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
         }
         Text(text, color = fg, fontSize = if (small) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/**
+ * A button that is on or off, like Save and Follow. It is as wide in both states, so nothing moves.
+ * A screen reader hears [label], which stays the same, and the state.
+ */
+@Composable
+fun SwitchButton(on: Boolean, off: String, onText: String, label: String, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .pill(Variant.Secondary, small = false)
+            .toggleable(on, role = Role.Switch, onValueChange = onChange)
+            .semantics { contentDescription = label }
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(if (on) Icons.Default.Check else Icons.Default.Add, contentDescription = null, tint = if (on) Ow.Accent else Ow.Ink, modifier = Modifier.size(16.dp))
+        Box(Modifier.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+            for ((text, shows) in listOf(off to !on, onText to on)) {
+                Text(text, Modifier.alpha(if (shows) 1f else 0f), color = Ow.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -284,21 +322,36 @@ fun <T> Tabs(tabs: List<TabItem<T>>, selected: T, onSelect: (T) -> Unit, modifie
     }
 }
 
-/** [Tabs] on one line that scrolls, so what is below keeps its place on a narrow phone and with large text. */
+/**
+ * [Tabs] on one line that scrolls, so what is below keeps its place on a narrow phone and with large
+ * text. The selected one is in sight.
+ */
 @Composable
-fun <T> TabLine(tabs: List<TabItem<T>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+fun <T> TabLine(tabs: List<TabItem<T>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier, scroll: ScrollState = rememberScrollState()) {
+    var at by remember { mutableStateOf<IntRange?>(null) }
+    val pad = with(LocalDensity.current) { PagePad.roundToPx() }
+    LaunchedEffect(at, scroll.viewportSize) {
+        val (start, end) = at?.let { it.first to it.last + 2 * pad } ?: return@LaunchedEffect
+        val width = scroll.viewportSize
+        if (width == 0) return@LaunchedEffect
+        if (start < scroll.value || end - start > width) scroll.animateScrollTo(start) else if (end > scroll.value + width) scroll.animateScrollTo(end - width)
+    }
     Row(
-        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = PagePad, vertical = 8.dp),
+        modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup().padding(horizontal = PagePad, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        tabs.forEach { Tab(it, it.id == selected, onSelect) }
+        tabs.forEach { tab ->
+            val on = tab.id == selected
+            val place = Modifier.onPlaced { at = it.positionInParent().x.roundToInt().let { x -> x..x + it.size.width } }
+            Tab(tab, on, onSelect, if (on) place else Modifier)
+        }
     }
 }
 
 @Composable
-private fun <T> Tab(tab: TabItem<T>, on: Boolean, onSelect: (T) -> Unit) {
+private fun <T> Tab(tab: TabItem<T>, on: Boolean, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
     Row(
-        Modifier
+        modifier
             .height(32.dp)
             .clip(CircleShape)
             .background(if (on) Ow.Ink else Ow.Raised)
@@ -520,6 +573,8 @@ fun SearchField(
     modifier: Modifier = Modifier,
     height: Dp = 48.dp,
     shape: Shape = CircleShape,
+    /** For a screen reader, when the placeholder does not tell enough. */
+    label: String? = null,
     /** The search key of the keyboard. */
     onSearch: (() -> Unit)? = null,
 ) {
@@ -531,7 +586,7 @@ fun SearchField(
         cursorBrush = SolidColor(Ow.Accent),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = if (onSearch != null) KeyboardActions(onSearch = { onSearch() }) else KeyboardActions.Default,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
         decorationBox = { inner ->
             Row(
                 Modifier.fillMaxWidth().height(height).clip(shape).background(Ow.Raised).padding(start = 16.dp, end = 4.dp),
@@ -838,7 +893,7 @@ fun HeroHeader(
                 fontWeight = FontWeight.Black,
                 letterSpacing = (-0.9).sp,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp).semantics { heading() },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { heading() },
             )
             meta?.let {
                 Box(Modifier.padding(top = 12.dp)) {

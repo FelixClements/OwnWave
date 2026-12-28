@@ -57,22 +57,33 @@ import io.github.felixclements.ownwave.artwork.ArtworkUris
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.auth.SessionState
 import io.github.felixclements.ownwave.container
+import io.github.felixclements.ownwave.data.ApiException
 import io.github.felixclements.ownwave.data.QueueJson
 import io.github.felixclements.ownwave.data.ResumePoint
 import io.github.felixclements.ownwave.data.SavedQueue
 import io.github.felixclements.ownwave.data.StationPreviews
 import io.github.felixclements.ownwave.data.bannedOrLiked
 import io.github.felixclements.ownwave.data.songPage
+import io.github.felixclements.ownwave.data.source
 import io.github.felixclements.ownwave.data.toSong
 import io.github.felixclements.ownwave.playback.Commands.putSource
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -89,13 +100,14 @@ import java.io.InterruptedIOException
  *   swaps it for the station's queue. A voice request ("play techno on OwnWave") plays the best search hit.
  * - Track URIs are `ownwave://track/<id>`; [StreamResolver] picks the URL and quality when each one loads.
  * - The app plays a list of songs (liked, an artist, a playlist) with [Commands.PLAY_LIST]. Only the app
- *   itself can; the notification, Bluetooth and Auto show and control it like a station.
+ *   itself can; the notification and Bluetooth show and control it like a station.
  * - The app also queues songs, and switches shuffle and repeat ([Commands.ENQUEUE] and those after it).
  *   The others show the queue as it is then, but change none of this ([ControllerAccess]).
  * - What comes next, for a station, a list and the queued songs, is decided by [PlaybackQueue].
  * - Plays are reported after 30 s ([PlayReporter]).
  * - Every song that made a sound is reported once more when it ends or is left, as a listen ([PlayReporter]).
- * - Auto browses `/api/browse` through [BrowseTree]; covers are `content://` URIs served by the artwork provider.
+ * - Auto browses `/api/browse` through [BrowseTree], with the user's own music in it ([CarTree]), and starts a list
+ *   of that by its media id `list:…`. Covers are `content://` URIs served by the artwork provider.
  * - The last station or list, track and position are saved ([ResumePoint]) so playback can resume after the app stopped,
  *   and so are the queued songs and repeat ([SavedQueue]). When the app opens, it shows them paused.
  * - A headset can start this service with nothing to play. Android ends the app if it then shows no
@@ -114,12 +126,33 @@ class PlaybackService : MediaLibraryService() {
         queuedPlayer,
         scope,
         loadStation = { id -> signedIn { s -> container.playbackRepository.queue(s, id).map { it.map(QueueTrack::toSong) } } },
-        loadPage = { source, offset, limit -> signedIn { container.apiFactory.forServer(it.server).songPage(source, offset, limit) } },
+        loadPage = { source, offset, limit ->
+            signedIn { s ->
+                container.apiFactory.forServer(s.server).songPage(source, offset, limit) { container.yourMusic.of(s).movedRelease(it).getOrNull() }
+            }
+        },
         loadBans = { signedIn(::bans) },
     )
     private val preloadDelay = PreloadDelay()
     private val playReporter = PlayReporter()
     private val browseTree = BrowseTree()
+    private val carTree by lazy {
+        CarTree(
+            CarTexts(
+                yourMusic = getString(R.string.auto_your_music),
+                liked = getString(R.string.auto_liked_songs),
+                playlists = getString(R.string.auto_playlists),
+                releases = getString(R.string.auto_releases),
+                stationsByPlaylist = getString(R.string.auto_stations_by_playlist),
+            ),
+            playlists = carList({ container.personalPlaylists.of(it).all.value }) { container.personalPlaylists.of(it).refresh() },
+            releases = carList({ container.yourMusic.of(it).releases.now() }) { container.yourMusic.of(it).releases.refresh() },
+            scope,
+        )
+    }
+
+    /** The nodes that somebody browsed, to tell when they changed. */
+    private val browsed = HashSet<String>()
 
     /** The last search Auto ran, so paging through its results does not search again. */
     private var lastSearch: Pair<String, List<BrowseEntry>>? = null
@@ -210,9 +243,36 @@ class PlaybackService : MediaLibraryService() {
             app.sessionStore.state.collect {
                 // Someone can sign in before this has seen that the one before signed out.
                 if (it is SessionState.SignedOut || (last is SessionState.SignedIn && it != last)) stopAndClear()
+                // A car that stays connected would go on showing the music of the user before.
+                if (last !is SessionState.Loading && it != last) browsed.toList().forEach(::browseChanged)
                 last = it
             }
         }
+        scope.launch {
+            app.sessionStore.state.collectLatest { state ->
+                val s = (state as? SessionState.SignedIn)?.session ?: return@collectLatest
+                coroutineScope {
+                    tellCar(CarTree.PLAYLISTS, app.personalPlaylists.of(s).all.map { it?.map(CarTree::entry) })
+                    tellCar(CarTree.RELEASES, app.yourMusic.of(s).releases.all.map { it?.map(CarTree::entry) })
+                }
+            }
+        }
+    }
+
+    /** The first list is the one that the car gets itself. */
+    private fun CoroutineScope.tellCar(node: String, entries: Flow<List<BrowseEntry>?>) = launch {
+        entries.filterNotNull().distinctUntilChanged().drop(1).flowOn(Dispatchers.Default).collect { if (node in browsed) browseChanged(node) }
+    }
+
+    /** Whoever has this node open asks for it again. */
+    private fun browseChanged(node: String) {
+        librarySession?.notifyChildrenChanged(node, Int.MAX_VALUE, null)
+    }
+
+    private fun <T> carList(now: (Session) -> List<T>?, read: (Session) -> Deferred<Boolean>) = object : CarList<T> {
+        override fun now() = session?.let(now)
+        // It is cancelled when the user signs out meanwhile.
+        override suspend fun read() = session?.let { s -> read(s).let { it.join(); !it.isCancelled && it.await() } } ?: false
     }
 
     /**
@@ -339,6 +399,7 @@ class PlaybackService : MediaLibraryService() {
         player.clearMediaItems()
         liked.clear()
         browseTree.clear()
+        carTree.clear()
         lastSearch = null
     }
 
@@ -506,7 +567,14 @@ class PlaybackService : MediaLibraryService() {
                     .setArtworkUri(artworkUri?.toUri())
                     .setIsBrowsable(browsable)
                     .setIsPlayable(playable)
-                    .setMediaType(if (playable) MediaMetadata.MEDIA_TYPE_RADIO_STATION else MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+                    .setMediaType(
+                        when {
+                            browsable -> MediaMetadata.MEDIA_TYPE_FOLDER_MIXED
+                            MediaIds.parseStation(mediaId) != null -> MediaMetadata.MEDIA_TYPE_RADIO_STATION
+                            MediaIds.parseList(mediaId)?.type == Source.RELEASE -> MediaMetadata.MEDIA_TYPE_ALBUM
+                            else -> MediaMetadata.MEDIA_TYPE_PLAYLIST
+                        },
+                    )
                     .build(),
             )
             .build()
@@ -709,6 +777,15 @@ class PlaybackService : MediaLibraryService() {
     private fun isOwnApp(controller: MediaSession.ControllerInfo): Boolean =
         ControllerAccess.isOwnApp(controller.packageName, packageName, controller.isPackageNameVerified)
 
+    private fun seesYourMusic(controller: MediaSession.ControllerInfo): Boolean =
+        ControllerAccess.seesYourMusic(
+            controller.packageName,
+            packageName,
+            // Media3 leaves out the check for the controls of a car before Android 13.
+            nameVerified = controller.isPackageNameVerified ||
+                controller.packageName in packageManager.getPackagesForUid(controller.uid).orEmpty(),
+        )
+
     private inner class Callback : MediaLibrarySession.Callback {
         override fun onConnect(
             session: MediaSession,
@@ -792,8 +869,19 @@ class PlaybackService : MediaLibraryService() {
         private fun playList(token: Int): ListenableFuture<SessionResult> = scope.future {
             restored.join()
             val start = ListStarts.take(token) ?: return@future SessionResult(SessionError.INFO_CANCELLED)
-            queue.startList(start)?.let { SessionResult(SessionError(SessionError.ERROR_UNKNOWN, it)) }
-                ?: SessionResult(SessionResult.RESULT_SUCCESS)
+            val problem = queue.startList(start) ?: return@future SessionResult(SessionResult.RESULT_SUCCESS)
+            readAgain(start.list.source.type)
+            SessionResult(SessionError(SessionError.ERROR_UNKNOWN, problem))
+        }
+
+        /** A list could not be played: it may be gone, or have another id, and is still in the Library and in the car. */
+        private fun readAgain(type: String) {
+            val s = session ?: return
+            when (type) {
+                Source.RELEASE -> container.yourMusic.of(s).releases.refresh()
+                Source.PERSONAL_PLAYLIST -> container.personalPlaylists.of(s).refresh()
+                Source.ARTIST -> container.yourMusic.of(s).artists.refresh()
+            }
         }
 
         override fun onSetMediaItems(
@@ -807,6 +895,10 @@ class PlaybackService : MediaLibraryService() {
             val request = mediaItems.singleOrNull()
             val query = request?.requestMetadata?.searchQuery
             if (query != null && query.isBlank()) continueList()?.let { return@future it }
+            request?.mediaId?.let(MediaIds::parseList)?.let { list ->
+                if (!seesYourMusic(controller)) throw SecurityException("${controller.packageName} has stations only")
+                return@future startList(list)
+            }
             val station = request?.mediaId?.let(MediaIds::parseStation)
                 ?: query?.let { stationForVoice(it) ?: throw IOException("No station matches \"$it\"") }
             if (station != null) {
@@ -819,6 +911,38 @@ class PlaybackService : MediaLibraryService() {
                 queue.replaced()
                 MediaSession.MediaItemsWithStartPosition(resolveTracks(mediaItems), startIndex, startPositionMs)
             }
+        }
+
+        /** Plays a list that a car shows from its first song, as its page in the app does. */
+        private suspend fun startList(list: PlayedFrom): MediaSession.MediaItemsWithStartPosition {
+            val s = session ?: throw IOException("Not signed in")
+            try {
+                val (songs, index) = queue.songsOf(sourceOf(s, list))
+                val source = queue.source ?: throw IOException("Not signed in")
+                return MediaSession.MediaItemsWithStartPosition(songs.map { it.toMediaItem(source) }, index, C.TIME_UNSET)
+            } catch (e: IOException) {
+                queuedPlayer.problem(
+                    when {
+                        e !is ApiException -> e.message.orEmpty()
+                        e.code == null -> getString(R.string.auto_load_failed)
+                        e.code == 404 -> getString(R.string.auto_gone)
+                        else -> e.message.orEmpty()
+                    },
+                )
+                readAgain(list.type)
+                throw e
+            }
+        }
+
+        /** A list with its name, for "Playing from". A car can ask for one that it knows from before the app was ended. */
+        private suspend fun sourceOf(s: Session, list: PlayedFrom): Source {
+            val id = list.id.orEmpty()
+            val known = when (list.type) {
+                Source.RELEASE -> container.yourMusic.of(s).releases.now()?.find { it.id == id }?.let { Source.release(id, it.title) }
+                Source.PERSONAL_PLAYLIST -> container.personalPlaylists.of(s).all.value?.find { it.id == id }?.let { Source.personalPlaylist(id, it.name) }
+                else -> Source.Liked
+            }
+            return known ?: container.apiFactory.forServer(s.server).source(list).getOrThrow()
         }
 
         /** "Play OwnWave" goes on with a list or a queued song, when that is what played last. */
@@ -897,12 +1021,37 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
+            browsed += parentId
             val s = session ?: return@future signedOut(params)
-            browseTree.children(parentId) { container.stationRepository.browse(s, it) }
-                .fold(
-                    onSuccess = { itemList(BrowseTree.page(it, page, pageSize), params) },
-                    onFailure = { loadFailed(params) },
-                )
+            val server: suspend (String) -> Result<List<BrowseEntry>> = { node ->
+                browseTree.children(node) { container.stationRepository.browse(s, it) }
+            }
+            val entries = when {
+                seesYourMusic(browser) -> carTree.children(parentId, browser, page, pageSize, server)
+                CarTree.isYourMusic(parentId) -> return@future error(SessionError(SessionError.ERROR_PERMISSION_DENIED, "Stations only"), params)
+                else -> server(parentId).map { BrowseTree.page(it, page, pageSize) }
+            }
+            when {
+                // It is of a user who signed out meanwhile. The one who is there now asks again.
+                session != s -> signedOut(params)
+                else -> entries.fold(onSuccess = { itemList(it, params) }, onFailure = { loadFailed(params) })
+            }
+        }
+
+        /** Without this Media3 forgets who watches a node, and nobody hears of a change. */
+        override fun onSubscribe(
+            mediaSession: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<Void>> {
+            val known = BrowseTree.isNode(parentId) || (CarTree.isYourMusic(parentId) && seesYourMusic(browser))
+            if (!known) return Futures.immediateFuture(error(SessionError(SessionError.ERROR_BAD_VALUE, "Unknown node"), params))
+            // Browsers of the platform get the children with this, the others are told to ask for them.
+            if (browser.controllerVersion != MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION) {
+                mediaSession.notifyChildrenChanged(browser, parentId, Int.MAX_VALUE, params)
+            }
+            return Futures.immediateFuture(LibraryResult.ofVoid(params))
         }
 
         override fun onSearch(
@@ -946,7 +1095,7 @@ class PlaybackService : MediaLibraryService() {
         val s = session ?: return Result.failure(IOException("Not signed in"))
         return container.stationRepository.searchStations(s, query)
             .map(BrowseTree::searchEntries)
-            .onSuccess { lastSearch = query to it }
+            .onSuccess { if (session == s) lastSearch = query to it }
     }
 
     /**

@@ -52,9 +52,12 @@ class ArtworkProvider : ContentProvider() {
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("Artwork is read-only")
         val path = ArtworkUris.serverPath(uri.pathSegments) ?: throw FileNotFoundException("Not artwork: $uri")
+        if (!ArtworkUris.mayRead(uri.pathSegments, callingPackage, appContext().packageName)) throw FileNotFoundException("Not for $callingPackage")
         val app = appContext().container
         val session = app.sessionStore.current ?: throw FileNotFoundException("Not signed in")
-        val url = session.server.newBuilder().addPathSegments(path).build()
+        val url = session.server.newBuilder().addPathSegments(path)
+            .apply { ArtworkUris.version(uri.getQueryParameter("v"))?.let { addQueryParameter("v", it) } }
+            .build()
 
         val (read, write) = ParcelFileDescriptor.createReliablePipe()
         fetches.execute {

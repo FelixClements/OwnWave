@@ -1,7 +1,9 @@
 package io.github.felixclements.ownwave.artwork
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ArtworkUrisTest {
@@ -30,5 +32,29 @@ class ArtworkUrisTest {
         assertNull(ArtworkUris.serverPath(listOf("stations", "..")))
         assertNull(ArtworkUris.serverPath(listOf("stations", "a%2F..")))
         assertNull(ArtworkUris.track("../../admin"))
+    }
+
+    @Test fun `releases and personal playlists have covers, the playlist's follows its version`() {
+        assertEquals("$base/releases/$id", ArtworkUris.release(id))
+        assertEquals("api/releases/$id/cover", ArtworkUris.serverPath(listOf("releases", id)))
+        assertEquals("$base/personal-playlists/$id?v=12-3", ArtworkUris.personalPlaylist(id, "12-3"))
+        assertEquals("$base/personal-playlists/$id", ArtworkUris.personalPlaylist(id, null))
+        assertEquals("api/personal-playlists/$id/cover", ArtworkUris.serverPath(listOf("personal-playlists", id)))
+        assertEquals("12-3", ArtworkUris.version("12-3"))
+        for (bad in listOf(null, "", "1&x=2", "../1", "1 2", "1".repeat(65))) assertNull(bad, ArtworkUris.version(bad))
+        assertNull(ArtworkUris.release("../../admin"))
+        assertNull(ArtworkUris.personalPlaylist("a/b", "1"))
+    }
+
+    @Test fun `only the app and the car see the cover of a personal playlist`() {
+        val own = "io.github.felixclements.ownwave"
+        val playlist = listOf("personal-playlists", id)
+        assertTrue(ArtworkUris.mayRead(playlist, own, own))
+        assertTrue(ArtworkUris.mayRead(playlist, "com.google.android.projection.gearhead", own))
+        for (other in listOf("com.example.other", "com.android.systemui", null)) {
+            assertFalse(other, ArtworkUris.mayRead(playlist, other, own))
+            // As before: the notification and others need these.
+            for (kind in listOf("stations", "playlists", "tracks", "releases")) assertTrue(kind, ArtworkUris.mayRead(listOf(kind, id), other, own))
+        }
     }
 }

@@ -141,7 +141,8 @@ a screen and can be killed at any time.
 
 - **The service reads the list.** The screen hands over the part it has loaded,
   inside the app's process: a media controller carries at most about 1 MB. Only
-  the app itself can start a list. Car hosts and other trusted controllers have
+  the app itself can start any list, and a car host those of the user
+  ([ADR 0012](0012-your-music.md#android-auto)). Other trusted controllers have
   stations, and show and control a list.
 - **The player holds a part of the list**, about 150 songs around the current
   one, and gets more as it gets near either end.

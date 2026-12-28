@@ -13,7 +13,7 @@ package io.github.felixclements.ownwave.playback
  *   played keeps its own order up to the song that played then ([mixed]).
  */
 class ListQueue(
-    val source: Source,
+    source: Source,
     began: String? = null,
     val seed: Long? = null,
     from: Int = 0,
@@ -25,6 +25,10 @@ class ListQueue(
     data class Mark(val row: String, val place: Int)
 
     private class Entry(val song: Song, val place: Int, val rank: Long)
+
+    /** What was asked for, or where the server has it now ([SongPage.source]). */
+    var source: Source = source
+        private set
 
     var mixed: Mark? = mixed
         private set
@@ -56,6 +60,7 @@ class ListQueue(
     /** Takes the page that was read from [next] on. */
     fun read(page: SongPage) {
         if (rows.isEmpty()) first = page.at
+        page.source?.let { source = it }
         val fresh = page.songs.mapIndexedNotNull { i, song -> if (rows.add(song.row)) entry(song, page.at + i) else null }
         more = page.more && fresh.isNotEmpty()
         next = page.next

@@ -8,6 +8,7 @@ import coil3.SingletonImageLoader
 import io.github.felixclements.ownwave.auth.AccountRepository
 import io.github.felixclements.ownwave.auth.AuthInterceptor
 import io.github.felixclements.ownwave.auth.DeviceRepository
+import io.github.felixclements.ownwave.auth.OfUser
 import io.github.felixclements.ownwave.auth.SessionStore
 import io.github.felixclements.ownwave.auth.TokenCipher
 import io.github.felixclements.ownwave.auth.Session
@@ -19,6 +20,8 @@ import io.github.felixclements.ownwave.data.SettingsStore
 import io.github.felixclements.ownwave.data.StationRepository
 import io.github.felixclements.ownwave.data.forget
 import io.github.felixclements.ownwave.data.personalPlaylistRequests
+import io.github.felixclements.ownwave.data.yourMusicRequests
+import io.github.felixclements.ownwave.ui.library.YourMusic
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylists
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylistsOfUser
 import kotlinx.coroutines.CoroutineScope
@@ -84,6 +87,11 @@ class AppContainer(context: Context) {
     val personalPlaylists = PersonalPlaylistsOfUser(sessionStore.state, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { session, scope ->
         PersonalPlaylists(apis.forServer(session.server).personalPlaylistRequests(), scope)
     }
+
+    /** The releases they saved and the artists they follow, for the pages and for Android Auto. */
+    val yourMusic = OfUser(sessionStore.state, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), { session, scope ->
+        YourMusic(apis.forServer(session.server).yourMusicRequests(), scope) { personalPlaylists.of(session).say(it) }
+    }, YourMusic::end)
 
     /** Set by the player: its last report has to go out while the token still works. */
     var beforeSignOut: suspend (Session) -> Unit = {}

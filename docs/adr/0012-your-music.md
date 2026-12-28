@@ -1,6 +1,6 @@
 # 0012: Your music: personal playlists, saved releases and followed artists
 
-Status: accepted, 2026-12-27. Personal playlists are built on the server (issue #186, migration 043) and in the web player (issue #187) and the Android app (issue #188). Saved releases and followed artists are built on the server (issue #189, migration 044) and in the web player (issue #190); the Android app (#191) follows.
+Status: accepted, 2026-12-27. Personal playlists are built on the server (issue #186, migration 043) and in the web player (issue #187) and the Android app (issue #188). Saved releases and followed artists are built on the server (issue #189, migration 044) and in the web player (issue #190) and the Android app (issue #191), which also has it all in Android Auto.
 
 ## Context
 
@@ -320,8 +320,71 @@ What differs comes from the phone.
 - **A song is dragged by its handle**, so a finger on the rest of the row scrolls.
   The handle is left of the menu button, away from the edge where the back gesture
   starts. TalkBack has "Move up", "Move down" and "Remove" on the row.
-- **Android Auto** shows and resumes a personal playlist that plays, but does not
-  list them.
+
+### Saves, follows and the Library
+
+These have the same rules as in the web player too: `Switches`, the names, the sorting
+and the filter, with the same test cases. What differs:
+
+- **When Android ends the app** in the middle of a save or a follow, the server has done
+  what was asked last or not. A press that still waited for that answer is lost, and the
+  app shows what the server says. Nothing about it is saved: a "save" that is sent
+  hours later could undo a "take off" from another device.
+- **A request is sent once**, for the same reason, and because a repeated "on" can arrive
+  after an "off". This holds for everything the app changes on the server.
+- **Without an answer the list is read again** before anything is said. If it was done
+  after all, there is no message.
+- **Sorting and the filter are in a bar at the bottom**, where the thumb is. It stays
+  above the keyboard, and the lists have the rest of the screen.
+- **The place in a list is a card, not a number**, with the cards that were before it. So
+  the list stays where it is when something was taken off or added meanwhile. When Android
+  ended the app, the place, the filter and the open page are there again, and a list of
+  songs is loaded as far as it was, up to 1000.
+- **An old release id finds the new release** as on the web. The page keeps the artist and
+  the songs of the release with its saved state, so this also works after Android ended
+  the app.
+- **The bottom bar has "Playlists" as before**, with both kinds. The tab Playlists has the
+  user's own, and a button that opens the others.
+
+### Android Auto
+
+Auto shows at most four folders at the top, and the server's tree has four. "Your music"
+had to take the place of one:
+
+```
+before                          now
+Stations                        Stations
+Recently played                 Recently played
+Genres                          Your music
+Playlists                         Liked songs   (plays)
+  a playlist's stations           Playlists     the user's own, by last used
+                                  Releases      the saved ones, newest first
+                                  Stations by playlist
+                                    a playlist's stations
+                                Genres
+```
+
+- **The stations by Spotify playlist moved into it.** Every station is in Stations anyway;
+  Genres and Playlists only sort them. Of these two it is Playlists, because next to "Your
+  music" that name would say the wrong thing, and it fits where the playlists are. It is one
+  step deeper now, and its stations can be reached as before.
+- **The app builds the tree**, from the lists that the Library has too. The server's tree did
+  not change, so an app from before still gets its four folders.
+- **A folder for each kind**, because Auto shows only the first items of a long list, and
+  5000 saves would hide the playlists. So those first ones are the newest. Auto can ask for
+  pages, and all pages of one visit come from one state of the list. If it asks for no
+  pages, Media3 gives it what fits in 256 KB, about 430 releases.
+- **A list plays as on its page**: from the first song, without banned ones, and with its
+  own type and id in the listens. Playlists without songs are not shown.
+- **What is known shows at once** and is read again in the background, at most every 10
+  seconds. When a list changed, on this phone or elsewhere, the car is told to ask again.
+  It is told as well when somebody signs in or out, and then nothing of the user before is
+  left. Without a network a folder says so.
+- **Only the app itself and car hosts see "Your music"**, by a package name that the system
+  confirmed. Others that may browse, like notification listeners, get the server's tree. The
+  cover of a personal playlist is for these two only as well, and has the version in its
+  address.
+- **Voice search finds stations only** ([ADR 0011](0011-search-results.md)).
 
 ## Considered options
 

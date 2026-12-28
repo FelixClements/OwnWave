@@ -12,7 +12,7 @@ import androidx.media3.common.util.UnstableApi
  */
 internal object ControllerAccess {
 
-    /** Car hosts that browse stations: Android Auto on the phone, and Android Automotive's media center. */
+    /** Car hosts that browse: Android Auto on the phone, and Android Automotive's media center. */
     val CAR_PACKAGES = setOf(
         "com.google.android.projection.gearhead",
         "com.android.car.media",
@@ -27,13 +27,23 @@ internal object ControllerAccess {
         systemTrusted || carHost || packageName == ownPackage || packageName in CAR_PACKAGES
 
     /**
-     * Who may start a list, change the queue or say that a song was banned: the app's own pages. Everyone else that is
-     * trusted (car hosts, the system, notification listeners) has stations and the controls.
+     * Who may start any list, change the queue or say that a song was banned: the app's own pages. Everyone else that is
+     * trusted (car hosts, the system, notification listeners) has stations and the controls, and car hosts
+     * also what [seesYourMusic] is about.
      *
      * @param nameVerified Media3 checked that the controller's process has that package.
      */
     fun isOwnApp(packageName: String, ownPackage: String, nameVerified: Boolean): Boolean =
         nameVerified && packageName == ownPackage
+
+    /**
+     * Who may browse and start what is the user's own: liked songs, their playlists and saved releases.
+     * Car hosts ask through Android Auto. The others that are trusted have the stations, as ever.
+     *
+     * @param nameVerified the controller's process has that package.
+     */
+    fun seesYourMusic(packageName: String, ownPackage: String, nameVerified: Boolean): Boolean =
+        nameVerified && (packageName == ownPackage || packageName in CAR_PACKAGES)
 
     /** Play, pause, skip and seek, plus the current track's metadata. No queue, no library, no item changes. */
     val TRANSPORT_COMMANDS: List<Int> = listOf(

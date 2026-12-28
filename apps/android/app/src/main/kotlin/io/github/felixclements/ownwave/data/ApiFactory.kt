@@ -8,6 +8,7 @@ import io.github.felixclements.ownwave.api.apis.PersonalPlaylistsApi
 import io.github.felixclements.ownwave.api.apis.PlaybackApi
 import io.github.felixclements.ownwave.api.apis.PlaylistsApi
 import io.github.felixclements.ownwave.api.apis.StationsApi
+import io.github.felixclements.ownwave.api.apis.YourMusicApi
 import io.github.felixclements.ownwave.api.infrastructure.Serializer
 import io.github.felixclements.ownwave.api.models.CreateInviteRequest
 import io.github.felixclements.ownwave.api.models.FeedbackRequest
@@ -18,6 +19,7 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import retrofit2.Converter
 import retrofit2.Response
@@ -44,6 +46,7 @@ class ApiFactory(private val client: OkHttpClient) {
         val library: LibraryApi,
         val playlists: PlaylistsApi,
         val personalPlaylists: PersonalPlaylistsApi,
+        val yourMusic: YourMusicApi,
         val genres: GenresApi,
         val admin: AdminApi,
         val untyped: UntypedApi,
@@ -84,13 +87,14 @@ class ApiFactory(private val client: OkHttpClient) {
 
     /**
      * OkHttp sends a request again when its connection breaks, also when the server has it already. For a
-     * song that is added a second time or a new playlist that is one too many. A body that can be sent
-     * once is not sent again.
+     * song that is added a second time or a new playlist that is one too many, and an "on" that comes
+     * again after an "off" undoes it. A body that can be sent once is not sent again, not even an empty
+     * one.
      */
     private val sendsOnce = client.newBuilder().addInterceptor { chain ->
         val request = chain.request()
-        val body = request.body
-        chain.proceed(if (body == null) request else request.newBuilder().method(request.method, SentOnce(body)).build())
+        val body = request.body ?: ByteArray(0).toRequestBody()
+        chain.proceed(if (request.method == "GET") request else request.newBuilder().method(request.method, SentOnce(body)).build())
     }.build()
 
     private class SentOnce(private val body: RequestBody) : RequestBody() {
@@ -111,6 +115,7 @@ class ApiFactory(private val client: OkHttpClient) {
             .addConverterFactory(ScalarsConverterFactory.create())
             .addConverterFactory(Serializer.kotlinxSerializationJson.asConverterFactory("application/json".toMediaType()))
             .build()
+        val once = retrofit.newBuilder().client(sendsOnce).build()
         return Apis(
             auth = retrofit.create(AuthApi::class.java),
             stations = retrofit.create(StationsApi::class.java),
@@ -118,7 +123,8 @@ class ApiFactory(private val client: OkHttpClient) {
             feedback = retrofit.create(FeedbackApi::class.java),
             library = retrofit.create(LibraryApi::class.java),
             playlists = retrofit.create(PlaylistsApi::class.java),
-            personalPlaylists = retrofit.newBuilder().client(sendsOnce).build().create(PersonalPlaylistsApi::class.java),
+            personalPlaylists = once.create(PersonalPlaylistsApi::class.java),
+            yourMusic = once.create(YourMusicApi::class.java),
             genres = retrofit.create(GenresApi::class.java),
             admin = retrofit.create(AdminApi::class.java),
             untyped = retrofit.create(UntypedApi::class.java),

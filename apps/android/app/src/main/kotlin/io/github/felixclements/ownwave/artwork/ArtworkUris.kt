@@ -1,22 +1,42 @@
 package io.github.felixclements.ownwave.artwork
 
+import io.github.felixclements.ownwave.playback.ControllerAccess
+
 /**
  * Cover URIs that Android Auto (and the notification) can load without the Bearer token.
  *
  * `content://<AUTHORITY>/<kind>/<id>` maps one to one to the server's `api/<kind>/<id>/cover`, where
- * kind is `stations`, `playlists` or `tracks`. [ArtworkProvider] serves them. Anything else is refused,
- * so the provider can never be used to read other server paths.
+ * kind is one of [KINDS]. [ArtworkProvider] serves them. Anything else is refused, so the provider can
+ * never be used to read other server paths.
  */
 object ArtworkUris {
     const val AUTHORITY = "io.github.felixclements.ownwave.artwork"
 
-    private val KINDS = setOf("stations", "playlists", "tracks")
+    private const val PERSONAL = "personal-playlists"
+    private val KINDS = setOf("stations", "playlists", "tracks", "releases", PERSONAL)
     private val ID = Regex("[A-Za-z0-9_-]{1,64}")
+    private val VERSION = Regex("[A-Za-z0-9._-]{1,64}")
     private val SERVER_PATH = Regex("/?api/([a-z]+)/([^/]+)/cover")
 
     fun station(id: String): String? = of("stations", id)
 
     fun track(id: String): String? = of("tracks", id)
+
+    fun release(id: String): String? = of("releases", id)
+
+    /** With the [version] in the address, a change of the playlist gives it another cover. */
+    fun personalPlaylist(id: String, version: String?): String? =
+        of(PERSONAL, id)?.let { uri -> version(version)?.let { "$uri?v=$it" } ?: uri }
+
+    /** A version that may go to the server, or null. */
+    fun version(text: String?): String? = text?.takeIf(VERSION::matches)
+
+    /**
+     * Whether [caller] may read this cover. The id of a playlist is in the media ids of its songs, which
+     * any media controller sees, and its cover shows what is on it. So that is for the app and the car.
+     */
+    fun mayRead(segments: List<String>, caller: String?, ownPackage: String): Boolean =
+        segments.firstOrNull() != PERSONAL || caller == ownPackage || caller in ControllerAccess.CAR_PACKAGES
 
     /** The content URI for a server-relative `artwork_url` such as `/api/stations/<id>/cover`, or null. */
     fun fromServerPath(path: String?): String? {
