@@ -1,17 +1,14 @@
-import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { memo, useCallback, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
-import { GripVertical, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { formatDuration } from '@/lib/format';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
 import type { PlayerSong } from '@/player/source';
 import { ArtistLinks } from './media';
+import { MoveHandle, useFocusNext, useReorder } from './reorder';
 import { HOLDABLE, MenuButton, useMenuPress, useSongMenu, type MenuAnchor } from './song-menu';
 import { Art, Button, IconButton } from './ui';
-
-/** The page scrolls by itself while a song is dragged this close to its edge. */
-const EDGE = 72;
-const SCROLL_STEP = 10;
 
 type OnMenu = (song: PlayerSong, anchor: MenuAnchor) => void;
 
@@ -46,93 +43,35 @@ const Row = memo(function Row({ song, onMenu }: { song: PlayerSong; onMenu: OnMe
   );
 });
 
-type Drag = {
-  song: PlayerSong;
-  /** Where in its row the song was taken, and where the pointer is on the screen. */
-  grabbed: number;
-  y: number;
-};
-
 /** The songs the user queued: take out, clear, and move by dragging or with the arrow keys. */
 function QueuedSongs({ onMenu, onEmptied }: { onMenu: OnMenu; onEmptied: () => void }) {
   const player = usePlayer();
   const { queued } = player;
   const list = useRef<HTMLOListElement>(null);
-  const [drag, setDrag] = useState<Drag | null>(null);
   /** The last move with the keys, read out to a screen reader. */
   const [moved, setMoved] = useState('');
-  /** What gets the focus once the list is drawn again. */
-  const focus = useRef<string | null>(null);
+  const focusNext = useFocusNext(list, queued);
 
-  useEffect(() => {
-    if (focus.current) list.current?.querySelector<HTMLElement>(focus.current)?.focus();
-    focus.current = null;
-  }, [queued]);
-
-  // The song that is dragged may start to play.
-  const from = drag ? queued.indexOf(drag.song) : -1;
-  const height = () => (list.current ? list.current.offsetHeight / queued.length : 0);
-  const targetOf = (d: Drag) => {
-    const top = list.current!.getBoundingClientRect().top;
-    return Math.max(0, Math.min(queued.length - 1, Math.round((d.y - d.grabbed - top) / height())));
-  };
-  const to = drag && from >= 0 ? targetOf(drag) : -1;
-
-  // Near an edge the songs move under a pointer that stands still.
-  const [, redraw] = useState(0);
-  const y = drag?.y;
-  useEffect(() => {
-    const step = y === undefined ? 0 : y < EDGE ? -SCROLL_STEP : y > window.innerHeight - EDGE ? SCROLL_STEP : 0;
-    if (!step) return;
-    let frame = 0;
-    const scroll = () => {
-      for (let el = list.current?.parentElement; el; el = el.parentElement) {
-        const before = el.scrollTop;
-        el.scrollTop += step;
-        if (el.scrollTop !== before) {
-          redraw((n) => n + 1);
-          break;
-        }
+  const indexOf = (key: string) => queued.findIndex((s) => `${s.queued}` === key);
+  const order = useReorder({
+    list,
+    count: queued.length,
+    indexOf,
+    onMove: (key, to, byKey) => {
+      const song = queued[indexOf(key)];
+      if (byKey) {
+        focusNext(`[data-move="${key}"]`);
+        setMoved(`${song.title}: ${to + 1} of ${queued.length}`);
       }
-      frame = requestAnimationFrame(scroll);
-    };
-    frame = requestAnimationFrame(scroll);
-    return () => cancelAnimationFrame(frame);
-  }, [y]);
-
-  const move = (song: PlayerSong, place: number) => {
-    if (place < 0 || place >= queued.length) return;
-    focus.current = `[data-move="${song.queued}"]`;
-    player.moveQueued(song, place);
-    setMoved(`${song.title}: ${place + 1} of ${queued.length}`);
-  };
+      player.moveQueued(song, to);
+    },
+  });
   const remove = (song: PlayerSong, i: number) => {
     const next = queued[i + 1] ?? queued[i - 1];
-    if (next) focus.current = `[data-remove="${next.queued}"]`;
+    if (next) focusNext(`[data-remove="${next.queued}"]`);
     else onEmptied();
     player.dequeue(song);
   };
-  const handle = (song: PlayerSong, i: number) => ({
-    onPointerDown: (e: PointerEvent<HTMLElement>) => {
-      if (e.button !== 0) return;
-      // Not a long press of the row.
-      e.stopPropagation();
-      e.currentTarget.setPointerCapture?.(e.pointerId);
-      setDrag({ song, grabbed: e.clientY - e.currentTarget.closest('li')!.getBoundingClientRect().top, y: e.clientY });
-    },
-    onPointerMove: (e: PointerEvent) => drag && setDrag({ ...drag, y: e.clientY }),
-    onPointerUp: (e: PointerEvent) => {
-      if (drag && from >= 0) player.moveQueued(drag.song, targetOf({ ...drag, y: e.clientY }));
-      setDrag(null);
-    },
-    onPointerCancel: () => setDrag(null),
-    onKeyDown: (e: KeyboardEvent) => {
-      const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
-      if (!step || e.ctrlKey || e.altKey || e.metaKey) return;
-      e.preventDefault(); // and not the volume
-      move(song, i + step);
-    },
-  });
 
   return (
     <section className="mb-5" aria-label="Queued songs">
@@ -152,33 +91,14 @@ function QueuedSongs({ onMenu, onEmptied }: { onMenu: OnMenu; onEmptied: () => v
       </div>
       <ol ref={list}>
         {queued.map((song, i) => {
-          const dragged = i === from;
-          // The songs between where it was and where it goes make room.
-          const shift = from < 0 || dragged ? 0 : i > from && i <= to ? -1 : i < from && i >= to ? 1 : 0;
-          const offset = dragged ? drag!.y - drag!.grabbed - (list.current!.getBoundingClientRect().top + i * height()) : shift * height();
+          const key = `${song.queued}`;
+          const { style, className } = order.rowProps(i);
           return (
-            <li
-              key={song.queued}
-              style={from >= 0 ? { transform: `translateY(${offset}px)` } : undefined}
-              className={clsx('relative', dragged ? 'z-10 rounded-md bg-raised shadow-lift' : from >= 0 && 'transition-transform')}
-            >
+            <li key={key} style={style} className={clsx('relative', className)}>
               <Song
                 song={song}
                 onMenu={onMenu}
-                before={
-                  // Only this part drags, so the page still scrolls by touch next to it.
-                  <button
-                    type="button"
-                    data-move={song.queued}
-                    aria-label={`Move ${song.title}`}
-                    aria-description="Drag, or use the up and down arrow keys"
-                    title="Drag, or use the arrow keys"
-                    className={clsx('-mx-1 flex h-10 w-7 shrink-0 touch-none items-center justify-center rounded text-muted hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent', dragged ? 'cursor-grabbing' : 'cursor-grab')}
-                    {...handle(song, i)}
-                  >
-                    <GripVertical className="h-4 w-4" aria-hidden />
-                  </button>
-                }
+                before={<MoveHandle title={song.title} dragged={order.dragged === key} {...order.handleProps(key, i)} />}
                 after={
                   <IconButton label={`Remove ${song.title} from the queue`} data-remove={song.queued} size="sm" onClick={() => remove(song, i)}>
                     <X className="h-4 w-4" />

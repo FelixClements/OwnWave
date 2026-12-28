@@ -1,6 +1,6 @@
 # 0012: Your music: personal playlists, saved releases and followed artists
 
-Status: accepted, 2026-12-27. Personal playlists are built on the server (issue #186, migration 043). Their pages (#187, #188), saved releases and followed artists (#189 to #191) follow.
+Status: accepted, 2026-12-27. Personal playlists are built on the server (issue #186, migration 043) and in the web player (issue #187). The Android app (#188), saved releases and followed artists (#189 to #191) follow.
 
 ## Context
 
@@ -75,6 +75,13 @@ change at the same time, while a library scan may be deleting its songs.
   stays, but there are fewer: no two states share both. So deleting a file need
   not write to the playlists it was on, which would make a scan wait for them.
   `updated_at` is only for changes by the user.
+- **The answer to a change also has the version just before it**
+  (`previous_version`), or the present one if nothing changed. A client that had
+  another version has missed something, even if it asked a moment ago. It is
+  worked out from the state after the change: one revision less, and the entries
+  after it without those it made and with those it removed. A scan can delete
+  entries while a change is on its way, and then the two differ, as they should.
+  Read at the start of the change, the version before would hide that.
 - **Reading** is by page, up to 200 songs by offset, like the other lists.
   Playlist and page come from one moment, so their version belongs to the page.
 - **Undo.** An addition answers with the new entries, which can be removed. A
@@ -88,6 +95,54 @@ On a copy of the live library (9527 files), with 300 playlists of 100 songs and
 one of 10,000, the list of all of them takes 15 ms. Of the long one, a page
 takes 20 to 23 ms, all pages one after another 1.1 s, a move 15 to 19 ms, and a
 move that numbers all entries again about 150 ms. Search takes 10 to 20 ms more.
+
+## How the web player does it
+
+- **One place changes a playlist**: `PlaylistChanges`, one for each playlist, in
+  the shell of the app. So a change, and its undo, goes on when the user leaves
+  the page. It ends when the user signs out.
+- **Everything asked about one playlist takes turns**, reads too. What shows is
+  the last answer of the server with the waiting changes on top. So a late answer
+  or two quick moves never make a song jump back. Moves of one song that still
+  wait become one.
+- **Before the first change of a burst the version is compared**, with a page of
+  one entry. If another device changed the playlist, it is read again and the
+  change is made to what is there now.
+- **Each answer is compared too.** If its `previous_version` is not the version
+  that was loaded, another device or a scan came in between, and the songs that
+  are loaded are not those of the new version. So the loaded part is read again
+  before the next change is sent, with the waiting changes still showing on top.
+  In an addition of several parts, each part has to follow on the one before.
+  If that reading fails, the client remembers that it is behind, and reads
+  before the next page or change. Without the field, from an older server, only
+  the check before a burst is left.
+- **A refused change is taken back, and a message says why.** After a refusal the
+  version is compared too: a move that lost its neighbour shows what is there
+  now, and a change without an answer (a 502, no network) may have been made.
+  A 503 or no answer also takes back the changes that waited behind it: they
+  were made to an order that never was. Trying again is left to the user.
+- **A move and a removal show at once.** A song that is added shows when the
+  server has answered, because it alone knows what is on the playlist already
+  and what has left the library. Undo of a removal, and "Add again", do show at
+  once.
+- **Long playlists** are read in pages of 200 while the user scrolls or drags,
+  and only the rows near the screen are drawn. When the version of a page is
+  another one than that of the pages before, reading starts again, at most three
+  times. A song can only be moved to where the page is loaded; dragging to the
+  edge scrolls and loads on.
+- **"Add to playlist"** asks for the list of playlists and nothing about each.
+  The answer to the addition says what was on it already. If that is everything,
+  the same window asks whether to add again. If it is a part of a release, the
+  rest is added and a message gives both numbers.
+- **A new playlist whose songs could not be added stays**, empty and first in the
+  window, so that trying again does not make a second one.
+- **Undo is in the message**, for 10 seconds, longer while the pointer or the focus
+  is on it, and with the key U from anywhere. It works once. If it fails, the
+  message says so and offers to try again when that can help. Undo of an addition
+  to a new playlist removes the songs and keeps the playlist.
+- **The two kinds** have their own section on the Playlists page: "Your playlists"
+  and "From Spotify". Pages, cards and the top result of a search say "Your
+  playlist" or "Spotify playlist".
 
 ## Considered options
 

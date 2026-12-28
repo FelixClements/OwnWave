@@ -1,4 +1,4 @@
-import type { Artist, ArtistPage, QueueTrack, ReleasePage, Station, Track } from '@/api/types';
+import type { Artist, ArtistPage, PersonalPlaylist, QueueTrack, ReleasePage, Station, Track } from '@/api/types';
 import { discsOf } from '@/lib/discs';
 import type { PlayedFrom } from './listens';
 
@@ -15,6 +15,7 @@ export type Source = PlayedFrom & {
 export const stationSource = (s: Pick<Station, 'id' | 'name'>): Source => ({ type: 'station', id: s.id, name: s.name, href: `/station/${s.id}` });
 export const artistSource = (a: Pick<Artist, 'id' | 'name'>): Source => ({ type: 'artist', id: a.id, name: a.name, href: `/artist/${a.id}` });
 export const releaseSource = (r: Pick<ReleasePage, 'id' | 'title'>): Source => ({ type: 'release', id: r.id, name: r.title, href: `/release/${r.id}` });
+export const personalPlaylistSource = (p: Pick<PersonalPlaylist, 'id' | 'name'>): Source => ({ type: 'personal_playlist', id: p.id, name: p.name, href: `/personal-playlist/${p.id}` });
 
 /** A song in the player, and what it is played from: queued songs come from anywhere. */
 export type PlayerSong = Track &

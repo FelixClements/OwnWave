@@ -14,6 +14,7 @@ import { InvitePage } from '@/pages/Invite';
 import { LibraryPage } from '@/pages/Library';
 import { LoginPage } from '@/pages/Login';
 import { NotFoundPage } from '@/pages/NotFound';
+import { PersonalPlaylistPage } from '@/pages/PersonalPlaylist';
 import { PlaylistPage } from '@/pages/Playlist';
 import { PlaylistsPage } from '@/pages/Playlists';
 import { ReleasePage } from '@/pages/Release';
@@ -75,6 +76,7 @@ function SignedInApp() {
           <Route path="genre/:id" element={<GenrePage />} />
           <Route path="playlists" element={<PlaylistsPage />} />
           <Route path="playlist/:id" element={<PlaylistPage />} />
+          <Route path="personal-playlist/:id" element={<PersonalPlaylistPage />} />
           <Route path="library" element={<LibraryPage />} />
           <Route
             path="admin"

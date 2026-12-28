@@ -1,7 +1,8 @@
-import type { Artist, ReleaseHit } from '@/api/types';
+import type { Artist, PersonalPlaylist, ReleaseHit } from '@/api/types';
 import { plural } from '@/lib/format';
+import { unreadPlaylist } from '@/lib/queries';
 import type { SongList } from '@/player/source';
-import { Card, artistCover, releaseCover } from './media';
+import { Card, artistCover, personalPlaylistCover, releaseCover } from './media';
 import { useListPlay } from './songs';
 import { Art } from './ui';
 
@@ -28,6 +29,20 @@ export function ReleaseCard({ release, songs }: { release: ReleaseHit; songs: So
       subtitle={releaseSubtitle(release)}
       playLabel={`Play ${release.title}`}
       {...useListPlay(songs)}
+    />
+  );
+}
+
+/** One of the user's own playlists. Without a version, as search gives it, it has no cover yet. */
+export function PersonalPlaylistCard({ playlist }: { playlist: Pick<PersonalPlaylist, 'id' | 'name' | 'song_count'> & { version?: string } }) {
+  return (
+    <Card
+      to={`/personal-playlist/${playlist.id}`}
+      art={<Art src={personalPlaylistCover(playlist)} name={playlist.name} className="aspect-square w-full shadow-lift" />}
+      title={playlist.name}
+      subtitle={`Your playlist · ${plural(playlist.song_count, 'song')}`}
+      playLabel={`Play ${playlist.name}`}
+      {...useListPlay(unreadPlaylist(playlist))}
     />
   );
 }

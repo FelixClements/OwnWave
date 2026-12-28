@@ -28,6 +28,9 @@ and an end.
 8. **After its last song a list goes back to its first song and waits there,
    paused.** Play starts the list again. A shuffled list goes back to the first
    song of its shuffled order, a search result to itself.
+   That is for the play button of the player. **Play on a page starts what the
+   page shows now**, because the list may have more songs than when it was
+   started. The Android app follows with issue #188.
 9. **Shuffle takes the whole list**, also the part the page has not loaded. It
    reads the list first, page by page, and then starts.
 10. **A list leaves out banned songs, unless the user picks one.** The picked
@@ -92,8 +95,8 @@ and an end.
 
 ## How the web player does it
 
-- **Listens** say what they were played from: `station`, `artist`, `playlist`
-  and `release` with an id, `liked`, `library` and `search` without. Recently played counts
+- **Listens** say what they were played from: `station`, `artist`, `playlist`,
+  `personal_playlist` and `release` with an id, `liked`, `library` and `search` without. Recently played counts
   as `library`, because the API names no value for it. The history gets a
   station only from a station's songs.
 - **Pages.** The queue asks for the next page, up to 200 songs, when 2 songs are
@@ -207,4 +210,13 @@ a screen and can be killed at any time.
 - Songs that are added to a list while it plays are only heard if they come
   after the part that is loaded.
 - Releases (issue #182) are a list like the others: in the order of their page,
-  disc by disc. Personal playlists (issue #187) need no new rules either.
+  disc by disc.
+- Personal playlists (issue #187) are a list too, but one that the user changes
+  while it plays. **What plays keeps the order it was started with**: a song that
+  is moved, added or removed on the page is not moved, added or removed in the
+  player. While the list plays or is paused part-way, Play goes on with it.
+  Shuffle, or a press on another song, starts what the page shows.
+  The part that is not loaded yet is read by position when it is its turn.
+  Changes there are heard. A song may be missed then, but no entry plays twice.
+  If the playlist is deleted, the list ends after the songs that are loaded, and
+  no message says so.

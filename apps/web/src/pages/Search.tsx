@@ -3,18 +3,18 @@ import { Link, useSearchParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { useQueryClient } from '@tanstack/react-query';
 import { Clock, Search as SearchIcon, X } from 'lucide-react';
-import type { SearchHit, User } from '@/api/types';
+import type { PersonalPlaylistHit, SearchHit, User } from '@/api/types';
 import { useAuth } from '@/lib/auth';
 import { nameColor, rgb } from '@/lib/color';
 import { useDebounced, useSearchText } from '@/lib/debounce';
 import { plural } from '@/lib/format';
-import { keys, useBrowse, useSearch, useStationSearch, useUnreadLists } from '@/lib/queries';
+import { keys, unreadPlaylist, useBrowse, usePersonalPlaylists, useSearch, useStationSearch, useUnreadLists } from '@/lib/queries';
 import { forgetSearch, forgetSearches, recentSearches, rememberSearch } from '@/lib/recent-searches';
 import { topResult, type TopResult } from '@/lib/search';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
-import { stationSource, type ListSong, type SongList } from '@/player/source';
-import { ArtistCard, ReleaseCard, releaseSubtitle } from '@/components/cards';
-import { ArtistLinks, Card, CardGrid, ReleaseLink, Section, artistCover, releaseCover, stationCover } from '@/components/media';
+import { personalPlaylistSource, stationSource, type ListSong, type SongList } from '@/player/source';
+import { ArtistCard, PersonalPlaylistCard, ReleaseCard, releaseSubtitle } from '@/components/cards';
+import { ArtistLinks, Card, CardGrid, ReleaseLink, Section, artistCover, personalPlaylistCover, releaseCover, stationCover } from '@/components/media';
 import { BannedMark, SongArt, SongRow, useListPlay, useSongList, type RowState } from '@/components/songs';
 import { Art, Button, Chip, Empty, ErrorText, IconButton, PlayButton, Spinner } from '@/components/ui';
 
@@ -27,10 +27,11 @@ const REASONS: Record<string, string> = {
 
 /** The kinds of results, as `?type=` has them and in the order they show. */
 const KINDS = [
-  { id: 'stations', label: 'Stations' },
-  { id: 'songs', label: 'Songs' },
-  { id: 'artists', label: 'Artists' },
-  { id: 'releases', label: 'Releases' },
+  { id: 'stations', label: 'Stations', one: 'station' },
+  { id: 'songs', label: 'Songs', one: 'song' },
+  { id: 'playlists', label: 'Your playlists', one: 'playlist' },
+  { id: 'artists', label: 'Artists', one: 'artist' },
+  { id: 'releases', label: 'Releases', one: 'release' },
 ] as const;
 type Kind = (typeof KINDS)[number]['id'];
 
@@ -256,6 +257,20 @@ function TopArtist({ artist, songs }: { artist: Extract<TopResult, { kind: 'arti
   );
 }
 
+function TopPlaylist({ playlist }: { playlist: Found }) {
+  return (
+    <TopCard
+      to={`/personal-playlist/${playlist.id}`}
+      art={<Art src={personalPlaylistCover(playlist)} name={playlist.name} className={TOP_ART} />}
+      title={playlist.name}
+      kind="Your playlist"
+      about={plural(playlist.song_count, 'song')}
+      playLabel={`Play ${playlist.name}`}
+      {...useListPlay(unreadPlaylist(playlist))}
+    />
+  );
+}
+
 function TopRelease({ release, songs }: { release: Extract<TopResult, { kind: 'release' }>['release']; songs: SongList }) {
   return (
     <TopCard
@@ -296,6 +311,16 @@ function TopSong({ song, ...state }: RowState & { song: ListSong }) {
   );
 }
 
+/** A playlist of the user that was found, with the version that its cover needs. */
+type Found = PersonalPlaylistHit & { version?: string };
+const NONE: PersonalPlaylistHit[] = [];
+
+/** The search does not say which version of a playlist it found. The list of them does. */
+function useVersions(hits: readonly PersonalPlaylistHit[]): Found[] {
+  const { data } = usePersonalPlaylists({ enabled: hits.length > 0 });
+  return hits.map((hit) => ({ ...hit, version: data?.find((p) => p.id === hit.id)?.version }));
+}
+
 /** Stands where results will be, with their size, so that nothing moves when they come. */
 const Placeholder = ({ className }: { className: string }) => <div aria-hidden className={clsx('animate-pulse rounded-lg bg-card', className)} />;
 const placeholders = (className: string) => Array.from({ length: FEW }, (_, i) => <Placeholder key={i} className={className} />);
@@ -332,6 +357,7 @@ function Results({ query, kind, onUsed }: { query: string; kind: Kind | null; on
   const found = fromLibrary.waits ? undefined : librarySearch.data;
   const stations = (fromStations.waits ? undefined : stationSearch.data?.results) ?? [];
   const { artists = [], releases = [] } = found ?? {};
+  const playlists = useVersions(found?.personal_playlists ?? NONE);
   const tracks = found?.tracks;
   const list = useMemo<SongList & { songs: ListSong[] }>(
     () => ({
@@ -346,12 +372,13 @@ function Results({ query, kind, onUsed }: { query: string; kind: Kind | null; on
 
   // The best of all, so it waits for both. A request that failed has nothing to add.
   const ready = !fromStations.waits && !fromLibrary.waits;
-  const top = ready ? topResult({ text: query, searched: stationSearch.data?.query, stations, artists, releases, songs, banned: player.banned }) : null;
+  const top = ready ? topResult({ text: query, searched: stationSearch.data?.query, stations, playlists, artists, releases, songs, banned: player.banned }) : null;
+  const topPlaylist = top?.kind === 'playlist' ? playlists.find((p) => p.id === top.playlist.id) : undefined;
   const topSong = top?.kind === 'song' ? songs.find((s) => s.id === top.song.id) : undefined;
 
-  const counts: Record<Kind, number> = { stations: stations.length, songs: songs.length, artists: artists.length, releases: releases.length };
+  const counts: Record<Kind, number> = { stations: stations.length, songs: songs.length, playlists: playlists.length, artists: artists.length, releases: releases.length };
   const shown = KINDS.filter((k) => !kind || k.id === kind);
-  const summary = shown.filter((k) => counts[k.id]).map((k) => plural(counts[k.id], k.label.toLowerCase().slice(0, -1)));
+  const summary = shown.filter((k) => counts[k.id]).map((k) => plural(counts[k.id], k.one));
   const said = useDebounced(ready ? `${summary.join(', ') || 'No results'} for “${query}”` : '', SAID_AFTER_MS);
 
   const nothing = ready && !fromStations.failed && !fromLibrary.failed && !Object.values(counts).some(Boolean);
@@ -360,6 +387,7 @@ function Results({ query, kind, onUsed }: { query: string; kind: Kind | null; on
     !!failed &&
     (failed === list.source.href ||
       stations.some((h) => stationSource({ id: h.station_id ?? '', name: h.title }).href === failed) ||
+      playlists.some((p) => personalPlaylistSource(p).href === failed) ||
       artists.some((a) => `/artist/${a.id}` === failed) ||
       releases.some((r) => `/release/${r.id}` === failed));
 
@@ -369,6 +397,13 @@ function Results({ query, kind, onUsed }: { query: string; kind: Kind | null; on
         <Hit key={t.key} song={t} banned={player.banned(t)} {...rowOf(t.key)} />
       ))}
     </ul>
+  );
+  const playlistCards = (n: number) => (
+    <CardGrid>
+      {playlists.slice(0, n).map((p) => (
+        <PersonalPlaylistCard key={p.id} playlist={p} />
+      ))}
+    </CardGrid>
   );
   const artistCards = (n: number) => (
     <CardGrid>
@@ -409,12 +444,13 @@ function Results({ query, kind, onUsed }: { query: string; kind: Kind | null; on
               part={kind === 'stations' ? fromStations : fromLibrary}
               what={kind === 'stations' ? 'stations' : LIBRARY}
               loading={kind === 'songs' ? songPlaces : cardPlaces}
-              none={<Empty title={`No ${kind} match “${query}”`} />}
+              none={<Empty title={kind === 'playlists' ? `No playlist of yours matches “${query}”` : `No ${kind} match “${query}”`} />}
             />
           ) : kind === 'songs' ? (
             songRows(songs)
           ) : (
             <div data-results>
+              {kind === 'playlists' && playlistCards(playlists.length)}
               {kind === 'artists' && artistCards(artists.length)}
               {kind === 'releases' && releaseCards(releases.length)}
               {kind === 'stations' && (
@@ -436,6 +472,8 @@ function Results({ query, kind, onUsed }: { query: string; kind: Kind | null; on
                   <Placeholder className={TOP_HEIGHT} />
                 ) : top?.kind === 'station' ? (
                   <TopStation hit={top.hit} />
+                ) : topPlaylist ? (
+                  <TopPlaylist playlist={topPlaylist} />
                 ) : top?.kind === 'artist' ? (
                   <TopArtist artist={top.artist} songs={artistSongs(top.artist)} />
                 ) : top?.kind === 'release' ? (
@@ -465,6 +503,11 @@ function Results({ query, kind, onUsed }: { query: string; kind: Kind | null; on
           <Section title="Songs">
             {songs.length > 0 ? songRows(songs.slice(0, FEW)) : <Instead part={fromLibrary} what={LIBRARY} loading={songPlaces} none={no('songs')} />}
           </Section>
+          {playlists.length > 0 && (
+            <Section title="Your playlists">
+              <div data-results>{playlistCards(FEW)}</div>
+            </Section>
+          )}
           {artists.length > 0 && (
             <Section title="Artists">
               <div data-results>{artistCards(FEW)}</div>
@@ -512,7 +555,7 @@ export function SearchPage() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Stations, songs, artists, releases"
+            placeholder="Stations, songs, playlists, artists"
             aria-label="Search"
             className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-faint"
           />

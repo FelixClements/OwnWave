@@ -265,7 +265,7 @@ describe('releases', () => {
       expect(screen.queryByRole('menuitem', { name: 'Go to release' })).not.toBeInTheDocument();
       await user.keyboard('{Escape}');
       await press('More for Title t0');
-      expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Play next', 'Add to queue', 'Go to artist', 'Go to release', 'Like', 'Never play']);
+      expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Play next', 'Add to queue', 'Add to playlist', 'Go to artist', 'Go to release', 'Like', 'Never play']);
       await user.click(screen.getByRole('menuitem', { name: 'Go to release' }));
       expect(await screen.findByRole('heading', { level: 1, name: 'First' })).toBeInTheDocument();
     });

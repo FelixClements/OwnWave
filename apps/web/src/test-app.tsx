@@ -10,7 +10,7 @@ import { AppRoutes } from './App';
 
 export type Handler = (body: unknown, url: URL) => unknown;
 
-/** A fake OwnWave API: "METHOD /path" -> handler (status 401 via a thrown number). */
+/** A fake OwnWave API: "METHOD /path" -> handler (status 401 via a thrown number, or a status with what the server says). */
 export function fakeApi(routes: Record<string, Handler>) {
   const calls: { method: string; path: string; search: string; body: unknown }[] = [];
   vi.stubGlobal(
@@ -27,16 +27,18 @@ export function fakeApi(routes: Record<string, Handler>) {
       try {
         const data = await handler(body, url);
         return data === undefined ? new Response(null, { status: 204 }) : Response.json(data);
-      } catch (status) {
-        return new Response('unauthorized', { status: status as number });
+      } catch (e) {
+        const { status, text } = typeof e === 'number' ? { status: e, text: 'unauthorized' } : (e as { status: number; text: string });
+        return new Response(text, { status });
       }
     }),
   );
   return calls;
 }
 
-export function renderAt(path: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** `staleTime`: how long answers count as fresh. The app has 30 seconds. */
+export function renderAt(path: string, staleTime = 0) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
   return render(
     <QueryClientProvider client={qc}>
       <AuthProvider>
@@ -79,6 +81,7 @@ export const signedIn = (extra: Record<string, Handler> = {}) =>
     'GET /api/me': () => admin,
     'GET /api/stations': () => ({ stations: [station] }),
     'GET /api/playlists': () => ({ playlists: [playlist] }),
+    'GET /api/personal-playlists': () => ({ playlists: [] }),
     'GET /api/genres': () => genres,
     'GET /api/browse': () => ({ id: 'recent', title: 'Recently played', items: [] }),
     'GET /api/admin/station-suggestions': () => ({ suggestions: [], min_tracks: 25 }),

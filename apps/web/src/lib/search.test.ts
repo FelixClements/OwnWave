@@ -6,10 +6,11 @@ const hit = (title: string, reason: SearchHit['reason'] = 'station', subtitle = 
 const song = (title: string, match_rank?: number) => ({ id: title, title, match_rank });
 const artist = (name: string, match_rank?: number) => ({ id: name, name, match_rank });
 const release = (title: string, match_rank: number) => ({ id: title, title, song_count: 3, match_rank });
+const playlist = (name: string, match_rank: number) => ({ id: name, name, song_count: 3, match_rank });
 const nothing: Found = { text: 'x', stations: [], artists: [], releases: [], songs: [], banned: () => false };
 const top = (found: Partial<Found>) => {
   const t = topResult({ ...nothing, ...found });
-  return t && [t.kind, t.kind === 'station' ? t.hit.title : t.kind === 'artist' ? t.artist.name : t.kind === 'release' ? t.release.title : t.song.title];
+  return t && [t.kind, t.kind === 'station' ? t.hit.title : t.kind === 'playlist' ? t.playlist.name : t.kind === 'artist' ? t.artist.name : t.kind === 'release' ? t.release.title : t.song.title];
 };
 
 describe('how well a station matches, on the scale of the API', () => {
@@ -52,6 +53,13 @@ describe('the top result', () => {
     expect(top({ ...all, stations: [] })?.[0]).toBe('artist');
     expect(top({ ...all, stations: [], artists: [] })?.[0]).toBe('release');
     expect(top({ ...all, stations: [], artists: [], releases: [] })?.[0]).toBe('song');
+  });
+
+  it('is a playlist of the user before an artist, but after a station', () => {
+    const all = { text: 'deep', stations: [hit('Deep')], playlists: [playlist('Deep', 0)], artists: [artist('Deep', 0)] };
+    expect(top(all)?.[0]).toBe('station');
+    expect(top({ ...all, stations: [] })).toEqual(['playlist', 'Deep']);
+    expect(top({ ...all, stations: [], playlists: [playlist('Deep Night', 1)] })?.[0]).toBe('artist');
   });
 
   it('is never a typo match when something matches as typed', () => {

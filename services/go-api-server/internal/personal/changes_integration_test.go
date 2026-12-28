@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -146,7 +148,24 @@ func TestChangesAtOnce(t *testing.T) {
 			want[e.ID] = e.Track.ID
 		}
 	}
+	// Another device can remove an entry before the one that added it notes that.
+	removed := map[string]bool{}
 	versions := map[string]bool{}
+	var known atomic.Int32
+	// As a client does it: one that had the version before the change, and makes
+	// the change to what it had, has what the server has.
+	follows := func(id string, had Playlist, entries []string, now Playlist, change func([]string) []string) {
+		if now.PreviousVersion != had.Version {
+			return
+		}
+		p, after, err := f.s.Get(f.ctx, f.user, id, MaxSongs, 0)
+		assert.NoError(t, err)
+		if p.Version != now.Version { // changed again meanwhile
+			return
+		}
+		known.Add(1)
+		assert.Equal(t, idsOf(after), change(entries))
+	}
 	changedTo := func(p Playlist) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -186,7 +205,7 @@ func TestChangesAtOnce(t *testing.T) {
 	together(devices, func(int) {
 		for range changes {
 			id := lists[rand.IntN(2)]
-			_, entries, err := f.s.Get(f.ctx, f.user, id, MaxSongs, 0)
+			had, entries, err := f.s.Get(f.ctx, f.user, id, MaxSongs, 0)
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -207,6 +226,13 @@ func TestChangesAtOnce(t *testing.T) {
 				if len(r.Added) > 0 {
 					changedTo(r.Playlist)
 				}
+				follows(id, had, idsOf(entries), r.Playlist, func(ids []string) []string {
+					var added []string
+					for _, a := range r.Added {
+						added = append(added, a.ID)
+					}
+					return slices.Insert(ids, placeIn(ids, place), added...)
+				})
 				mu.Lock()
 				for _, a := range r.Added {
 					want[a.ID] = a.TrackID
@@ -219,9 +245,12 @@ func TestChangesAtOnce(t *testing.T) {
 				if len(r.Removed) > 0 {
 					changedTo(r.Playlist)
 				}
+				follows(id, had, idsOf(entries), r.Playlist, func(all []string) []string {
+					return slices.DeleteFunc(all, func(e string) bool { return slices.Contains(ids, e) })
+				})
 				mu.Lock()
 				for _, e := range ids {
-					delete(want, e)
+					removed[e] = true
 				}
 				mu.Unlock()
 			default:
@@ -229,15 +258,21 @@ func TestChangesAtOnce(t *testing.T) {
 				if place.After == entry {
 					continue
 				}
-				_, err := f.s.Move(f.ctx, f.user, id, entry, place)
-				if !errors.Is(err, ErrStale) && !errors.Is(err, ErrEntryNotFound) {
-					assert.NoError(t, err)
+				p, err := f.s.Move(f.ctx, f.user, id, entry, place)
+				if errors.Is(err, ErrStale) || errors.Is(err, ErrEntryNotFound) {
+					continue
 				}
+				assert.NoError(t, err)
+				follows(id, had, idsOf(entries), p, func(ids []string) []string {
+					ids = slices.DeleteFunc(ids, func(e string) bool { return e == entry })
+					return slices.Insert(ids, placeIn(ids, place), entry)
+				})
 			}
 		}
 	})
 	close(stop)
 	scan.Wait()
+	require.NotZero(t, known.Load())
 
 	left := map[string]string{}
 	for _, id := range lists {
@@ -246,12 +281,141 @@ func TestChangesAtOnce(t *testing.T) {
 		}
 	}
 	for entry, track := range want {
-		if gone[track] {
+		if gone[track] || removed[entry] {
 			delete(want, entry)
 		}
 	}
 	require.Equal(t, want, left)
 	require.Equal(t, "0", f.one(`SELECT COUNT(*)::text FROM (SELECT 1 FROM personal_playlist_entries GROUP BY playlist_id, position HAVING COUNT(*) > 1) x`))
+}
+
+func idsOf(entries []Entry) []string {
+	ids := make([]string, len(entries))
+	for i, e := range entries {
+		ids[i] = e.ID
+	}
+	return ids
+}
+
+// placeIn is the index of a place in a list of entries.
+func placeIn(ids []string, at Place) int {
+	if at.First {
+		return 0
+	}
+	return slices.Index(ids, at.After) + 1
+}
+
+// Every answer to a change says which version the playlist had just before
+// it, so that a client notices what happened since it last read it.
+func TestPreviousVersion(t *testing.T) {
+	f := newFixture(t)
+	songs := f.tracks(6)
+	id := f.list(songs[:3]...)
+	version := func() string {
+		p, _, err := f.s.Get(f.ctx, f.user, id, 1, 0)
+		require.NoError(t, err)
+		require.Empty(t, p.PreviousVersion, "only an answer to a change has it")
+		return p.Version
+	}
+	add := func(req AddRequest) func() (Playlist, error) {
+		return func() (Playlist, error) { r, err := f.s.Add(f.ctx, f.user, id, req); return r.Playlist, err }
+	}
+	remove := func(ids ...string) func() (Playlist, error) {
+		return func() (Playlist, error) { r, err := f.s.Remove(f.ctx, f.user, id, ids); return r.Playlist, err }
+	}
+	move := func(entry string, to Place) func() (Playlist, error) {
+		return func() (Playlist, error) { return f.s.Move(f.ctx, f.user, id, entry, to) }
+	}
+	e := idsOf(f.all(id))
+	for _, c := range []struct {
+		name    string
+		same    bool
+		request func() (Playlist, error)
+	}{
+		{"add two", false, add(AddRequest{TrackIDs: songs[3:5]})},
+		{"add one that is there and one that is not", false, add(AddRequest{TrackIDs: []string{songs[0], songs[5]}})},
+		{"add what is there", true, add(AddRequest{TrackIDs: songs[:2]})},
+		{"add what is there again", false, add(AddRequest{TrackIDs: songs[:2], AllowDuplicates: true})},
+		{"move", false, move(e[0], Place{After: e[2]})},
+		{"move to where it is", true, move(e[0], Place{After: e[2]})},
+		{"remove two", false, remove(e[0], e[1])},
+		{"remove one that is there and two that are not", false, remove(e[0], e[1], e[2])},
+		{"remove what is gone", true, remove(e[0])},
+		{"rename", true, func() (Playlist, error) { return f.s.Rename(f.ctx, f.user, id, "Other") }},
+	} {
+		before := version()
+		p, err := c.request()
+		require.NoError(t, err, c.name)
+		require.Equal(t, before, p.PreviousVersion, c.name)
+		require.Equal(t, version(), p.Version, c.name)
+		require.Equal(t, c.same, p.Version == p.PreviousVersion, c.name)
+	}
+
+	// A file that left the library since the client read the playlist.
+	before := version()
+	_, err := f.pool.Exec(f.ctx, `DELETE FROM tracks WHERE id = $1::uuid`, songs[3])
+	require.NoError(t, err)
+	p, err := f.s.Rename(f.ctx, f.user, id, "List")
+	require.NoError(t, err)
+	require.NotEqual(t, before, p.PreviousVersion)
+	require.Equal(t, p.Version, p.PreviousVersion)
+}
+
+// A scan does not wait for a change, so a file can also go while one is on
+// its way. The client has not heard of that either.
+func TestPreviousVersionWithADeletionDuringTheChange(t *testing.T) {
+	for name, change := range map[string]func(f *fixture, id string, entries []string) (Playlist, error){
+		"add": func(f *fixture, id string, _ []string) (Playlist, error) {
+			r, err := f.s.Add(f.ctx, f.user, id, AddRequest{TrackIDs: f.tracks(1)})
+			return r.Playlist, err
+		},
+		"remove": func(f *fixture, id string, e []string) (Playlist, error) {
+			r, err := f.s.Remove(f.ctx, f.user, id, e[:1])
+			return r.Playlist, err
+		},
+		"move": func(f *fixture, id string, e []string) (Playlist, error) {
+			return f.s.Move(f.ctx, f.user, id, e[1], Place{First: true})
+		},
+		"rename": func(f *fixture, id string, _ []string) (Playlist, error) {
+			return f.s.Rename(f.ctx, f.user, id, "Other")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			songs := f.tracks(3)
+			id := f.list(songs...)
+			read, entries, err := f.s.Get(f.ctx, f.user, id, 10, 0)
+			require.NoError(t, err)
+			// The change stops at the end, before it looks at what it has done.
+			_, err = f.pool.Exec(f.ctx, `
+				CREATE FUNCTION stop_here() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(187); RETURN NEW; END $$;
+				CREATE TRIGGER stop_here BEFORE UPDATE ON personal_playlists FOR EACH ROW EXECUTE FUNCTION stop_here()`)
+			require.NoError(t, err)
+			hold, err := f.pool.Begin(f.ctx)
+			require.NoError(t, err)
+			defer hold.Rollback(f.ctx)
+			_, err = hold.Exec(f.ctx, `SELECT pg_advisory_xact_lock(187)`)
+			require.NoError(t, err)
+			type answer struct {
+				p   Playlist
+				err error
+			}
+			done := make(chan answer)
+			go func() { p, err := change(f, id, idsOf(entries)); done <- answer{p, err} }()
+			require.Eventually(t, func() bool {
+				return f.one(`SELECT COUNT(*)::text FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`) == "1"
+			}, 5*time.Second, 5*time.Millisecond)
+			_, err = f.pool.Exec(f.ctx, `DELETE FROM tracks WHERE id = $1::uuid`, songs[2])
+			require.NoError(t, err)
+			require.NoError(t, hold.Rollback(f.ctx))
+			got := <-done
+			require.NoError(t, got.err)
+			require.NotEqual(t, read.Version, got.p.PreviousVersion)
+			now, _, err := f.s.Get(f.ctx, f.user, id, 1, 0)
+			require.NoError(t, err)
+			require.Equal(t, now.Version, got.p.Version)
+		})
+	}
 }
 
 // Two devices move entries between the same two others, so that the entries

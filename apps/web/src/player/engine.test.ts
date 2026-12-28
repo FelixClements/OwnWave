@@ -370,6 +370,41 @@ describe('PlayerEngine', () => {
       expect(events.onNeedMore).not.toHaveBeenCalled();
     });
 
+    it('is over while it waits at its first song after the end, and at no other time', () => {
+      const { engine } = setup();
+      engine.load(tracks('1', '2'), 0, false, { more: false });
+      expect(engine.over).toBe(false); // it has not played yet
+      const end = () => {
+        engine.play();
+        engine.next();
+        expect(engine.over).toBe(false);
+        engine.next();
+        expect(engine.over).toBe(true);
+      };
+      end();
+      const { engine: later } = setup();
+      later.restore(engine.state);
+      expect(later.over).toBe(true);
+      engine.next(); // the second song, paused
+      expect(engine.over).toBe(false);
+      engine.previous();
+      expect(engine.over).toBe(true);
+      end();
+      engine.seek(50);
+      expect(engine.over).toBe(false);
+      engine.seek(0);
+      engine.play();
+      engine.pause();
+      expect(engine.over).toBe(false); // it has started again
+      end();
+      engine.enqueue(tracks('q'));
+      expect(engine.over).toBe(true);
+      engine.next();
+      expect(engine.over).toBe(false);
+      engine.load(tracks('3'), 0, false, { more: false });
+      expect(engine.over).toBe(false);
+    });
+
     it.each(['ended', 'next'])('stops after its last song (%s), ready to start again', (how) => {
       const { engine, events } = setup();
       engine.load(tracks('1', '2'), 1, true, { more: false });

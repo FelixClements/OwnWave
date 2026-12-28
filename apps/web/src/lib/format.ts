@@ -23,6 +23,9 @@ export function timeAgo(iso: string, now = Date.now()): string {
 
 export const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 
+/** A name in a sentence. One in a script that runs from right to left leaves the words around it in their place. */
+export const quoted = (name: string) => `“\u2068${name}\u2069”`;
+
 /** "Good morning" / "Good afternoon" / "Good evening". */
 export function greeting(date = new Date()): string {
   const h = date.getHours();

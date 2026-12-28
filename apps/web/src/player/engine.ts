@@ -62,6 +62,8 @@ export type EngineState<T> = {
   queued: readonly T[];
   position: number;
   list: { more: boolean } | null;
+  /** The list has ended and waits at its first track. */
+  over?: boolean;
 };
 
 /** Ask for more tracks when this many (or fewer) are left after the current one. */
@@ -114,6 +116,8 @@ export class PlayerEngine<T extends EngineTrack> {
   private startAt: number | null = null;
   /** The current track has only been shown, never played. */
   private untouched = false;
+  /** The list has ended, and nothing has played since. */
+  private finished = false;
   private wantPlaying = false;
   private sound = false;
   private readonly detach: (() => void)[] = [];
@@ -173,7 +177,7 @@ export class PlayerEngine<T extends EngineTrack> {
   }
   get state(): EngineState<T> {
     const { source, order, at, detour, position } = this;
-    return { source, order, at: Math.min(at, source.length - 1), detour, queued: this.ahead, position, list: this.list };
+    return { source, order, at: Math.min(at, source.length - 1), detour, queued: this.ahead, position, list: this.list, over: this.over };
   }
   get position(): number {
     return this.unloaded?.at ?? (this.active.currentTime || 0);
@@ -193,6 +197,10 @@ export class PlayerEngine<T extends EngineTrack> {
   /** Whether a list has played all that is here, and more of it is to come. */
   get waiting(): boolean {
     return !!this.list?.more && this.ranOut;
+  }
+  /** Whether a list has ended and waits at its first track, to start again. */
+  get over(): boolean {
+    return this.finished && this.at === 0 && !this.detour && this.position === 0;
   }
   private get ranOut(): boolean {
     return !this.detour && this.at >= this.source.length;
@@ -218,6 +226,7 @@ export class PlayerEngine<T extends EngineTrack> {
   load(tracks: T[], index = 0, autoplay = true, list: { more: boolean; shuffled?: boolean } | null = null) {
     this.stopFade();
     this.leave('replaced');
+    this.finished = false;
     // It was queued into an empty player and never had its turn.
     if (this.detour && this.untouched) this.ahead.unshift(this.detour);
     this.order = list?.shuffled ? [...tracks] : null;
@@ -246,6 +255,7 @@ export class PlayerEngine<T extends EngineTrack> {
     this.detour = state.detour;
     this.ahead = [...state.queued];
     this.past = [];
+    this.finished = !!state.over;
     this.show(state.position);
   }
 
@@ -426,6 +436,7 @@ export class PlayerEngine<T extends EngineTrack> {
     }
     if (!this.current) return;
     this.untouched = false;
+    this.finished = false;
     this.wantPlaying = true;
     const { unloaded } = this;
     if (unloaded) {
@@ -622,6 +633,7 @@ export class PlayerEngine<T extends EngineTrack> {
     this.newRound();
     const [first] = this.source;
     this.at = first ? 0 : -1;
+    this.finished = true;
     if (first) {
       this.begin(first, false);
     } else {

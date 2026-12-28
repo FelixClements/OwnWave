@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { showMessage } from '@/lib/message';
+import { pressMessage, showMessage } from '@/lib/message';
 import { getSettings, updateSettings } from '@/lib/settings';
 import { usePlayer } from '@/player/PlayerProvider';
 import { REPEAT_LABELS } from './player-ui';
@@ -17,6 +17,7 @@ const HELP: [string, string][] = [
   ['S', 'Shuffle on or off'],
   ['R', 'Repeat: off, all, one'],
   ['L', 'Like the playing song'],
+  ['U', 'Undo, while a message offers it'],
   ['?', 'Show these shortcuts'],
 ];
 
@@ -66,6 +67,7 @@ export function Shortcuts({ help, onHelp }: { help: boolean; onHelp: (open: bool
         showMessage(player.liked(player.track) ? 'Removed from liked songs' : 'Added to liked songs');
         player.like(player.track);
       },
+      u: pressMessage,
       '?': () => onHelp(true),
     };
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;

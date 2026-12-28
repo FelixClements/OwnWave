@@ -218,6 +218,7 @@ const PLAYING_FROM: Record<Source['type'], string> = {
   release: 'Playing from release',
   artist: 'Playing from artist',
   playlist: 'Playing from playlist',
+  personal_playlist: 'Playing from your playlist',
   liked: 'Playing from your library',
   library: 'Playing from your library',
   search: 'Playing from search',

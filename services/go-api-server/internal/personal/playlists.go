@@ -69,6 +69,12 @@ type Playlist struct {
 	LastUsedAt time.Time `json:"last_used_at"`
 	// Version differs whenever the entries or their order do.
 	Version string `json:"version"`
+	// PreviousVersion is only there in the answer to a change: the version just
+	// before it, or the present one when nothing changed. A client that had
+	// another one has missed something.
+	PreviousVersion string `json:"previous_version,omitempty"`
+
+	revision int64
 }
 
 // Entry is a song on a playlist.
@@ -107,9 +113,8 @@ func playlists(ctx context.Context, q interface {
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Playlist, error) {
 		var p Playlist
-		var revision int64
-		err := row.Scan(&p.ID, &p.Name, &p.SongCount, &p.DurationSeconds, &p.CreatedAt, &p.UpdatedAt, &p.LastUsedAt, &revision)
-		p.Version = versionOf(revision, p.SongCount)
+		err := row.Scan(&p.ID, &p.Name, &p.SongCount, &p.DurationSeconds, &p.CreatedAt, &p.UpdatedAt, &p.LastUsedAt, &p.revision)
+		p.Version = versionOf(p.revision, p.SongCount)
 		return p, err
 	})
 }
@@ -124,6 +129,13 @@ func playlist(ctx context.Context, tx pgx.Tx, userID, id string) (Playlist, erro
 		return Playlist{}, ErrNotFound
 	}
 	return found[0], nil
+}
+
+// unchanged is the answer to a change that left the entries as they were.
+func unchanged(ctx context.Context, tx pgx.Tx, userID, id string) (Playlist, error) {
+	p, err := playlist(ctx, tx, userID, id)
+	p.PreviousVersion = p.Version
+	return p, err
 }
 
 // List returns the user's playlists, the last used first.
@@ -233,7 +245,7 @@ func (s *Service) Rename(ctx context.Context, userID, id, name string) (p Playli
 		if _, err := tx.Exec(ctx, `UPDATE personal_playlists SET name = $2, updated_at = clock_timestamp() WHERE id = $1::uuid`, id, name); err != nil {
 			return err
 		}
-		p, err = playlist(ctx, tx, userID, id)
+		p, err = unchanged(ctx, tx, userID, id)
 		return err
 	})
 	return p, err
