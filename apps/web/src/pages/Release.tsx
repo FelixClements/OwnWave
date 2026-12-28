@@ -1,21 +1,22 @@
 import { Fragment, useMemo, type ReactNode } from 'react';
-import { useParams } from 'react-router-dom';
+import { Navigate, useParams } from 'react-router-dom';
 import { ListPlus } from 'lucide-react';
-import { ApiError } from '@/api/client';
 import type { ReleasePage as Release } from '@/api/types';
 import { discsOf } from '@/lib/discs';
 import { formatDuration, plural } from '@/lib/format';
-import { useRelease } from '@/lib/queries';
+import { isMissing, useMovedRelease, useRelease } from '@/lib/queries';
 import { usePlayer } from '@/player/PlayerProvider';
 import { releaseList } from '@/player/source';
 import { ArtistLinks, HeroBody, HeroHeader, releaseCover, useArtColor } from '@/components/media';
 import { useAddToPlaylist } from '@/components/personal-playlists';
 import { ListButtons, ListError, NumberedSong, useSongList } from '@/components/songs';
 import { Art, Button, Empty, Spinner } from '@/components/ui';
+import { SwitchButton, useSaved } from '@/components/your-music';
 
 function ReleaseView({ release }: { release: Release }) {
   const { banned } = usePlayer();
   const addToPlaylist = useAddToPlaylist();
+  const saved = useSaved(release);
   const color = useArtColor(releaseCover(release.id), release.title);
   const list = useMemo(() => releaseList(release), [release]);
   const discs = useMemo(() => discsOf(release.songs), [release]);
@@ -53,6 +54,7 @@ function ReleaseView({ release }: { release: Release }) {
           <>
             <div className="flex flex-wrap items-center gap-4 py-6">
               <ListButtons list={list} what={release.title} primary />
+              <SwitchButton on={saved.on} onPress={saved.press} label={`Save ${release.title}`} words={['Save', 'Saved']} />
               <Button aria-label={`Add ${release.title} to a playlist`} onClick={() => addToPlaylist({ name: release.title, songs: list.songs })}>
                 <ListPlus className="h-4 w-4" aria-hidden /> Add to playlist
               </Button>
@@ -95,10 +97,12 @@ function ReleaseView({ release }: { release: Release }) {
 export function ReleasePage() {
   const { id = '' } = useParams();
   const release = useRelease(id);
-  if (release.isLoading) return <Spinner />;
   // First: a release that a scan has removed can still be here from an earlier visit.
-  if (release.error instanceof ApiError && [400, 404].includes(release.error.status))
-    return <Empty title="Release not found">It is not in the library any more, or a scan has filed its songs anew. Search for it to find it again.</Empty>;
+  const gone = isMissing(release.error);
+  const moved = useMovedRelease(id, gone);
+  if (release.isLoading || moved.isLoading) return <Spinner />;
+  if (gone && moved.data) return <Navigate to={`/release/${moved.data}`} replace />;
+  if (gone) return <Empty title="Release not found">It is not in the library any more, or a scan has filed its songs anew. Search for it to find it again.</Empty>;
   if (release.data) return <ReleaseView key={id} release={release.data} />;
   return (
     <Empty title="Could not load this release" action={<Button onClick={() => void release.refetch()}>Try again</Button>}>

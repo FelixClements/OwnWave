@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ListMusic, Plus } from 'lucide-react';
 import type { Playlist } from '@/api/types';
 import { useAuth } from '@/lib/auth';
@@ -9,7 +9,7 @@ import { usePlayer } from '@/player/PlayerProvider';
 import { personalPlaylistSource } from '@/player/source';
 import { PersonalPlaylistCard } from '@/components/cards';
 import { CardGrid, Section, playlistCover } from '@/components/media';
-import { NameDialog, usePlaylistChanges } from '@/components/personal-playlists';
+import { NewPlaylistButton, NoPlaylists } from '@/components/personal-playlists';
 import { Art, Button, Empty, ErrorText, Input, Spinner } from '@/components/ui';
 
 export const matchPct = (p: Playlist) => (p.track_count ? Math.round((p.matched_count / p.track_count) * 100) : 0);
@@ -36,20 +36,10 @@ function PlaylistCard({ p }: { p: Playlist }) {
 /** The playlists of the user, which nobody else sees. */
 function YourPlaylists() {
   const list = usePersonalPlaylists();
-  const { create } = usePlaylistChanges();
   const { error } = usePlayer();
-  const [naming, setNaming] = useState(false);
-  const navigate = useNavigate();
   const playlists = list.data ?? [];
   return (
-    <Section
-      title="Your playlists"
-      action={
-        <Button onClick={() => setNaming(true)}>
-          <Plus className="h-4 w-4" aria-hidden /> New playlist
-        </Button>
-      }
-    >
+    <Section title="Your playlists" action={<NewPlaylistButton />}>
       <ErrorText error={playlists.some((p) => personalPlaylistSource(p).href === error?.href) ? error?.message : null} />
       {playlists.length > 0 ? (
         <CardGrid>
@@ -67,18 +57,7 @@ function YourPlaylists() {
           </Button>
         </div>
       ) : (
-        <Empty title="Make your first playlist">Choose “Add to playlist” in the menu of any song or on the page of a release. Only you see your playlists.</Empty>
-      )}
-      {naming && (
-        <NameDialog
-          title="New playlist"
-          submit="Make playlist"
-          onName={async (name) => {
-            const { id } = await create(name);
-            navigate(`/personal-playlist/${id}`);
-          }}
-          onClose={() => setNaming(false)}
-        />
+        <NoPlaylists />
       )}
     </Section>
   );

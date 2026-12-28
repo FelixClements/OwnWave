@@ -6,6 +6,7 @@ import type { CreditedArtist, PersonalPlaylist, Playlist, QueueTrack, Station, T
 import { FALLBACK, imageColor, nameColor, rgb, type Rgb } from '@/lib/color';
 import { formatDuration, plural } from '@/lib/format';
 import { useGenreNames } from '@/lib/queries';
+import { useCardWindow } from '@/lib/row-window';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
 import type { PlayerSong, Source } from '@/player/source';
 import { HOLDABLE, MenuButton, useMenuPress, useSongMenu, type MenuAnchor } from './song-menu';
@@ -69,7 +70,8 @@ export function useStationGenreLabel() {
 
 /**
  * Square card that opens its page wherever it is pressed, with a play button
- * of its own: under the pointer, or always on a touch screen.
+ * of its own: under the pointer, or always on a touch screen. Without
+ * `onPlay` there is nothing to play, and no button.
  */
 export function Card({
   to,
@@ -90,7 +92,7 @@ export function Card({
   playing: boolean;
   /** What the button plays, as in "Play Techno". */
   playLabel: string;
-  onPlay: () => void;
+  onPlay?: () => void;
 }) {
   return (
     <div className="group relative flex flex-col gap-3 rounded-lg bg-card/0 p-3 transition focus-within:bg-card hover:bg-card">
@@ -106,23 +108,27 @@ export function Card({
         >
           {title}
         </Link>
-        <div className="line-clamp-2 text-[13px] text-muted">{subtitle}</div>
+        <div data-about className="line-clamp-2 text-[13px] text-muted">
+          {subtitle}
+        </div>
       </div>
       {/* As high as the artwork, which is square. */}
-      <div className="pointer-events-none absolute inset-x-3 top-3 aspect-square">
-        <PlayButton
-          size="md"
-          playing={playing}
-          label={playing ? playLabel.replace(/^Play/, 'Pause') : playLabel}
-          onClick={onPlay}
-          className={clsx(
-            'pointer-events-auto absolute bottom-2 right-2 duration-200',
-            playing
-              ? 'translate-y-0 opacity-100'
-              : 'translate-y-2 opacity-0 focus-visible:translate-y-0 focus-visible:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100 group-hover:translate-y-0 group-hover:opacity-100 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-100',
-          )}
-        />
-      </div>
+      {onPlay && (
+        <div className="pointer-events-none absolute inset-x-3 top-3 aspect-square">
+          <PlayButton
+            size="md"
+            playing={playing}
+            label={playing ? playLabel.replace(/^Play/, 'Pause') : playLabel}
+            onClick={onPlay}
+            className={clsx(
+              'pointer-events-auto absolute bottom-2 right-2 duration-200',
+              playing
+                ? 'translate-y-0 opacity-100'
+                : 'translate-y-2 opacity-0 focus-visible:translate-y-0 focus-visible:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100 group-hover:translate-y-0 group-hover:opacity-100 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-100',
+            )}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -145,9 +151,41 @@ export function StationCard({ station, subtitle }: { station: Station; subtitle?
   );
 }
 
+const CARD_GRID = '-mx-3 grid grid-cols-2 gap-1 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6';
+
 /** Responsive grid of cards. */
 export function CardGrid({ children }: { children: ReactNode }) {
-  return <div className="-mx-3 grid grid-cols-2 gap-1 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">{children}</div>;
+  return <div className={CARD_GRID}>{children}</div>;
+}
+
+/** The same for a list that can have thousands. Only the cards near the screen are drawn, and so only their covers are loaded. */
+export function LongCardGrid<T extends { id: string }>({ label, items, card }: { label: string; items: readonly T[]; card: (item: T) => ReactNode }) {
+  const list = useRef<HTMLUListElement>(null);
+  const { first, end, style } = useCardWindow(list, items.length);
+  /** The focus is on a card, as far as we know. */
+  const focused = useRef(false);
+  // A card that goes, because the list has changed or was scrolled away, must not take the focus to the top of the page.
+  useEffect(() => {
+    if (focused.current && document.activeElement === document.body) list.current?.focus({ preventScroll: true });
+  });
+  return (
+    <ul
+      ref={list}
+      aria-label={label}
+      tabIndex={-1}
+      style={style}
+      onFocus={(e) => (focused.current = e.target !== e.currentTarget)}
+      onBlur={() => (focused.current = false)}
+      // Room for two lines under each name, so that all cards have the same height.
+      className={clsx(CARD_GRID, 'outline-none [&_[data-about]]:h-10')}
+    >
+      {items.slice(first, end).map((item, i) => (
+        <li key={item.id} aria-setsize={items.length} aria-posinset={first + i + 1} className="min-w-0">
+          {card(item)}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
@@ -187,7 +225,7 @@ export function HeroHeader({ color, art, kind, title, meta }: { color: Rgb; art:
         <div className="min-w-0 max-w-full text-center sm:text-left">
           <div className="text-[13px] font-semibold">{kind}</div>
           <h1 className="mt-1 break-words text-4xl font-black leading-tight tracking-tight sm:text-5xl lg:text-6xl">{title}</h1>
-          {meta && <div className="mt-3 text-sm text-ink/80">{meta}</div>}
+          {meta && <div className="mt-3 break-words text-sm text-ink/80">{meta}</div>}
         </div>
       </div>
     </header>

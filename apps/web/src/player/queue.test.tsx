@@ -124,7 +124,7 @@ describe('the queue', () => {
   describe('the song menu', () => {
     it('opens with the button, a right click and a long press, and is the same each time', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await more('Title t1');
       const all = ['Play next', 'Add to queue', 'Add to playlist', 'Go to artist', 'Like', 'Never play'];
       expect(entries()).toEqual(all); // no "Go to release" until there is a page for it: #182
@@ -156,7 +156,7 @@ describe('the queue', () => {
 
     it('ignores the finger that is lifted after a long press, wherever it is by then', async () => {
       const { calls } = server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       const button = await screen.findByRole('button', { name: 'Play Title t2 by Oxia' });
       vi.useFakeTimers();
       fireEvent.pointerDown(button, { pointerType: 'touch', clientX: 50, clientY: 50 });
@@ -176,7 +176,7 @@ describe('the queue', () => {
 
     it('does not open for a tap or a scroll, and leaves links to the browser', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       const button = await screen.findByRole('button', { name: 'Play Title t2 by Oxia' });
       vi.useFakeTimers();
       fireEvent.pointerDown(button, { pointerType: 'touch', clientX: 50, clientY: 50 });
@@ -196,7 +196,7 @@ describe('the queue', () => {
 
     it('works with the keyboard, and gives the focus back', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       const button = await screen.findByRole('button', { name: 'More for Title t0' });
       expect(button).toHaveAttribute('aria-haspopup', 'menu');
       button.focus();
@@ -221,7 +221,7 @@ describe('the queue', () => {
 
     it('stays on the screen near its edges', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       const row = (await screen.findByText('Title t2')).closest<HTMLElement>('.group')!;
       vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
         return this.getAttribute('role') === 'menu' ? new DOMRect(0, 0, 240, 300) : new DOMRect(0, 0, 0, 0);
@@ -241,7 +241,7 @@ describe('the queue', () => {
 
     it('goes to each artist of a song, also out of the full player, and closes only itself with Escape', async () => {
       server({ 'GET /api/tracks': () => ({ tracks: [song('t0', { artists: [oxia, akraa] }), song('t1', { artists: undefined })] }) });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await more('Title t1');
       expect(entries()).toEqual(['Play next', 'Add to queue', 'Add to playlist', 'Like', 'Never play']);
       await user.keyboard('{Escape}');
@@ -260,7 +260,7 @@ describe('the queue', () => {
 
     it('likes and bans', async () => {
       const { calls } = server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await more('Title t1');
       await choose('Like');
       expect(calls.at(-1)).toMatchObject({ method: 'POST', path: '/api/tracks/t1/feedback', body: { feedback: 'like' } });
@@ -274,7 +274,7 @@ describe('the queue', () => {
     });
 
     it.each([
-      ['/library', 'Title t0', ['library', undefined]],
+      ['/library?tab=tracks', 'Title t0', ['library', undefined]],
       ['/library?tab=liked', 'Title l0', ['liked', undefined]],
       ['/library?tab=history', 'Title h1', ['library', undefined]],
       ['/artist/a1', 'Title r0', ['artist', 'a1']],
@@ -312,11 +312,12 @@ describe('the queue', () => {
       let answer: (v: unknown) => void = () => {};
       let fetches = 0;
       const { listens, played } = server({ 'GET /api/stations/s1/queue': () => (fetches++ ? new Promise((r) => (answer = r)) : queueOf('b', 3)) });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await go(/Bunker Techno/);
       await press('Play Bunker Techno');
       await waitFor(() => expect(fetches).toBe(2));
       await go('Library');
+      await user.click(await screen.findByRole('tab', { name: 'All tracks' }));
       await add('Title t4');
       expect(message()).toBe('Added to queue');
       answer({ queue: [...songs('t', 5), ...songs('c', 2)].map((s, position) => ({ ...s, position })) });
@@ -341,6 +342,7 @@ describe('the queue', () => {
       await add('Title b3');
       await add('Title b4');
       await go('Library');
+      await user.click(await screen.findByRole('tab', { name: 'All tracks' }));
       await play('Title t0');
       finish();
       expect(now()).toBe('b3');
@@ -359,7 +361,7 @@ describe('the queue', () => {
 
     it('cannot be hidden from the station they only play in', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await add('Title t1');
       await go(/Bunker Techno/);
       await press('Play Bunker Techno');
@@ -374,7 +376,7 @@ describe('the queue', () => {
 
     it('stay when the same song is taken off the station', async () => {
       server({ 'GET /api/tracks': () => ({ tracks: songs('b', 4) }) });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await add('Title b2');
       await go(/Bunker Techno/);
       await press('Play Bunker Techno');
@@ -394,7 +396,7 @@ describe('the queue', () => {
           return new Promise((r) => (answer = r));
         },
       });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t0');
       await add('Title t4');
       await go(/Bunker Techno/);
@@ -405,6 +407,7 @@ describe('the queue', () => {
       mode = 'wait';
       await press('Play Bunker Techno');
       await go('Library');
+      await user.click(await screen.findByRole('tab', { name: 'All tracks' }));
       await add('Title t5');
       act(() => answer(queueOf('b', 5)));
       await waitFor(() => expect(now()).toBe('b0'));
@@ -416,7 +419,7 @@ describe('the queue', () => {
 
     it('wait in an empty player for play, and are kept when a list is started instead', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await add('Title t3');
       expect(playing()).toBeUndefined();
       expect(within(bar()).getByText('Title t3')).toBeInTheDocument();
@@ -451,7 +454,7 @@ describe('the queue', () => {
 
     it('can be taken out, moved with the keyboard and cleared, without a listen or feedback', async () => {
       const { calls, listens } = server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t0');
       for (const t of ['Title t3', 'Title t4', 'Title t5', 'Title t2']) await add(t);
       const dialog = await full();
@@ -476,7 +479,7 @@ describe('the queue', () => {
 
     it('can be dragged', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t0');
       for (const t of ['Title t3', 'Title t4', 'Title t5']) await add(t);
       const dialog = await full();
@@ -509,7 +512,7 @@ describe('the queue', () => {
 
     it('do not make the rows of the page draw again', async () => {
       server({ 'GET /api/tracks': paged('tracks', () => songs('t', 90)) });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t1');
       const drawn = () => vi.mocked(formatDuration).mock.calls.filter(([seconds]) => seconds === 321).length;
       const before = drawn();
@@ -634,7 +637,7 @@ describe('the queue', () => {
 
     it('a station has only one, and "all" is there again for the next list', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t0');
       await user.click(inBar('Repeat off'));
       await go(/Bunker Techno/);
@@ -643,6 +646,7 @@ describe('the queue', () => {
       expect(inBar('Repeat off')).toBeInTheDocument();
       expect(hear(2)).toEqual(['b0', 'b1']);
       await go('Library');
+      await user.click(await screen.findByRole('tab', { name: 'All tracks' }));
       await play('Title t0');
       expect(inBar('Repeat all')).toBeInTheDocument();
       await go(/Bunker Techno/);
@@ -658,7 +662,7 @@ describe('the queue', () => {
   describe('a list that gives up says so, on any page', () => {
     it('when three songs in a row cannot be played', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t0');
       await go('Playlists');
       for (let i = 0; i < 2; i++) act(() => void playing()!.dispatchEvent(new Event('error')));
@@ -676,7 +680,7 @@ describe('the queue', () => {
           return paged('tracks', () => songs('t', 130))(b, url);
         },
       });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await screen.findByText('Title t99');
       down = true;
       await play('Title t99');
@@ -706,7 +710,7 @@ describe('the queue', () => {
 
     it('shows the same song, position and queue, paused and without a sound', async () => {
       const { calls, listens, played, asked } = server({ 'GET /api/tracks': paged('tracks', () => songs('t', 130)) });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t97');
       await settle();
       await add('Title t3');
@@ -744,7 +748,7 @@ describe('the queue', () => {
 
     it('goes on with a page that was not loaded before', async () => {
       const { asked } = server({ 'GET /api/tracks': paged('tracks', () => songs('t', 330)) });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t50');
       await reload();
       await user.click(inBar('Play'));
@@ -799,7 +803,7 @@ describe('the queue', () => {
           return { id, title: 'x' };
         },
       });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t1');
       at(60);
       gone.add('t1');
@@ -815,7 +819,7 @@ describe('the queue', () => {
 
     it('passes over a stored song that is gone when play is quicker than the check', async () => {
       server({ 'GET /api/tracks/{id}': () => new Promise(() => {}) });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t1');
       await reload();
       await user.click(inBar('Play'));
@@ -829,7 +833,7 @@ describe('the queue', () => {
         'GET /api/tracks': () => ({ tracks: songs('t', 6).map((s) => ({ ...s, banned: s.id === 't0' })) }),
         'GET /api/feedback': (b, url) => paged('tracks', () => (url.searchParams.get('feedback') === 'ban' ? banned.map((id) => song(id, { banned: true })) : []))(b, url),
       });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t0');
       await add('Title t4');
       banned = ['t0', 't2', 't4'];
@@ -860,7 +864,7 @@ describe('the queue', () => {
     it('is for the same user only, and gone after signing out', async () => {
       let me = admin;
       const { calls } = server({ 'GET /api/me': () => me });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t1');
       at(20);
       window.dispatchEvent(new Event('pagehide'));
@@ -883,7 +887,7 @@ describe('the queue', () => {
 
     it('is not brought back by another tab after signing out', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t1');
       window.dispatchEvent(new Event('pagehide'));
       localStorage.removeItem(KEY); // the other tab
@@ -897,7 +901,7 @@ describe('the queue', () => {
 
     it('keeps what the tab stored that played last, not the one that was only open', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t1');
       await reload(); // a tab that shows it, and does nothing
       const other = { ...stored()!, at: 4, position: 12 };
@@ -909,7 +913,7 @@ describe('the queue', () => {
 
     it('stores when the queue changes and when the page goes, not while a song plays on', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       const write = vi.spyOn(Storage.prototype, 'setItem');
       const writes = () => write.mock.calls.filter(([key]) => key === KEY).length;
       await play('Title t1');
@@ -932,13 +936,13 @@ describe('the queue', () => {
       ['with a source the server does not know', () => JSON.stringify({ ...stored(), source: { type: 'radio', name: 'x', href: '/' } })],
     ])('starts empty when what is stored is %s', async (_what, make) => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t1');
       window.dispatchEvent(new Event('pagehide'));
       const bad = make();
       cleanup();
       localStorage.setItem(KEY, bad);
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t2'); // and works
       expect(now()).toBe('t2');
       cleanup();
@@ -949,9 +953,9 @@ describe('the queue', () => {
 
     it('plays without storage, and does not leave an old queue when there is no room', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t1');
-      await reload('/library');
+      await reload('/library?tab=tracks');
       vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
         throw new DOMException('full', 'QuotaExceededError');
       });
@@ -964,7 +968,7 @@ describe('the queue', () => {
       });
       cleanup();
       TestAudio.all = [];
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t3');
       expect(now()).toBe('t3');
     });
@@ -1047,7 +1051,7 @@ describe('the queue', () => {
       await user.keyboard(' '); // presses the button, once
       expect(now()).toBe('l2');
       expect(playing()).toBeDefined();
-      const tab = screen.getByRole('tab', { name: 'Liked' });
+      const tab = screen.getByRole('tab', { name: 'Liked songs' });
       expect(fireEvent.keyDown(tab, { key: 'ArrowDown' })).toBe(true);
       // A letter means nothing to them.
       tab.focus();

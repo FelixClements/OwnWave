@@ -832,7 +832,7 @@ describe('App', () => {
     it('shows the credit as text while its artists are not known', async () => {
       artistServer({ 'GET /api/tracks': () => ({ tracks: [joint, { id: 'n1', title: 'New File', artist: 'Virtua; Akraa' }, { id: 'n2', title: 'Untagged' }] }) });
       vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await screen.findByText('New File');
       expect(screen.getByText('Virtua; Akraa')).toBeInTheDocument();
       expect(screen.getByText('Unknown artist')).toBeInTheDocument();

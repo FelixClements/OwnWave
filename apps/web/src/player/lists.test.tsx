@@ -126,7 +126,7 @@ describe('playing lists', () => {
   });
 
   it.each([
-    { what: 'all tracks', path: '/library', first: 'Title t2', then: ['t2', 't3', 't4', 't5'], from: ['library', undefined], name: 'All tracks', href: '/library' },
+    { what: 'all tracks', path: '/library?tab=tracks', first: 'Title t2', then: ['t2', 't3', 't4', 't5'], from: ['library', undefined], name: 'All tracks', href: '/library?tab=tracks' },
     { what: 'liked songs', path: '/library?tab=liked', first: 'Title l2', then: ['l2', 'l3'], from: ['liked', undefined], name: 'Liked songs', href: '/library?tab=liked' },
     // Songs behind "Show more" are part of the list.
     { what: 'an artist', path: '/artist/a1', first: 'Title r2', then: ['r2', 'r3', 'r4', 'q0', 'q1', 'loose'], from: ['artist', 'a1'], name: 'Oxia', href: '/artist/a1' },
@@ -163,7 +163,7 @@ describe('playing lists', () => {
     expect(full).toHaveTextContent('Playing from your library');
     await user.click(within(full).getByRole('link', { name: 'Liked songs' }));
     expect(screen.queryByRole('dialog', { name: 'Now playing' })).not.toBeInTheDocument();
-    expect(await screen.findByRole('tab', { name: 'Liked' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: 'Liked songs' })).toHaveAttribute('aria-selected', 'true');
     expect(await within(main()).findByText('Title l0')).toBeInTheDocument();
   });
 
@@ -243,7 +243,7 @@ describe('playing lists', () => {
     it('load the next page near the end of the queue, and hold no song twice', async () => {
       let all = library;
       const { asked } = server({ 'GET /api/tracks': paged('tracks', () => all) });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t96');
       await settle();
       expect(asked('/api/tracks')).toHaveLength(1);
@@ -269,12 +269,12 @@ describe('playing lists', () => {
 
     it('keep to the text that filters them', async () => {
       const { asked } = server({ 'GET /api/tracks': (b, url) => paged('tracks', () => (url.searchParams.get('q') === 'title t' ? library.slice(0, 120) : library))(b, url) });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await user.type(await screen.findByRole('textbox', { name: 'Filter tracks' }), 'title t');
       await waitFor(() => expect(asked('/api/tracks').at(-1)).toMatchObject({ q: 'title t' }));
       await play('Title t98');
       await waitFor(() => expect(asked('/api/tracks').at(-1)).toEqual({ offset: '100', limit: '200', q: 'title t' }));
-      expect(within(bar()).getByRole('link', { name: 'All tracks: title t' })).toHaveAttribute('href', '/library?q=title+t');
+      expect(within(bar()).getByRole('link', { name: 'All tracks: title t' })).toHaveAttribute('href', '/library?tab=tracks&q=title+t');
     });
 
     it('end when a page cannot be loaded, and play tries again', async () => {
@@ -285,7 +285,7 @@ describe('playing lists', () => {
           return paged('tracks', () => library)(b, url);
         },
       });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await screen.findByText('Title t99');
       down = true;
       await play('Title t98');
@@ -330,7 +330,7 @@ describe('playing lists', () => {
           return paged('tracks', () => library)(b, url);
         },
       });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await screen.findByText('Title t99');
       down = true;
       TestObserver.reachEnd();
@@ -365,7 +365,7 @@ describe('playing lists', () => {
       await press('Play Bunker Techno');
       await waitFor(() => expect(late.waiting).toHaveLength(1));
       await go('Library');
-      await user.click(await screen.findByRole('tab', { name: 'Liked' }));
+      await user.click(await screen.findByRole('tab', { name: 'Liked songs' }));
       await play('Title l2');
       late.waiting[0](queue('late'));
       await settle();
@@ -383,6 +383,7 @@ describe('playing lists', () => {
       renderAt('/station/s1');
       await press('Play Bunker Techno');
       await go('Library');
+      await user.click(await screen.findByRole('tab', { name: 'All tracks' }));
       await play('Title t1');
       late.waiting.forEach((answer) => answer(queue('late')));
       await settle();
@@ -397,7 +398,7 @@ describe('playing lists', () => {
         'GET /api/tracks': (b, url) => (url.searchParams.get('offset') === '0' ? paged('tracks', () => songs('t', 200))(b, url) : late.handler()),
         'GET /api/stations/s1/queue': () => (asks++ ? queue('c', 3) : queue('b', 3)),
       });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t99');
       await waitFor(() => expect(late.waiting).toHaveLength(1));
       await go(/Bunker Techno/);
@@ -413,7 +414,7 @@ describe('playing lists', () => {
     it('from a list to another, and to the same one again: late pages stay out', async () => {
       const late = held();
       server({ 'GET /api/tracks': (b, url) => (url.searchParams.get('offset') === '0' ? paged('tracks', () => songs('t', 200))(b, url) : late.handler()) });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t99');
       await waitFor(() => expect(late.waiting).toHaveLength(1));
       await play('Title t98');
@@ -428,7 +429,7 @@ describe('playing lists', () => {
 
       await play('Title t99');
       await waitFor(() => expect(late.waiting).toHaveLength(3));
-      await user.click(screen.getByRole('tab', { name: 'Liked' }));
+      await user.click(screen.getByRole('tab', { name: 'Liked songs' }));
       await play('Title l0');
       late.waiting[2]({ tracks: songs('old', 100) });
       await settle();
@@ -453,7 +454,7 @@ describe('playing lists', () => {
           throw 500;
         },
       });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t1');
       await go(/Bunker Techno/);
       await press('Play Bunker Techno');
@@ -469,7 +470,7 @@ describe('playing lists', () => {
     it('are left out, unless the user clicks exactly that one', async () => {
       const tracks = songs('t', 5).map((s) => ({ ...s, banned: ['t1', 't3'].includes(s.id) }));
       server({ 'GET /api/tracks': () => ({ tracks }) });
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t0');
       finish();
       expect(now()).toBe('t2');
@@ -502,7 +503,7 @@ describe('playing lists', () => {
 
     it('can be hidden from a station only while one plays', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t0');
       await press('Open now playing');
       const full = await screen.findByRole('dialog', { name: 'Now playing' });
@@ -563,11 +564,11 @@ describe('playing lists', () => {
       'GET /api/search': () => ({ tracks: [shared], albums: [], artists: [oxia], releases: [] }),
       'GET /api/stations/{id}/queue': () => ({ queue: [{ ...song('b0'), position: 0 }, { ...shared, position: 1 }] }),
     });
-    renderAt('/library');
+    renderAt('/library?tab=tracks');
     await play('Everywhere');
     const only = () => waitFor(() => expect(marked()).toEqual([expect.stringContaining('Everywhere')]));
     await only();
-    await user.click(screen.getByRole('tab', { name: 'Liked' }));
+    await user.click(screen.getByRole('tab', { name: 'Liked songs' }));
     await screen.findByText('Title l1');
     await only();
     // It plays from another list, so this row starts the liked songs.
@@ -597,7 +598,7 @@ describe('playing lists', () => {
 
   it('pauses and resumes the playing song from its row', async () => {
     server();
-    renderAt('/library');
+    renderAt('/library?tab=tracks');
     await play('Title t1');
     await press('Pause Title t1 by Oxia');
     expect(playing()).toBeUndefined();
@@ -636,7 +637,7 @@ describe('playing lists', () => {
 
   it('does not draw the rows again while a song plays on', async () => {
     server({ 'GET /api/tracks': paged('tracks', () => songs('t', 90)) });
-    renderAt('/library');
+    renderAt('/library?tab=tracks');
     await play('Title t1');
     const drawn = () => vi.mocked(formatDuration).mock.calls.filter(([seconds]) => seconds === 321).length;
     at(1);
@@ -665,7 +666,7 @@ describe('playing lists', () => {
       },
     );
     server();
-    renderAt('/library');
+    renderAt('/library?tab=tracks');
     for (const i of [0, 3, 1, 5]) await play(`Title t${i}`);
     expect(urls).toHaveLength(4);
   });
@@ -687,6 +688,7 @@ describe('playing lists', () => {
     await press('Play Bunker Techno');
     await waitFor(() => expect(now()).toBe('b0'));
     await go('Library');
+    await user.click(await screen.findByRole('tab', { name: 'All tracks' }));
     await play('Title t0');
     await go('Home');
     await press('Play Bunker Techno');

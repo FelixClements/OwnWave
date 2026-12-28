@@ -1,6 +1,6 @@
 # 0012: Your music: personal playlists, saved releases and followed artists
 
-Status: accepted, 2026-12-27. Personal playlists are built on the server (issue #186, migration 043) and in the web player (issue #187) and the Android app (issue #188). Saved releases and followed artists are built on the server (issue #189, migration 044); the web player and the Android app (#190 and #191) follow.
+Status: accepted, 2026-12-27. Personal playlists are built on the server (issue #186, migration 043) and in the web player (issue #187) and the Android app (issue #188). Saved releases and followed artists are built on the server (issue #189, migration 044) and in the web player (issue #190); the Android app (#191) follows.
 
 ## Context
 
@@ -243,6 +243,59 @@ to do and 350 ms to move 5000 saves.
 - **The two kinds** have their own section on the Playlists page: "Your playlists"
   and "From Spotify". Pages, cards and the top result of a search say "Your
   playlist" or "Spotify playlist".
+
+### Saves, follows and the Library
+
+- **One place turns them on and off** (`Switches`, in the shell), so a change goes on
+  when the user leaves the page and ends when they sign out. It shows at once, on
+  the button and in the lists.
+- **For each release or artist there is one request at a time.** When it is answered,
+  what the user wants by then is compared with what was sent, and only a difference
+  is sent. So no request overtakes another, and it ends where the user left it
+  however often they press. If the last request fails, the button goes back and a
+  message says why. The page and the list are then read again, because without an
+  answer it may have been done.
+- **An answer from before the change does not undo it.** Reads of the list and of the
+  page that are on their way are dropped, and both are read again.
+- **Lists, release pages and artist pages are asked for again** whenever they are
+  opened and when the user comes back to the window. That is how a change on another
+  device shows.
+- **The button's name for a screen reader stays the same** ("Save *title*"), and its
+  state is "pressed". A name that changes as well would say the opposite. The word on
+  it does change, to "Saved" or "Following".
+- **Next to Follow the page says what it does not do**: nothing outside the library is
+  looked up.
+- **Unfollowing an artist without songs asks first**, unless the user has a station of
+  them. Their page goes then, and nobody can follow them until there are songs again.
+  Afterwards the user is in the list of artists. Such an artist has no Play button, and
+  Start station only opens a station that is there.
+- **A page or list with an old release id finds the new one.** The page's songs keep
+  their ids, so the page of their artist tells which release has most of them now. From
+  a list, it is the save with the same date. The page then becomes the new one, and a
+  Save pressed on the old one goes there. If neither helps, the page says that the release
+  was not found. `GET /api/tracks/{id}` would be the shorter way, but does not give
+  the release.
+- **The Library** has the tabs Liked songs, Playlists, Releases, Artists, All tracks,
+  Recently played and Banned, and opens the first. The tab is in the address. All tracks
+  was `/library` before: `/library?q=` still leads there, and links in stored queues are
+  corrected when they are read.
+- **Playlists are sorted by last used or name, releases and artists by when they were
+  added or name**, each tab on its own. The choice stays in the browser, for whoever
+  uses it, as it tells nothing about a user.
+- **The filter text belongs to one visit of the page.** It is there again after going
+  back and after a reload, but not in another tab of the Library. It is kept in the
+  browser's history together with the user it is of, and not in the address, so the
+  next user does not see it.
+- **A filter finds names that have every word**, in any order, without looking at case,
+  accents or signs: in a release's title and album artist, or an artist's name. By name,
+  "The" at the start does not count, numbers go by their value, and letters with
+  accents stand with those without.
+- **Only the cards near the screen are drawn**, as thousands of them would make the filter
+  slow and load every cover. When the card with the focus goes, the focus moves to the list.
+- **An empty tab says how to fill it.** That is not what shows when nothing matches the
+  filter or when the list could not be loaded.
+- **Cards in search and on an artist's page have no Save button**, as they do not know
+  whether it is on.
 
 ## How the Android app does it
 

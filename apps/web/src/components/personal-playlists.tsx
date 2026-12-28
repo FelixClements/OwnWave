@@ -1,14 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Plus, Search } from 'lucide-react';
 import type { PersonalPlaylist, Track } from '@/api/types';
 import { plural, quoted } from '@/lib/format';
 import { hideMessage, showMessage } from '@/lib/message';
 import { ChangeError, PlaylistChanges, type AddResult, type PlaylistSong } from '@/lib/playlist-changes';
 import { createPersonalPlaylist, keys, playlistRequests, usePersonalPlaylists } from '@/lib/queries';
-import { words } from '@/lib/search';
+import { searchable, textFilter } from '@/lib/names';
 import { personalPlaylistCover } from './media';
-import { Art, Button, ErrorText, Input, Modal, Spinner } from './ui';
+import { Art, Button, Empty, ErrorText, Input, Modal, Spinner } from './ui';
 
 /** Songs to put on a playlist, and what to call them: a song or a release. */
 type ToAdd = { name: string; songs: readonly Track[] };
@@ -191,6 +192,35 @@ export function NameDialog({ title, initial, submit, onName, onClose }: { title:
   );
 }
 
+/** Asks for a name, makes a playlist and opens it. */
+export function NewPlaylistButton() {
+  const { create } = usePlaylistChanges();
+  const [naming, setNaming] = useState(false);
+  const navigate = useNavigate();
+  return (
+    <>
+      <Button onClick={() => setNaming(true)}>
+        <Plus className="h-4 w-4" aria-hidden /> New playlist
+      </Button>
+      {naming && (
+        <NameDialog
+          title="New playlist"
+          submit="Make playlist"
+          onName={async (name) => {
+            const { id } = await create(name);
+            navigate(`/personal-playlist/${id}`);
+          }}
+          onClose={() => setNaming(false)}
+        />
+      )}
+    </>
+  );
+}
+
+export const NoPlaylists = () => (
+  <Empty title="Make your first playlist">Choose “Add to playlist” in the menu of any song or on the page of a release. Only you see your playlists.</Empty>
+);
+
 /** With more playlists than this there is a field to find one. */
 const MANY = 8;
 
@@ -269,8 +299,8 @@ function AddToPlaylist({ what, onClose }: { what: ToAdd; onClose: () => void }) 
     }
   };
 
-  const wanted = words(filter).join(' ') || filter.trim().toLowerCase();
-  const shown = (playlists ?? []).filter((p) => words(p.name).join(' ').includes(wanted) || p.name.toLowerCase().includes(wanted));
+  const found = textFilter(filter);
+  const shown = (playlists ?? []).filter((p) => found(searchable(p.name)));
   const single = what.songs.length === 1;
   return (
     // The full player closes with Escape too.

@@ -92,7 +92,7 @@ function SignedInApp() {
       </Routes>
       {settingsOpen && (
         <Routes>
-          <Route path="settings/*" element={<SettingsDialog onClose={() => navigate(background.current)} />} />
+          <Route path="settings/*" element={<SettingsDialog onClose={() => navigate(background.current, { state: background.current.state })} />} />
         </Routes>
       )}
     </>

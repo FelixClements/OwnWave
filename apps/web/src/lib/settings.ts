@@ -11,9 +11,13 @@ export type Settings = {
   crossfade: number;
   normalize: boolean;
   volume: number;
+  /** How a tab of the library is sorted. Without one: as the server gives it, the newest first. */
+  librarySort: Partial<Record<SortedTab, 'name'>>;
 };
+/** The tabs of the library that can be sorted. */
+export type SortedTab = 'playlists' | 'releases' | 'artists';
 
-export const defaultSettings: Settings = { quality: 'original', mobileQuality: 'low', crossfade: 0, normalize: true, volume: 0.8 };
+export const defaultSettings: Settings = { quality: 'original', mobileQuality: 'low', crossfade: 0, normalize: true, volume: 0.8, librarySort: {} };
 
 const KEY = 'ownwave.settings';
 const listeners = new Set<() => void>();

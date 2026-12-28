@@ -128,7 +128,7 @@ describe('personal playlists', () => {
   describe('adding songs', () => {
     it('makes a playlist from the menu of a song, adds a release, reorders it and plays it', async () => {
       const { listens } = server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await pick('Title t1');
       const name = await screen.findByRole('textbox', { name: 'Name' }); // there is none to choose
       expect(name).toHaveFocus();
@@ -159,7 +159,7 @@ describe('personal playlists', () => {
     it('offers the playlists last used first, asks for them once and nothing about each', async () => {
       mine.make('m1', 'Old', ['a']).make('m2', 'New', ['b']).make('m3', 'Middle');
       const { asked } = server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       const dialog = await pick('Title t1');
       await dialog.findByRole('button', { name: 'Add to New' });
       const names = () => dialog.getAllByRole('button', { name: /^Add to/ }).map((b) => b.getAttribute('aria-label'));
@@ -176,7 +176,7 @@ describe('personal playlists', () => {
     it('has a filter for many, which names a new one', async () => {
       for (let i = 0; i < 12; i++) mine.make(`m${i}`, i === 3 ? 'Crème Brûlée' : `Mix ${i}`);
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       const dialog = await pick('Title t1');
       const filter = await dialog.findByRole('textbox', { name: 'Find a playlist' });
       await user.type(filter, 'creme');
@@ -193,7 +193,7 @@ describe('personal playlists', () => {
     it('asks before it adds a song again, with the focus on the safe answer', async () => {
       mine.make('m1', 'Mix', ['t1']);
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await addTo('Title t1', 'Mix');
       const ask = await screen.findByRole('dialog', { name: 'Add again?' });
       expect(plain(ask.textContent)).toContain('“Title t1” is on “Mix” already.');
@@ -232,7 +232,7 @@ describe('personal playlists', () => {
 
     it('keeps a new playlist when adding to it fails, and adds to that one the next time', async () => {
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await pick('Title t1');
       const name = await screen.findByRole('textbox', { name: 'Name' });
       let changes = 0;
@@ -267,7 +267,7 @@ describe('personal playlists', () => {
     it('is there for the playing song, over the full player, and gives the focus back', async () => {
       mine.make('m1', 'Mix');
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await press('Play Title t0 by Oxia');
       await press('Open now playing');
       const full = screen.getByRole('dialog', { name: 'Now playing' });
@@ -291,7 +291,7 @@ describe('personal playlists', () => {
     });
 
     it.each([
-      ['/library', 'Title t0'],
+      ['/library?tab=tracks', 'Title t0'],
       ['/artist/a1', 'Title r0'],
       ['/release/r1', 'Title r0'],
       ['/playlist/p1', 'Spotify i1'],
@@ -319,7 +319,7 @@ describe('personal playlists', () => {
     it('says what came of it when the window was closed before the answer', async () => {
       mine.make('m1', 'Mix', ['t1']);
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       const answer = async (title: string) => {
         const dialog = await pick(title);
         const choice = await dialog.findByRole('button', { name: 'Add to Mix' });
@@ -342,7 +342,7 @@ describe('personal playlists', () => {
     it('takes back an addition from another page, once', async () => {
       mine.make('m1', 'Mix', ['a']);
       const { asked } = server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await addTo('Title t1', 'Mix');
       await says('Added to “Mix”');
       await go('Playlists');
@@ -405,7 +405,7 @@ describe('personal playlists', () => {
     it('says that the playlist is gone, and does not offer to try that again', async () => {
       mine.make('m1', 'Mix');
       server();
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await addTo('Title t1', 'Mix');
       await says('Added to “Mix”');
       mine.drop('m1');

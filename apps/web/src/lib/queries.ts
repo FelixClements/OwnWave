@@ -1,9 +1,10 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ApiError, api, call, callAs } from '@/api/client';
 import type {
   AdminHealth,
   Artist,
   ArtistPage,
+  ArtistRelease,
   Feedback,
   GenreReport,
   GenreStationSettings,
@@ -11,6 +12,8 @@ import type {
   PersonalPlaylist,
   QueueTrack,
   ReleaseHit,
+  ReleasePage,
+  SavedRelease,
   ScanStatus,
   ScanSummary,
   SetupStatus,
@@ -32,6 +35,9 @@ export const keys = {
   poolGenres: (ids: string[] | 'all') => ['poolGenres', ids === 'all' ? 'all' : [...ids].sort().join(',')] as const,
   artist: (id: string) => ['artists', id] as const,
   release: (id: string) => ['releases', id] as const,
+  movedRelease: (id: string) => ['movedRelease', id] as const,
+  savedReleases: ['savedReleases'] as const,
+  followedArtists: ['followedArtists'] as const,
   suggestions: ['suggestions'] as const,
   browse: (node: string) => ['browse', node] as const,
   playlists: ['playlists'] as const,
@@ -61,6 +67,9 @@ export const keys = {
   pipeline: ['pipeline'] as const,
   outsideSources: ['outsideSources'] as const,
 };
+
+/** For what another tab or the phone may have changed: asked again whenever the user comes to the page, or back to the window. */
+const LIVE = { refetchOnMount: 'always', refetchOnWindowFocus: 'always' } as const;
 
 // --- stations -----------------------------------------------------------
 
@@ -281,12 +290,23 @@ export function usePlaylistActions() {
 // --- personal playlists -------------------------------------------------
 
 /** The user's own playlists, the last used first. */
-export const usePersonalPlaylists = ({ enabled = true, fresh }: { enabled?: boolean; /** Ask again, however new the last answer is. */ fresh?: boolean } = {}) =>
+export const usePersonalPlaylists = ({
+  enabled = true,
+  fresh,
+  live,
+}: {
+  enabled?: boolean;
+  /** Ask again, however new the last answer is. */
+  fresh?: boolean;
+  /** That, and when the user comes back to the window. */
+  live?: boolean;
+} = {}) =>
   useQuery({
     queryKey: keys.personalPlaylists,
     queryFn: () => call(api.GET('/api/personal-playlists')).then((r) => r.playlists),
     enabled,
     refetchOnMount: fresh ? 'always' : true,
+    ...(live && LIVE),
   });
 
 export const createPersonalPlaylist = (name: string): Promise<PersonalPlaylist> => call(api.POST('/api/personal-playlists', { body: { name } }));
@@ -303,6 +323,67 @@ export function playlistRequests(id: string): PlaylistRequests {
     delete: () => call(api.DELETE('/api/personal-playlists/{id}', { params: { path } })),
   };
 }
+
+// --- saved releases and followed artists ---------------------------------
+// Pages take them from `your-music`, with the changes that are on their way.
+
+const readSavedReleases = () => call(api.GET('/api/saved-releases')).then((r) => r.releases);
+
+/** The releases the user saved, newest first. */
+export const useSavedReleaseList = () => useQuery({ queryKey: keys.savedReleases, queryFn: readSavedReleases, ...LIVE });
+
+/** The artists the user follows, newest first. */
+export const useFollowedArtistList = () =>
+  useQuery({ queryKey: keys.followedArtists, queryFn: () => call(api.GET('/api/followed-artists')).then((r) => r.artists), ...LIVE });
+
+const sendSaved = (id: string, on: boolean) => {
+  const params = { params: { path: { id } } };
+  return on ? call(api.PUT('/api/releases/{id}/saved', params)) : call(api.DELETE('/api/releases/{id}/saved', params));
+};
+
+export const isMissing = (e: unknown) => e instanceof ApiError && [400, 404].includes(e.status);
+
+/**
+ * A scan makes a release again, with another id, when its files are tagged
+ * anew. The songs keep theirs, and a save its date, so they tell what became
+ * of a release that is shown or in a list. Null when nothing does.
+ */
+async function movedRelease(qc: QueryClient, id: string): Promise<string | null> {
+  const songs = qc.getQueryData<ReleasePage>(keys.release(id))?.songs ?? [];
+  const artist = songs.find((s) => s.artists?.length)?.artists?.[0];
+  if (artist) {
+    const files = new Set(songs.map((s) => s.id));
+    const { releases } = await call(api.GET('/api/artists/{id}', { params: { path: { id: artist.id } } })).catch((e: unknown) => {
+      if (isMissing(e)) return { releases: [] };
+      throw e;
+    });
+    const moved = (r: ArtistRelease) => r.songs.filter((s) => files.has(s.id)).length;
+    const now = releases.filter((r) => r.id && r.id !== id && moved(r)).sort((x, y) => moved(y) - moved(x))[0];
+    if (now?.id) return now.id;
+  }
+  const save = qc.getQueryData<SavedRelease[]>(keys.savedReleases)?.find((r) => r.id === id);
+  if (!save) return null;
+  return (await readSavedReleases()).find((r) => r.id !== id && r.saved_at === save.saved_at)?.id ?? null;
+}
+
+/** Where a release is now that is `gone` from its address. */
+export function useMovedRelease(id: string, gone: boolean) {
+  const qc = useQueryClient();
+  return useQuery({ queryKey: keys.movedRelease(id), queryFn: () => movedRelease(qc, id), enabled: gone });
+}
+
+/** Saves a release or takes it off, also when it has moved since its page was loaded. */
+export const saveRelease = (qc: QueryClient, id: string, on: boolean): Promise<unknown> =>
+  sendSaved(id, on).catch(async (e: unknown) => {
+    const now = isMissing(e) && (await movedRelease(qc, id));
+    if (!now) throw e;
+    return sendSaved(now, on);
+  });
+
+export const followArtist = (id: string, on: boolean): Promise<unknown> => {
+  const params = { params: { path: { id } } };
+  return on ? call(api.PUT('/api/artists/{id}/followed', params)) : call(api.DELETE('/api/artists/{id}/followed', params));
+};
 
 // --- genres -------------------------------------------------------------
 
@@ -401,11 +482,11 @@ const releaseQuery = (id: string) => ({
   queryFn: () => call(api.GET('/api/releases/{id}', { params: { path: { id } } })),
 });
 
-/** An artist with their songs by release, and the user's station of them. */
-export const useArtist = (id: string | undefined) => useQuery({ ...artistQuery(id ?? ''), enabled: !!id });
+/** An artist with their songs by release, and the user's station of them. `live`: whether they follow them can change elsewhere. */
+export const useArtist = (id: string | undefined, live?: boolean) => useQuery({ ...artistQuery(id ?? ''), enabled: !!id, ...(live && LIVE) });
 
 /** A release with its songs in order. */
-export const useRelease = (id: string) => useQuery(releaseQuery(id));
+export const useRelease = (id: string) => useQuery({ ...releaseQuery(id), ...LIVE });
 
 /** All songs of a personal playlist, for the player to read when it is played. */
 export function unreadPlaylist(p: Pick<PersonalPlaylist, 'id' | 'name'>): SongList {
