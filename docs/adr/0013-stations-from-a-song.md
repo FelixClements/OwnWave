@@ -3,7 +3,7 @@
 Status: accepted, 2026-12-28. Decisions 1 to 4 are those of issue #174 and hold
 for its eight steps. Built so far: song stations and similar songs on the
 server (issue #192, migration 045), and in the web player and the Android app
-(issue #193), and daily mixes on the server (issue #194, migration 046). How a
+(issue #193), and daily mixes on the server (issue #194, migration 047). How a
 player uses the first two is in [ADR 0010](0010-playback-queue.md), rules 22 to 35.
 
 ## Context
@@ -409,6 +409,6 @@ and `MakeDailyStations` is where it would be made.
 - Installed web players and Android apps show a mix among the user's own
   stations, with buttons to edit, enhance and delete. Those get the text of the
   409. Issues #197 to #199 change that.
-- After a rollback to a version from before migration 046 without its down
+- After a rollback to a version from before migration 047 without its down
   migration, mixes are custom stations that play nothing. The down migration
   deletes them.

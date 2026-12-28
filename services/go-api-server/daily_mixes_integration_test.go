@@ -900,7 +900,7 @@ func TestPipelineMakesDailyMixes(t *testing.T) {
 }
 
 func TestDailyMixMigration(t *testing.T) {
-	pool, migrateTo := testdb.NewPoolAt(t, 45)
+	pool, migrateTo := testdb.NewPoolAt(t, 46)
 	exec := func(sql string, args ...any) error {
 		_, err := pool.Exec(t.Context(), sql, args...)
 		return err
@@ -908,17 +908,17 @@ func TestDailyMixMigration(t *testing.T) {
 	require.NoError(t, exec(`INSERT INTO users (username, password_hash) VALUES ('u', 'x')`))
 	require.NoError(t, exec(`INSERT INTO stations (name, user_id) SELECT 'Other', id FROM users`))
 	for range 2 {
-		migrateTo(46)
+		migrateTo(47)
 		insert := `INSERT INTO stations (name, user_id, daily, daily_genre, daily_on, all_playlists) SELECT 'Mix', id, 'mix', 'techno', '2026-01-01', $1 FROM users`
 		require.Error(t, exec(insert, true), "a daily station has no playlists")
 		require.NoError(t, exec(insert, false))
 		require.Error(t, exec(insert, false), "one of each for a user")
 		require.Error(t, exec(`INSERT INTO stations (name, daily, daily_on) VALUES ('Mix', 'mix', '2026-01-01')`), "it is personal")
 		require.NoError(t, exec(`INSERT INTO daily_station_runs SELECT id, '2026-01-01' FROM users`))
-		migrateTo(45)
+		migrateTo(46)
 		require.Equal(t, "Other", oneText(t, pool, `SELECT string_agg(name, ',') FROM stations`))
 	}
-	migrateTo(46)
+	migrateTo(47)
 	require.NoError(t, exec(`INSERT INTO daily_station_runs SELECT id, '2026-01-01' FROM users`))
 	require.NoError(t, exec(`DELETE FROM users`), "a user can be deleted")
 }

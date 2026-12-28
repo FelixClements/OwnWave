@@ -60,12 +60,12 @@ Python).
 | `listening_history` | `internal/listening/service.go` |
 | `listens` | `internal/listening/listens.go` (#176, migration 041) |
 | `track_feedback` | `internal/listening/service.go` |
-| `stations` | `internal/stations/service.go`, `internal/stations/artist_stations.go` (`artist_id`, #165, migration 040), `internal/stations/song_stations.go` (the `song_` columns and `similar_ids`, #192, migration 045), `internal/stations/daily_stations.go` (the `daily` columns, #194, migration 046), `internal/stations/genre_stations.go` |
+| `stations` | `internal/stations/service.go`, `internal/stations/artist_stations.go` (`artist_id`, #165, migration 040), `internal/stations/song_stations.go` (the `song_` columns and `similar_ids`, #192, migration 045), `internal/stations/daily_stations.go` (the `daily` columns, #194, migration 047), `internal/stations/genre_stations.go` |
 | `station_playlists` | `internal/stations/service.go` |
 | `station_suggestion_dismissals` | `internal/stations/service.go` |
 | `station_refresh_runs` | the genre-station refresh |
 | `station_hidden_tracks` | `internal/listening/service.go` |
-| `daily_station_runs` | `internal/stations/daily_stations.go` (#194, migration 046) |
+| `daily_station_runs` | `internal/stations/daily_stations.go` (#194, migration 047) |
 | `genre_corrections` | `internal/stations/genre_corrections.go` |
 | `playlists` | `internal/playlists/service.go`, `internal/playlists/picks.go` |
 | `playlist_items` | `internal/playlists/service.go` |
