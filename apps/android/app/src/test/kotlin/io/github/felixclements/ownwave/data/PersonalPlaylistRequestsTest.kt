@@ -99,7 +99,8 @@ class PersonalPlaylistRequestsTest {
      * too many, and twice "make a playlist" a playlist too many.
      */
     @Test fun `a change whose connection breaks is not sent twice`() = runBlocking {
-        val broken = MockResponse.Builder().onRequestBody(SocketEffect.CloseSocket()).build()
+        // Only once the request was read: cut off earlier, the server may count it after the app has the error.
+        val broken = MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build()
         val added = """{"playlist":${playlist()},"added":[],"already_there":[],"missing":[]}"""
         // A first answer, so that the next request takes the connection it came on.
         enqueue(added)
