@@ -57,7 +57,7 @@ Python).
 | `users` | `internal/auth/service.go` |
 | `sessions` | `internal/auth/service.go` |
 | `user_invites` | `internal/auth/service.go` |
-| `listening_history` | `internal/listening/service.go` (`client_id`, #200, migration 047) |
+| `listening_history` | `internal/listening/service.go` (`client_id`, #200, migration 046) |
 | `listens` | `internal/listening/listens.go` (#176, migration 041) |
 | `track_feedback` | `internal/listening/service.go` |
 | `stations` | `internal/stations/service.go`, `internal/stations/artist_stations.go` (`artist_id`, #165, migration 040), `internal/stations/song_stations.go` (the `song_` columns and `similar_ids`, #192, migration 045), `internal/stations/genre_stations.go` |

@@ -1,7 +1,7 @@
 # 0014: Android offline: downloads, and reports that come late
 
 Status: accepted, in progress, 2026-12-28. Decisions 1 to 4 are those of issue
-#175. Built so far: the server's part (issue #200, migration 047), which is what
+#175. Built so far: the server's part (issue #200, migration 046), which is what
 this page describes. #202 adds the Android side.
 
 ## Context
