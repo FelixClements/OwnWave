@@ -17,7 +17,7 @@ object ItemExtras {
     private const val RELEASE = "io.github.felixclements.ownwave.RELEASE"
     private const val FROM = "io.github.felixclements.ownwave.FROM"
 
-    /** [from] is for a song the user queued: what they queued it from. */
+    /** [from] is for a song the user queued, what they queued it from, and for a similar song after a list. */
     fun of(artists: List<CreditedArtist>?, similar: Boolean, liked: Boolean = false, releaseId: String? = null, from: Source? = null) = Bundle().apply {
         SongArtists.encode(artists)?.let { putString(ARTISTS, it) }
         if (similar) putBoolean(SIMILAR, true)

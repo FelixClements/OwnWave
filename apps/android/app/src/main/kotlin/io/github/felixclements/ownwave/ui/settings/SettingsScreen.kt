@@ -57,10 +57,11 @@ import io.github.felixclements.ownwave.ui.common.TopSpacer
 import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.rememberPageListState
+import io.github.felixclements.ownwave.ui.player.PlayOnSwitch
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlinx.coroutines.launch
 
-/** apps/web/src/pages/Settings.tsx: streaming quality, signed-in apps, account. */
+/** apps/web/src/pages/Settings.tsx: streaming quality, playback, signed-in apps, account. */
 @Composable
 fun SettingsScreen(session: Session) {
     val app = LocalContext.current.container
@@ -84,6 +85,9 @@ fun SettingsScreen(session: Session) {
                             scope.launch { app.settingsStore.setMobileQuality(it) }
                         }
                     }
+                }
+                CardBox("Playback") {
+                    PlayOnSwitch(hint = "When a list or a single song ends, go on with songs from your library that sound like it. Not while repeat is on.")
                 }
                 CardBox("Signed-in apps", hint = "Android and Android Auto stay signed in until you sign them out here.") {
                     DevicesSection(session)

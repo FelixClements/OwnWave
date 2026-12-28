@@ -26,6 +26,11 @@ class RouteTest {
         assertEquals(Route.Search, Route.decode("search"))
     }
 
+    @Test fun `similar songs open the page of the list they follow`() {
+        assertEquals(Route.Release("r"), Source.similar(Source.release("r", "R"), "R").route())
+        assertEquals(Route.SearchFor("nude"), Source.similar(Source.search("nude"), "Nude").route())
+    }
+
     @Test fun `each tab of the library has its page`() {
         for (tab in LibraryTab.entries) assertEquals(Route.LibraryList(tab), Route.decode(Route.LibraryList(tab).encode()))
     }

@@ -6,6 +6,7 @@ import io.github.felixclements.ownwave.api.models.Listen
 import io.github.felixclements.ownwave.api.models.QueueTrack
 import io.github.felixclements.ownwave.api.models.RecordListensRequest
 import io.github.felixclements.ownwave.api.models.RecordPlayRequest
+import io.github.felixclements.ownwave.api.models.SimilarSongsRequest
 import io.github.felixclements.ownwave.auth.Session
 import kotlinx.serialization.SerializationException
 import retrofit2.Response
@@ -22,6 +23,11 @@ class PlaybackRepository(private val apis: ApiFactory) {
     suspend fun queue(session: Session, stationId: String): Result<List<QueueTrack>> = call {
         apis.forServer(session.server).stations.getQueue(UUID.fromString(stationId))
     }.map { it.queue }
+
+    /** Songs to go on with after these ones ([like], the latest last), without those of [leaveOut]. None is an answer too. */
+    suspend fun similarSongs(session: Session, like: List<String>, leaveOut: List<String>): Result<List<QueueTrack>> = call {
+        apis.forServer(session.server).stations.similarSongs(SimilarSongsRequest(like, leaveOut))
+    }.map { it.songs }
 
     suspend fun recordPlay(session: Session, trackId: String, stationId: String?): Boolean = call {
         apis.forServer(session.server).playback.recordPlay(

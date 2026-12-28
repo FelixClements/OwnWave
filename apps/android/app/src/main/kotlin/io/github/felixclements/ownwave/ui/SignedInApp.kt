@@ -96,6 +96,7 @@ import io.github.felixclements.ownwave.ui.common.LocalTopInset
 import io.github.felixclements.ownwave.ui.home.HomeScreen
 import io.github.felixclements.ownwave.ui.library.LibraryScreen
 import io.github.felixclements.ownwave.ui.library.LocalYourMusic
+import io.github.felixclements.ownwave.ui.player.Announcement
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.player.MiniPlayer
 import io.github.felixclements.ownwave.ui.player.NowPlaying
@@ -159,7 +160,8 @@ fun SignedInApp(session: Session) {
     val scope = rememberCoroutineScope()
     val position = vm.positionMs.collectAsStateWithLifecycle()
     val loading = vm.loading.collectAsStateWithLifecycle()
-    val player = remember(vm, appData) { PlayerHandle(vm, playerState, position, loading, appData, scope) { nowPlaying = true } }
+    val starting = vm.starting.collectAsStateWithLifecycle()
+    val player = remember(vm, appData) { PlayerHandle(vm, playerState, position, loading, starting, appData, scope) { nowPlaying = true } }
     LaunchedEffect(vm) {
         // Only the last one: queueing five songs should not show five after each other.
         var toast: Toast? = null
@@ -171,6 +173,13 @@ fun SignedInApp(session: Session) {
     val playlists = remember(session) { app.personalPlaylists.of(session) }
     val yourMusic = remember(session) { app.yourMusic.of(session) }
     LaunchedEffect(playlists) { playlists.renamed.collect { appData.invalidate() } }
+    LaunchedEffect(appData) {
+        app.songStations.collect { (of, station) ->
+            if (of != session) return@collect
+            appData.stationSaved(station)
+            appData.invalidate()
+        }
+    }
     val nav = rememberNavigator()
     // Each open page keeps its scroll position, search text and tabs, so back returns to where the user was.
     val pageStates = rememberSaveableStateHolder()
@@ -223,6 +232,8 @@ fun SignedInApp(session: Session) {
         val bars = if (playerOnTop) WindowInsets.navigationBars else WindowInsets(bottom = barsHeight)
         Box(Modifier.fillMaxSize().windowInsetsPadding(bars.union(ime)), contentAlignment = Alignment.BottomCenter) { PlaylistMessages() }
         AddToPlaylistDialog()
+        // The list has ended, and something else plays. In a box of its own: as large as the page it would hide that from TalkBack.
+        Box { Announcement(playerState.value.playing?.takeIf { it.isSimilar }?.let { "The list has ended. Now playing songs: ${it.name}" }.orEmpty()) }
     }
 }
 

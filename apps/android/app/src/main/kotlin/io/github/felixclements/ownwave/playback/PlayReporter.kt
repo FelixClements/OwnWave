@@ -36,11 +36,14 @@ class PlayReporter(
     /** When the sound came on, while it is on. */
     private var since: Long? = null
 
+    /** Whether a song counts as played at [positionMs], however often it is asked. */
+    fun counts(positionMs: Long, durationMs: Long): Boolean =
+        positionMs >= if (durationMs > 0) min(countsAfterMs, durationMs / 2) else countsAfterMs
+
     /** True exactly once per [itemKey], when [positionMs] has passed the threshold. */
     fun shouldReport(itemKey: String, positionMs: Long, durationMs: Long): Boolean {
         if (itemKey == reported) return false
-        val threshold = if (durationMs > 0) min(countsAfterMs, durationMs / 2) else countsAfterMs
-        if (positionMs < threshold) return false
+        if (!counts(positionMs, durationMs)) return false
         reported = itemKey
         return true
     }

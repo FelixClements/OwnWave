@@ -13,11 +13,15 @@ data class Source(
     val query: String = "",
     /** The recently played songs. The API has no type for them, so they count as `library`. */
     val recent: Boolean = false,
+    /** The list that similar songs follow. It has the page, and they have none. */
+    val after: Source? = null,
 ) {
     val isStation: Boolean get() = type == STATION
+    val isSimilar: Boolean get() = type == SIMILAR
 
     /** Two sources are the same when their page is: a name can change. */
-    fun samePage(other: Source?): Boolean = other != null && copy(name = other.name) == other
+    fun samePage(other: Source?): Boolean =
+        other != null && copy(name = other.name, after = other.after) == other && (after == null || after.samePage(other.after))
 
     companion object {
         const val STATION = "station"
@@ -28,6 +32,9 @@ data class Source(
         const val PLAYLIST = "playlist"
         const val PERSONAL_PLAYLIST = "personal_playlist"
         const val SEARCH = "search"
+
+        /** Songs that sound like a list, after its end. Not a list that can be started, read or saved as one. */
+        const val SIMILAR = "similar"
 
         /** What a list can be. A type that is not here is not read from a media id or a resume point. */
         val LISTS = setOf(LIKED, LIBRARY, ARTIST, RELEASE, PLAYLIST, PERSONAL_PLAYLIST, SEARCH)
@@ -41,6 +48,9 @@ data class Source(
         fun playlist(id: String, name: String) = Source(PLAYLIST, id, name)
         fun personalPlaylist(id: String, name: String) = Source(PERSONAL_PLAYLIST, id, name)
         fun search(query: String) = Source(SEARCH, name = "Search: $query", query = query)
+
+        /** [like]: what they sound like, for the user. */
+        fun similar(after: Source, like: String) = Source(SIMILAR, name = "Similar to $like", after = after)
     }
 }
 

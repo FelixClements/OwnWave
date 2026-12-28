@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -71,6 +72,7 @@ import io.github.felixclements.ownwave.ui.common.Art
 import io.github.felixclements.ownwave.ui.common.ArtistLinks
 import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.LocalAppData
+import io.github.felixclements.ownwave.ui.common.OwButton
 import io.github.felixclements.ownwave.ui.common.OwIconButton
 import io.github.felixclements.ownwave.ui.common.SongMenu
 import io.github.felixclements.ownwave.ui.common.SongMenuTarget
@@ -151,6 +153,7 @@ private fun playingFrom(source: Source?) = when (source?.type) {
     Source.PERSONAL_PLAYLIST -> "PLAYING FROM YOUR PLAYLIST"
     Source.LIKED, Source.LIBRARY -> "PLAYING FROM YOUR LIBRARY"
     Source.SEARCH -> "PLAYING FROM SEARCH"
+    Source.SIMILAR -> "PLAYING SIMILAR SONGS"
     else -> "PLAYING FROM STATION"
 }
 
@@ -224,7 +227,9 @@ private fun NowPlayingPage(say: (String) -> Unit, onClose: () -> Unit) {
             ) {
                 OwIconButton(Icons.Default.ExpandMore, "Close now playing", onClose, tint = Ow.Ink, iconSize = 28.dp)
                 PlayingFrom(state, names, onClose, Modifier.weight(1f))
-                SongMenu(SongMenuTarget(track.title, track.toSong(), state.source), tint = Ow.Ink, onNavigate = onClose)
+                // A song that plays on in its new station did not come from there.
+                val hidden = track.from?.isStation != true
+                SongMenu(SongMenuTarget(track.title, track.toSong(), state.source, hidden), tint = Ow.Ink, onNavigate = onClose)
             }
         }
         item {
@@ -247,7 +252,7 @@ private fun NowPlayingPage(say: (String) -> Unit, onClose: () -> Unit) {
                         )
                     }
                     val trackId = track.trackId
-                    val stationId = state.source?.takeIf { it.isStation }?.id
+                    val stationId = track.from?.takeIf { it.isStation }?.id
                     if (trackId != null && stationId != null) {
                         OwIconButton(Icons.Default.VisibilityOff, "Not in this station: ${track.title}", { player.hide(stationId, trackId) })
                     }
@@ -258,7 +263,7 @@ private fun NowPlayingPage(say: (String) -> Unit, onClose: () -> Unit) {
                 }
                 SeekBar(player, Modifier.padding(top = 16.dp))
                 Row(
-                    Modifier.padding(top = 16.dp, bottom = 40.dp).widthIn(max = 400.dp).fillMaxWidth(),
+                    Modifier.padding(top = 16.dp).widthIn(max = 400.dp).fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -307,11 +312,26 @@ private fun NowPlayingPage(say: (String) -> Unit, onClose: () -> Unit) {
                         iconSize = 24.dp,
                     )
                 }
+                StationButton(player, track, Modifier.padding(top = 12.dp, bottom = 24.dp))
             }
         }
         upNext(state, list, state.playing.shownName(names), player, say, onClose)
         item { Spacer(Modifier.navigationBarsPadding().height(40.dp)) }
     }
+}
+
+/** Makes a station of the song that plays, which goes on meanwhile and after it. */
+@Composable
+private fun StationButton(player: PlayerHandle, track: TrackUi, modifier: Modifier) {
+    val trackId = track.trackId ?: return
+    val label = if (track.from?.isSimilar == true) "Make it a station" else "Start station"
+    OwButton(
+        label,
+        { player.startStation(trackId) },
+        modifier.heightIn(min = 48.dp).semantics { contentDescription = "$label: ${track.title}" },
+        icon = Icons.Default.Radio,
+        loading = player.starting == trackId,
+    )
 }
 
 /** Thin bar that fills with the accent, with times on both sides (the web's `ow-slider`). */

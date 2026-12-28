@@ -1,13 +1,16 @@
 package io.github.felixclements.ownwave.playback
 
 import io.github.felixclements.ownwave.api.models.Listen
+import io.github.felixclements.ownwave.data.Beyond
 import io.github.felixclements.ownwave.data.ListPoint
 import io.github.felixclements.ownwave.data.ResumePoint
+import io.github.felixclements.ownwave.data.SimilarSongs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -70,18 +73,35 @@ interface QueuePlayer {
 
     /** Playback stopped by itself. */
     fun problem(message: String)
+
+    /** Something that is shown is another than before, and the songs may be the same. */
+    fun updated()
 }
 
 /** A list to start: at the row [from], or at its first song, or all of it [shuffle]d. */
 class ListStart(val list: SongList, val from: String? = null, val shuffle: Boolean = false)
+
+/** How the station of a song started. */
+enum class SongStart {
+    STARTED,
+
+    /** The song played already, and goes on as the first of its station. */
+    PLAYS_ON,
+
+    /** The station played already. */
+    PLAYING,
+
+    /** All of its songs are banned or hidden: what played goes on. */
+    EMPTY,
+}
 
 /** Something else was started before this was loaded. */
 class Superseded : CancellationException("Something else was started")
 
 /**
  * What the player plays and what comes after it: a station, which never ends ([StationQueue]), or a
- * list, which ends after its last song ([ListQueue]), and before that the songs the user queued (ADR
- * 0010). It belongs to the service, so it goes on without a screen. Plain Kotlin, so it is unit tested
+ * list, which ends after its last song ([ListQueue]), and before that the songs the user queued. After a
+ * list songs can follow that sound like it ([SimilarQueue]) (ADR 0010). It belongs to the service, so it goes on without a screen. Plain Kotlin, so it is unit tested
  * without a player. Main thread only.
  *
  * The player gets only a part of a long list, and more of it as it gets near the end of that part.
@@ -89,7 +109,7 @@ class Superseded : CancellationException("Something else was started")
  * what was started after it, also not when that is the same list or station again.
  *
  * The player has one line of songs: those of the source, with the queued ones right after the current
- * song. What is queued is kept here ([queued]) and the line follows it ([line]). A queued song in it has
+ * song, and the similar ones behind the last one of the list. What is queued is kept here ([queued]) and the line follows it ([line]). A queued song in it has
  * a key and no row, so it is never taken for the place where the list is ([At]).
  */
 class PlaybackQueue(
@@ -99,6 +119,8 @@ class PlaybackQueue(
     private val loadPage: suspend (Source, Int, Int) -> Result<SongPage>,
     /** The ids of all songs the user banned. */
     private val loadBans: suspend () -> Result<Set<String>> = { Result.success(emptySet()) },
+    /** Songs that sound like the first ones, without the second ones. */
+    private val findSimilar: suspend (List<String>, List<String>) -> Result<List<Song>> = { _, _ -> Result.success(emptyList()) },
     private val newSeed: () -> Long = Random::nextLong,
     private val newKey: () -> String = { Random.nextLong().toULong().toString(36) },
 ) {
@@ -124,6 +146,53 @@ class PlaybackQueue(
 
         /** See [PlaybackQueue.over]. */
         var over = false
+
+        /** What follows the list, and what the user reads that it sounds like. */
+        var similar = SimilarQueue()
+        var like: String? = null
+
+        /** Tells whether what is saved in two files belongs together. */
+        var similarId = ""
+
+        /** The request for similar songs. */
+        var asking: Job? = null
+
+        /** The list is over and nothing follows yet: this ends the wait. */
+        var patience: Job? = null
+
+        /** The song during which they were asked for last. For it nothing follows when [none] or [failed]. */
+        var askedIn: MediaIds.TrackRef? = null
+        var none = false
+        var failed = false
+
+        /** The songs of the list from its start on, when it was resumed in the middle, and where to read on. */
+        val read = HashSet<String>()
+        var readFrom: Int? = 0
+
+        fun cancel() {
+            job?.cancel()
+            stopAsking()
+        }
+
+        fun stopAsking() {
+            asking?.cancel()
+            asking = null
+            stopWaiting()
+        }
+
+        fun stopWaiting() {
+            patience?.cancel()
+            patience = null
+        }
+
+        /** The list starts over: nothing is known of what follows it then. */
+        fun forgetSimilar() {
+            stopAsking()
+            similar = SimilarQueue()
+            askedIn = null
+            none = false
+            failed = false
+        }
     }
 
     private val stationQueue = StationQueue()
@@ -164,7 +233,38 @@ class PlaybackQueue(
     /** Songs in a row that could not be played. */
     private var failures = 0
 
+    /** Whether similar songs follow a list. */
+    var playOn = false
+        private set
+
+    /** The last songs that counted as played since the source was started, the latest last. Similar songs go by them. */
+    private var counted = listOf<String>()
+
+    /** The last one that made a sound. */
+    private var sounded: String? = null
+
     val source: Source? get() = run?.source
+
+    /** What the user hears, apart from queued songs: the source, or the similar songs after it. */
+    val shown: Source? get() = run?.let { if (it.similar.beyond) it.similarSource() else it.source }
+
+    /** Whether the list is over and similar songs play. */
+    val beyond: Boolean get() = run?.similar?.beyond == true
+
+    /** Whether the list is over, and waits for what follows. */
+    val waitsForSimilar: Boolean get() = run?.patience != null
+
+    /** Whether similar songs were asked for during this song, and there are none. */
+    val noneSimilar: Boolean get() = run?.let { it.none && it.askedIn == current } == true
+
+    /** What the similar songs after the list are called. */
+    val similarName: String? get() = run?.takeIf { !it.source.isStation && (it.list != null || it.like != null) }?.similarSource()?.name
+
+    /** Whether more is to come than was read: a station always goes on. */
+    val hasMore: Boolean get() = run?.let { it.list?.more ?: true } == true
+
+    /** Whether the player still has what played before. */
+    val isChanging: Boolean get() = expected != null
 
     /** Whether something that was started is still loading. */
     val isStarting: Boolean get() = starting != null
@@ -265,6 +365,13 @@ class PlaybackQueue(
         run?.resumed = point
         run?.at = At(0, point.list?.row?.takeIf { it.isNotEmpty() })
         run?.over = point.list?.over == true
+        counted = point.counted
+        point.follow?.let { follow ->
+            run?.similar = SimilarQueue(follow.songs, point.beyond != null, point.beyond?.song?.id)
+            run?.similarId = follow.id
+            run?.like = follow.source.name
+            player.loaded(follow.songs)
+        }
         expected = ref(point.song(), point.playedFrom)
         if (point.key != null) {
             entries[point.key] = Queued(point.song(), point.playedFrom)
@@ -273,7 +380,7 @@ class PlaybackQueue(
             player.loaded(listOf(point.song()))
         }
         // The songs of a list say it themselves.
-        if (point.key != null || point.stationId != null) unchecked = true
+        if (point.key != null || point.stationId != null || point.follow != null) unchecked = true
         point
     }
 
@@ -291,12 +398,18 @@ class PlaybackQueue(
     private fun begin(next: Run?) {
         // It was queued into an empty player and never had its turn.
         playing?.takeIf { it.key != heardKey && it !in queued }?.let { queued = listOf(it) + queued }
-        run?.job?.cancel()
+        replace(next)
+        player.started()
+    }
+
+    private fun replace(next: Run?) {
+        run?.cancel()
         run = next
         expected = null
         leaving = null
         failures = 0
-        player.started()
+        counted = emptyList()
+        sounded = null
     }
 
     private fun ref(song: Song, source: Source) = MediaIds.parseTrack(MediaIds.track(song, source))
@@ -307,6 +420,46 @@ class PlaybackQueue(
         val list = run.list ?: return run.resumed?.list?.takeIf { it.row == row.orEmpty() }?.copy(over = run.over)
         val place = if (row == null) -1 else list.placeOf(row) ?: return null
         return ListPoint(run.source, row.orEmpty(), place, list.began, list.seed, list.mixed, run.over)
+    }
+
+    /**
+     * What to save of the similar songs: those to come, and as many before them as the player gets.
+     * They change seldom, so they are not in the file that has the position.
+     */
+    val similarSongs: SimilarSongs?
+        get() = run?.takeIf { it.similar.songs.isNotEmpty() || it.similar.beyond }?.let { run ->
+            SimilarSongs(run.similarId, run.similarSource(), run.similar.before(null, BEHIND) + run.similar.toCome)
+        }
+
+    /**
+     * Adds to [point], which has the song that plays, what it takes to go on after the list. While a
+     * similar song plays, the rest says where the list was: at its last song, from the start. That is
+     * what an older app goes on with.
+     */
+    fun withSimilar(point: ResumePoint): ResumePoint {
+        val run = run?.takeIf { !it.source.isStation } ?: return point
+        val saved = point.copy(counted = counted, follow = similarSongs)
+        val similar = run.similar
+        return when {
+            point.key != null -> saved.copy(beyond = if (similar.beyond) Beyond(similar.songs.find { it.id == similar.at }) else null)
+            current?.isSimilar != true -> saved
+            else -> {
+                val song = point.song()
+                val last = run.list?.let { list -> list.songs.find { it.row == run.at.row } } ?: run.resumed?.takeIf { it.key == null }?.copy(beyond = null)?.song() ?: song
+                saved.copy(
+                    trackId = last.id,
+                    title = last.title,
+                    artist = last.artist,
+                    album = last.album,
+                    durationMs = last.durationMs,
+                    positionMs = 0,
+                    artists = last.artists,
+                    releaseId = last.releaseId,
+                    list = listPoint() ?: ListPoint(run.source, "", -1),
+                    beyond = Beyond(song, point.positionMs),
+                )
+            }
+        }
     }
 
     // --- The songs the user queues ---------------------------------------------------------------
@@ -335,7 +488,7 @@ class PlaybackQueue(
         entries[new.key] = new
         change(if (first) listOf(new) + queued else queued + new)
         // What was over waited for a song to go on with.
-        if (run?.waiting == true || (run == null && player.ended)) goOn()
+        if (run?.waiting == true || waitsForSimilar || (run == null && player.ended)) goOn()
     }
 
     /** Takes a queued song out, if it is still to come. */
@@ -404,6 +557,8 @@ class PlaybackQueue(
                 fill()
             }
         }
+        // In the list's order there can be songs after the last shuffled one.
+        if (run.patience != null) goOn()
     }
 
     /** Shuffles what is still to come once all of the list is here. Until then it goes on in order. */
@@ -434,6 +589,8 @@ class PlaybackQueue(
         if (current?.key != null) while (keep > 0 && player.trackAt(keep - 1)?.key != null) keep--
         if (keep > 0) player.remove(0, keep)
         run.reorder(list.inOrder())
+        // The list was over, so all of it still is.
+        if (run.similar.beyond) run.at = At(run.at.round, run.list?.songs?.lastOrNull()?.row)
         fill()
     }
 
@@ -462,6 +619,8 @@ class PlaybackQueue(
             run.rounds.keys.removeAll { it > run.at.round }
         }
         fill()
+        // The list starts again instead, or it is over now.
+        if (run != null && run.patience != null && !run.playsOn) goOn()
     }
 
     /** The list once more, in a new order when it is shuffled. */
@@ -483,6 +642,8 @@ class PlaybackQueue(
         val run = run ?: return
         val list = run.list
         when {
+            // The list is behind it, also when it has grown since.
+            run.similar.beyond && run.playsOn && list != null -> Unit
             run.source.isStation -> if (stationQueue.needsRefill(player.index, player.size - queued.size)) refill(run)
             list == null -> find(run)
             list.after(run.at.row, READ_WHEN_LEFT + 1).size > READ_WHEN_LEFT -> Unit
@@ -521,10 +682,41 @@ class PlaybackQueue(
                     if (player.trackAt(i).let { it?.key == null && it?.trackId == now.trackId }) player.remove(i)
                 }
             }
+            // So do similar songs, once.
+            if (run != null && run.similar.toCome.any { it.id == now.trackId }) {
+                run.similar.remove(now.trackId)
+                removeSimilar(from = player.index + 1) { it == now.trackId }
+            }
         }
         val back = (player.index + 1 until player.size).mapNotNull { player.trackAt(it)?.key?.let(entries::get) }.filter { it !in queued }
         if (back.isNotEmpty()) queued = back + queued
-        if (run != null) (player.index downTo 0).firstNotNullOfOrNull { run.at(it) }?.let { run.at = it }
+        if (run != null) place(run)
+    }
+
+    /** Where the player is in the list, or in what follows it. */
+    private fun place(run: Run) {
+        for (i in player.index downTo 0) {
+            val ref = player.trackAt(i)?.takeIf { it.key == null } ?: continue
+            if (ref.isSimilar) {
+                // One that was banned is still there until the next one plays.
+                if (ref.trackId in run.similar) run.similar.goTo(ref.trackId)
+                return
+            }
+            val at = run.at(i) ?: continue
+            if (at.round > run.at.round) {
+                run.forgetSimilar()
+                removeSimilar(from = 0)
+            }
+            run.at = at
+            run.similar.leave()
+            return
+        }
+    }
+
+    private fun removeSimilar(from: Int, which: (String) -> Boolean = { true }) {
+        for (i in player.size - 1 downTo from) {
+            if (i != player.index && player.trackAt(i)?.takeIf { it.isSimilar }?.let { which(it.trackId) } == true) player.remove(i)
+        }
     }
 
     /** The place in the list of the song at [index], or null when it is not one of the list. */
@@ -557,31 +749,62 @@ class PlaybackQueue(
         }
     }
 
-    /** Keeps enough songs of the list around the current one in the player. */
+    /** Keeps enough songs of the list around the current one in the player, and the similar ones behind it. */
     private fun feed(run: Run) {
-        if (player.size == 0 || run.list == null) return
-        val coming = (player.index + 1 until player.size).asSequence().mapNotNull { run.at(it) }.take(AHEAD / 2).count()
-        if (coming < AHEAD / 2) {
-            val last = (player.size - 1 downTo 0).firstNotNullOfOrNull { run.at(it) } ?: run.at
-            val list = run.rounds.getValue(last.round)
-            val next = list.after(last.row, AHEAD)
-            add(run, player.size, next, last.round)
-            // The list repeats: one more round, when this is not that already.
-            if (repeat == Repeat.ALL && next.size < AHEAD && !list.more && last.round == run.at.round) {
-                val round = last.round + 1
-                val following = run.rounds[round] ?: if (list.fromTop && !list.isEmpty) again(list) else null
-                if (following != null) {
-                    run.rounds[round] = following
-                    add(run, player.size, following.after(null, AHEAD), round)
-                }
-            }
-        }
-        if (player.index < BEHIND_LEFT) {
-            val first = (0 until player.size).firstNotNullOfOrNull { run.at(it) }
+        if (player.size == 0) return
+        if (!run.playsOn) removeSimilar(from = player.index + 1)
+        if (run.list != null) feedList(run)
+        if (run.playsOn) feedSimilar(run)
+        if (player.index >= BEHIND_LEFT) return
+        val first = (0 until player.size).firstNotNullOfOrNull { i -> player.trackAt(i)?.takeIf { (it.isSimilar && it.trackId in run.similar) || run.at(i) != null } }
+        if (first?.isSimilar == true || (first == null && run.similar.beyond)) {
+            // Without one of them in the player, the one it is at comes before the queued ones.
+            val before = run.similar.before(first?.trackId, BEHIND)
+            if (before.isNotEmpty()) player.add(0, before, run.similarSource())
+            if (before.size < BEHIND) add(run, 0, run.list?.upTo(run.at.row, BEHIND).orEmpty(), run.at.round)
+        } else {
             // Without a song of the list in the player, the one it is at comes before the queued ones.
             val before = if (first == null) run.list?.upTo(run.at.row, BEHIND) else run.rounds[first.round]?.before(first.row, BEHIND)
-            add(run, 0, before.orEmpty(), (first ?: run.at).round)
+            add(run, 0, before.orEmpty(), first?.round ?: run.at.round)
         }
+    }
+
+    private fun feedList(run: Run) {
+        val coming = (player.index + 1 until player.size).asSequence().mapNotNull { run.at(it) }.take(AHEAD / 2).count()
+        if (coming >= AHEAD / 2) return
+        val last = (player.size - 1 downTo 0).firstNotNullOfOrNull { run.at(it) } ?: run.at
+        val list = run.rounds.getValue(last.round)
+        val over = run.similar.beyond && last.round == run.at.round
+        val next = if (over) emptyList() else list.after(last.row, AHEAD)
+        val end = (player.index + 1 until player.size).firstOrNull { player.trackAt(it)?.isSimilar == true } ?: player.size
+        add(run, end, next, last.round)
+        // The list repeats: one more round, when this is not that already.
+        if (repeat == Repeat.ALL && next.size < AHEAD && !list.more && last.round == run.at.round) {
+            val round = last.round + 1
+            val following = run.rounds[round] ?: if (list.fromTop && !list.isEmpty) again(list) else null
+            if (following != null) {
+                run.rounds[round] = following
+                add(run, player.size, following.after(null, AHEAD), round)
+            }
+        }
+    }
+
+    /** Puts the similar songs that are to come behind the last song of the list, once that is in the player. */
+    private fun feedSimilar(run: Run) {
+        if (!run.similar.beyond) {
+            val last = (player.size - 1 downTo 0).firstNotNullOfOrNull { run.at(it) } ?: run.at
+            if (run.rounds.getValue(last.round).after(last.row, 1).isNotEmpty()) return
+        }
+        val there = (player.index + 1 until player.size).mapNotNullTo(HashSet()) { i -> player.trackAt(i)?.takeIf { it.isSimilar }?.trackId }
+        val missing = run.similar.toCome.filter { it.id !in there }
+        if (missing.isNotEmpty()) player.add(player.size, missing, run.similarSource())
+    }
+
+    private fun Run.similarSource(): Source {
+        val list = list?.source ?: source
+        // A song that was found by search is a list of its own, and gives its title.
+        val name = like ?: Source.similar(list, rounds[0]?.songs?.firstOrNull()?.title?.takeIf { list.type == Source.SEARCH } ?: list.name).name.also { like = it }
+        return Source(Source.SIMILAR, name = name, after = list)
     }
 
     private fun add(run: Run, at: Int, songs: List<Song>, round: Int) {
@@ -609,12 +832,14 @@ class PlaybackQueue(
         // It was left, and only waited for the next one to be here.
         if (leaving != null && leaving == current) return goOn()
         heardKey = current?.key
+        sounded = current?.trackId
         fill()
     }
 
     /** The user went to another place, so nothing waits for the next song any more. */
     fun onSeek() {
         run?.waiting = false
+        run?.stopWaiting()
         run?.over = false
     }
 
@@ -677,12 +902,211 @@ class PlaybackQueue(
         player.loaded(page.songs)
     }
 
+    // --- What follows a list ---------------------------------------------------------------------
+
+    /**
+     * Whether similar songs follow now, or can once the list is at its end. "Repeat all" starts the
+     * list again instead, and "repeat one" keeps to those that play already.
+     */
+    private val Run.playsOn: Boolean
+        get() = playOn && !source.isStation && when {
+            similar.beyond -> repeat != Repeat.ALL
+            else -> repeat == Repeat.OFF && list?.let { !it.more && !it.isEmpty } == true
+        }
+
+    /** Whether similar songs follow a list. Switched off, one that plays is the last. */
+    fun setPlayOn(on: Boolean) {
+        if (on == playOn) return
+        val waits = waitsForSimilar
+        playOn = on
+        run?.apply {
+            askedIn = null
+            if (!on) {
+                asking?.cancel()
+                asking = null
+                similar.dropToCome()
+            }
+        }
+        player.changed()
+        if (waits) goOn() else fill()
+    }
+
+    /**
+     * Call it now and then while a song makes sound, with whether it counts as played yet. Similar
+     * songs are asked for here, early enough for the first one to be loaded before the list ends.
+     */
+    fun onProgress(counts: Boolean) {
+        val now = current
+        if (now == null || now == leaving || !arrived()) return
+        if (counts && counted.lastOrNull() != now.trackId) counted = (counted - now.trackId + now.trackId).takeLast(GO_BY)
+        val run = run ?: return
+        if (!run.playsOn || run.askedIn == now) return
+        val left = run.similar.toCome.size
+        val due = when {
+            run.similar.beyond -> left <= READ_WHEN_LEFT
+            else -> counts && left == 0 && queued.isEmpty() && run.list?.after(run.at.row, 1)?.isEmpty() == true
+        }
+        if (due) ask(run)
+    }
+
+    private fun ask(run: Run) {
+        if (run.asking != null) return
+        run.askedIn = current
+        run.none = false
+        run.failed = false
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val result = similarTo(run)
+            ensureActive()
+            run.asking = null
+            if (this@PlaybackQueue.run === run) answer(run, result)
+        }
+        run.asking = job
+        job.start()
+    }
+
+    private suspend fun similarTo(run: Run): Result<List<Song>> {
+        // Every song was skipped: the last one says at least what the user had chosen.
+        val by = counted.filter { banned[it] != true }.ifEmpty { listOfNotNull(sounded?.takeIf { banned[it] != true }) }
+        if (by.isEmpty()) return Result.success(emptyList())
+        val list = run.list
+        if (list == null || !list.fromTop || list.more) readWhole(run)?.let { return Result.failure(it) }
+        val played = run.similar.songs.reversed() + list?.songs.orEmpty().reversed()
+        return findSimilar(by, leftOut(queued.map { it.song } + listOfNotNull(playing?.song), played, list?.known.orEmpty() + run.read))
+    }
+
+    /** Reads which songs a list has that was resumed near its end, once. Returns why it could not; the next try goes on from there. */
+    private suspend fun readWhole(run: Run): Throwable? {
+        while (true) {
+            val from = run.readFrom?.takeIf { it < MAX_LEFT_OUT } ?: return null
+            val page = loadPage(run.list?.source ?: run.source, from, PAGE).getOrElse { return it }
+            page.songs.mapTo(run.read) { it.id }
+            run.readFrom = page.next.takeIf { page.more && page.songs.isNotEmpty() }
+        }
+    }
+
+    private fun answer(run: Run, result: Result<List<Song>>) {
+        val known = HashSet(run.list?.known.orEmpty() + run.read)
+        run.similar.songs.mapTo(known) { it.id }
+        queued.mapTo(known) { it.song.id }
+        playing?.let { known += it.song.id }
+        val fresh = result.getOrNull().orEmpty().filter { !isBanned(it) && known.add(it.id) }
+        if (fresh.isNotEmpty()) {
+            if (run.similar.songs.isEmpty() && !run.similar.beyond) run.similarId = newKey()
+            run.similar.add(fresh)
+            player.loaded(fresh)
+        }
+        run.none = result.isSuccess && fresh.isEmpty()
+        if (run.patience != null) {
+            if (fresh.isEmpty()) noneCame(run, failed = result.isFailure) else goOn()
+        } else {
+            line()
+            player.updated()
+        }
+    }
+
+    /** The list is over and nothing is here yet. It does not wait for long: music that starts by itself much later is a surprise. */
+    private fun waitForSimilar(run: Run) {
+        if (run.patience == null) {
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                delay(WAIT_FOR_SIMILAR_MS)
+                if (this@PlaybackQueue.run !== run) return@launch
+                run.asking?.cancel()
+                run.asking = null
+                noneCame(run, failed = true)
+            }
+            run.patience = job
+            job.start()
+            player.waiting()
+            // Not a sound more of a song that was banned.
+            if (leaving != null) player.stop()
+        }
+        ask(run)
+    }
+
+    private fun noneCame(run: Run, failed: Boolean) {
+        run.askedIn = current
+        run.none = !failed
+        run.failed = failed
+        val unplayable = failures > 0 && !run.similar.beyond
+        goOn()
+        if (unplayable && !player.wantsToPlay) lastFailed()
+    }
+
+    /**
+     * Whether [onNext] does something on the last song that the player has: similar songs can follow,
+     * or "repeat one" keeps the list from ending.
+     */
+    val goesOn: Boolean
+        get() {
+            val run = run ?: return false
+            if (expected != null || run.source.isStation) return false
+            return run.playsOn || (repeat == Repeat.ONE && run.list?.let { !it.more && it.after(run.at.row, 1).isEmpty() } == true)
+        }
+
+    /** Next, when the player has no next song. */
+    fun onNext() {
+        if (!goesOn || waitsForSimilar) return
+        run?.over = false
+        player.endListen(Listen.EndReason.NEXT)
+        player.stop()
+        goOn()
+    }
+
+    /**
+     * Starts the station of a song, which [make] has the server make: it gives the id of the station,
+     * and of the copy of the song that it has. If that song plays already, it plays on without a break
+     * and what comes after it changes. Until the station can start, and when it cannot, what played goes on.
+     */
+    suspend fun startSongStation(songId: String, make: suspend () -> Pair<String, String?>): SongStart = starting {
+        val (id, copy) = make()
+        currentCoroutineContext().ensureActive()
+        val source = Source.station(id)
+        if (run?.source == source && player.size > 0 && arrived()) {
+            player.play()
+            return@starting SongStart.PLAYING
+        }
+        val songs = loadStation(id).getOrThrow().filterNot(::isBanned)
+        currentCoroutineContext().ensureActive()
+        val now = current
+        val plays = now != null && arrived() && now != leaving && !player.ended && !waitsForSimilar && run?.waiting != true
+        when {
+            plays && (now.trackId == songId || now.trackId == copy) -> {
+                playOnIn(source, songs.filter { it.id != now.trackId && it.id != copy })
+                SongStart.PLAYS_ON
+            }
+            songs.isEmpty() -> SongStart.EMPTY
+            else -> {
+                begin(Run(source))
+                player.loaded(songs)
+                player.set(songs, source, 0)
+                player.play()
+                SongStart.STARTED
+            }
+        }
+    }
+
+    /** Goes on with a station from the current song. That one stays as it is, so it is one listen, of what it was started from. */
+    private fun playOnIn(source: Source, songs: List<Song>) {
+        replace(Run(source))
+        dropSource(from = player.index + 1)
+        if (player.index > 0) player.remove(0, player.index)
+        player.changed()
+        player.loaded(songs)
+        if (songs.isNotEmpty()) player.add(player.size, songs, source)
+        fill()
+        player.play()
+    }
+
+    // --- The end of a song -----------------------------------------------------------------------
+
     /** The current song is over: to the next one, or the end. [failure] is why the next one could not be read. */
     private fun goOn(failure: Throwable? = null) {
         val run = run
         run?.waiting = false
         line()
         val list = run?.list
+        val follows = run?.playsOn == true && !((run.none || run.failed) && run.askedIn == current)
+        if (!follows || player.index + 1 < player.size) run?.stopWaiting()
         when {
             player.index + 1 < player.size -> next()
             run == null -> if (current?.key != null || leaving != null) empty()
@@ -692,7 +1116,8 @@ class PlaybackQueue(
                 player.stop()
                 player.problem("Could not load more songs of ${run.source.name.ifEmpty { "this station" }}.")
             }
-            run.source.isStation || list == null || list.more || needsTop(run, list) -> {
+            follows -> waitForSimilar(run)
+            run.source.isStation || list == null || (list.more && !run.similarEnds) || needsTop(run, list) -> {
                 run.waiting = true
                 player.waiting()
                 // Not a sound more of a song that was banned.
@@ -716,9 +1141,18 @@ class PlaybackQueue(
         line()
     }
 
-    /** The list is over: back to its first song, which waits there paused. */
+    /** Whether it was over before, and the similar songs are now. */
+    private val Run.similarEnds: Boolean get() = similar.beyond && repeat != Repeat.ALL
+
+    /**
+     * The list is over: back to its first song, which waits there paused. That is silent, unless
+     * similar songs have played: the music went on by itself, so the user does not expect it to end.
+     */
     private fun finish(run: Run, list: ListQueue) {
         player.pause()
+        if (run.similar.beyond && run.playsOn) {
+            player.problem(if (run.failed) "Playback stopped: could not load more similar songs" else "Playback stopped: there are no more similar songs")
+        }
         player.newRound()
         if (list.fromTop) return startOver(run, list)
         // It was resumed in the middle, so its start was never read.
@@ -740,6 +1174,7 @@ class PlaybackQueue(
         val (songs, index) = list.around(row, BEHIND, AHEAD)
         run.rounds.clear()
         run.rounds[run.at.round] = list
+        run.forgetSimilar()
         leaving = null
         player.set(songs.inRound(run.at.round), list.source, index)
     }
@@ -766,7 +1201,9 @@ class PlaybackQueue(
             list.take(page)
             run.resumed = null
             run.rounds[0] = list
-            if (point.key != null) {
+            if (run.similar.beyond && !list.more) {
+                run.at = At(0, list.songs.lastOrNull()?.row)
+            } else if (point.key != null || run.similar.beyond) {
                 run.at = At(0, list.rowAt(saved.row, saved.place))
             } else {
                 val song = point.song()
@@ -805,7 +1242,10 @@ class PlaybackQueue(
             ensureActive()
             run.job = null
             if (this@PlaybackQueue.run !== run) return@launch
+            val before = goesOn
             then(result)
+            // The last page can be empty: then the player has no new song that would tell.
+            if (goesOn != before) player.updated()
             // Shuffle was switched on while this loaded.
             if (this@PlaybackQueue.run === run && run.shuffling) mix(run)
         }
@@ -845,6 +1285,7 @@ class PlaybackQueue(
                 if (round == at.round && at.row != null && isSong(at.row, trackId)) at = At(round, list.rowBefore(at.row, trackId))
                 list.remove(trackId)
             }
+            similar.remove(trackId)
         }
         drop { it.trackId == trackId }
     }
@@ -860,7 +1301,8 @@ class PlaybackQueue(
         for (i in player.size - 1 downTo 0) {
             if (i != player.index && player.trackAt(i)?.let(gone) == true) player.remove(i)
         }
-        if (run?.list?.let { it.isEmpty && !it.more } == true) end()
+        // Similar songs go on without the list.
+        if (run?.let { r -> r.similar.songs.isEmpty() && r.list?.let { it.isEmpty && !it.more } == true } == true) end()
         if (now == null) return fill()
         entries.remove(now.key)
         // It leaves when the next one is there: a player that loses its last song would go to its first one.
@@ -878,8 +1320,9 @@ class PlaybackQueue(
             checking = null
             result.onSuccess { ids ->
                 unchecked = false
+                run?.similar?.apply { songs.filter { it.id in ids && banned[it.id] != false }.forEach { remove(it.id) } }
                 drop { ref ->
-                    val since = if (ref.key == null) ref.stationId != null else entries[ref.key]?.song?.banned == false
+                    val since = if (ref.key == null) ref.stationId != null || ref.isSimilar else entries[ref.key]?.song?.banned == false
                     since && ref.trackId in ids && banned[ref.trackId] != false
                 }
             }
@@ -904,8 +1347,14 @@ class PlaybackQueue(
             return
         }
         if (station && current?.key == null) leaving = current
+        val said = beyond
         goOn()
-        if (!player.wantsToPlay && run?.source?.isStation != true) player.problem("The last song could not be played.")
+        if (!player.wantsToPlay && run?.source?.isStation != true && !said && failures > 0) lastFailed()
+    }
+
+    private fun lastFailed() {
+        failures = 0
+        player.problem("The last song could not be played.")
     }
 
     // --- Ending ----------------------------------------------------------------------------------
@@ -931,7 +1380,7 @@ class PlaybackQueue(
     }
 
     private fun end() {
-        run?.job?.cancel()
+        run?.cancel()
         run = null
         expected = null
     }
@@ -953,6 +1402,10 @@ class PlaybackQueue(
         /** How far to look for a saved song in a list that has grown. */
         const val MAX_FIND_PAGES = 4
         const val MAX_FAILURES = 3
+
+        /** Similar songs go by this many songs, and a list that is over waits this long for them. */
+        const val GO_BY = 5
+        const val WAIT_FOR_SIMILAR_MS = 10_000L
 
         /** How often to look for an order that does not begin with the song that ended the last one. */
         const val MAX_TRIES = 5

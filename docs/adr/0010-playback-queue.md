@@ -1,7 +1,7 @@
 # 0010: The playback queue has a source: a station or a list
 
 Status: accepted, 2026-12-27. Built in the web player (issues #180 and #181) and, by the same rules, in the Android app (issues #183 and #184). Similar songs after a list, 2026-12-28:
-built in the web player (issue #193), the Android app follows.
+built in the web player and the Android app (issue #193).
 
 ## Context
 
@@ -266,10 +266,13 @@ a screen and can be killed at any time.
   player, Now Playing, the notification and a headset start the old list again.
 - **"Play OwnWave"** goes on with what played last. A list goes on at its song
   and position, a station starts as before. Any other request searches stations.
-- **Next on the last song** does nothing. The song plays to its end, and then the
-  list goes back to its first song.
+- **Next on the last song** does nothing with the setting off. The song plays to
+  its end, and then the list goes back to its first song. If similar songs can
+  follow, Next is offered everywhere, in the notification, on a headset and in a
+  car too, and asks for them.
 - **An older app** that finds a saved list, or a kind of list it does not know,
-  has nothing to resume.
+  has nothing to resume. One from before the similar songs finds the list at its
+  last song, from its start.
 - **A play button with nothing saved** starts the station heard last. Android
   ends an app whose service does not show a notification within seconds, so the
   service shows one at once, whatever the server does. It asks for the station
@@ -309,6 +312,42 @@ a screen and can be killed at any time.
   list. One that has nothing left and gets no answer pauses, and Play asks again.
 - **A player that stops by itself** says so in the open app. Without the app on
   the screen Android shows no such text, only the paused notification.
+- **Similar songs** stand behind the list in the player's line of songs, and have
+  their own source there. The round that "repeat all" puts behind the list and
+  similar songs are never both there: what changes repeat or the setting takes
+  the others out first.
+- **To leave out the whole list** the service needs its ids, and the player holds
+  only a part of it. If the list was started or resumed in the middle, the
+  service reads it once more from the top before it asks, in pages of 200. That
+  is one request for most lists, 15 for 3000 songs, and at most 55. It happens
+  while the last song plays. If a page fails, that counts as a request for
+  similar songs that failed (rule 30), and the second try goes on from that
+  page.
+- **While it waits at the end** the last song stays, and controllers see a player
+  that is loading. So the service stays in the foreground, and the notification
+  keeps its buttons: Pause ends the wait. The player itself has ended and lets
+  the phone sleep, so the service holds a wake lock of its own, for at most 12
+  seconds. It also answers in Doze.
+- **What is saved of the similar songs** is with the queue: those to come and up
+  to 50 before them, written when they change. With the position are the current
+  one, and the songs that counted. The fields of a list still describe it, at
+  its last song. Both are written when an answer arrives, so an app that is
+  ended just after that does not ask again.
+- **After Android ended the app** a similar song goes on at its position, and one
+  that was waited for is asked for again when Play is pressed. A song that was
+  playing on in its new station (rule 34) counts for the station then.
+- **The setting** is on the device with those for the quality, and stays when the
+  user signs out.
+- **Start station** is a command to the service that only the app itself may
+  send. The station is made and started also when the page or the app is left
+  meanwhile. The request is never sent twice by itself. After 10 seconds without
+  an answer the app says so, and trying again finds the station if it was made.
+- **A song that plays on in its station** stays the item the player has loaded.
+  Only the songs around it are replaced, and its source in the notification and
+  in Now Playing.
+- **A car** gets new stations in its list at once. What it can start is the same as
+  before: a saved release, a playlist or the liked songs go on with similar songs,
+  and its search still finds only stations.
 
 ## Consequences
 

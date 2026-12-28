@@ -10,6 +10,7 @@ package io.github.felixclements.ownwave.playback
  * - A track of a list: `track:<trackId>|<type>|<row>`, or `track:<trackId>|<type>:<id>|<row>` when the
  *   list has an id. The type is one of [Source.LISTS], and the row tells a song that is there twice apart.
  * - A track of a list that repeats, from the second time on: `track:<trackId>|<type>|<row>|<round>`.
+ * - A similar song after a list: `track:<trackId>|similar|<trackId>`. It is not a row of the list.
  * - A track the user queued: `track:<trackId>|<type>||<key>`, with the type (and its id) it was queued
  *   from, also when that is a station. It has no row: the source goes on where it was. The key tells
  *   it from the same song in the queue once more.
@@ -33,6 +34,9 @@ object MediaIds {
     ) {
         /** For its listen. A bare track can only come from another controller. */
         val from: PlayedFrom get() = if (stationId != null) PlayedFrom(Source.STATION, stationId) else list ?: PlayedFrom(Source.LIBRARY)
+
+        /** A song that sounds like the list that ended, see [SimilarQueue]. Not one of those that the user queued. */
+        val isSimilar: Boolean get() = key == null && list?.type == Source.SIMILAR
     }
 
     fun station(stationId: String) = "station:$stationId"
@@ -74,7 +78,7 @@ object MediaIds {
         val key = extra?.takeIf { parts[2].isEmpty() }
         return when (type) {
             Source.STATION -> TrackRef(trackId, id, key = key)
-            in Source.LISTS -> {
+            in Source.LISTS, Source.SIMILAR -> {
                 val row = if (key != null) null else parts.getOrNull(2) ?: trackId
                 TrackRef(trackId, null, PlayedFrom(type, id), row, if (key != null) 0 else extra?.toIntOrNull() ?: 0, key)
             }
