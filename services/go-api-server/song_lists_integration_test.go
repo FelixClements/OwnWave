@@ -242,3 +242,34 @@ func TestLibraryPagesAreStable(t *testing.T) {
 	require.Equal(t, " "+want, got)
 	f.getJSON(f.h.ListTracks, user, "/?offset=-1", "")
 }
+
+// One song by itself has all that it has in a list, and its loudness.
+func TestTrackCarriesWhatAListDoes(t *testing.T) {
+	f := newStationsFixture(t)
+	s, other := f.signIn("listener", false), f.signIn("other", false)
+	song := f.song("song.flac", "Song", "Virtua; Akraa", "Big Album", 3)
+	loose := f.song("loose.flac", "Loose", "Virtua", "Unknown Album", 0)
+	album := f.one(`INSERT INTO albums (title) VALUES ('Big Album') RETURNING id::text`)
+	f.exec(`UPDATE tracks SET disc_number = 2, channels = 2, album_id = $2::uuid WHERE id = $1::uuid`, song, album)
+	f.exec(`INSERT INTO audio_features (track_id, loudness) VALUES ($1::uuid, -9.5)`, song)
+	f.runPipeline()
+	s.do(http.StatusNoContent, http.MethodPost, "/api/tracks/"+song+"/feedback", fields{"feedback": "like"})
+
+	got := s.do(http.StatusOK, http.MethodGet, "/api/tracks/"+song, nil)
+	require.Equal(t, fields{
+		"id": song, "title": "Song", "artist": "Virtua; Akraa", "album": "Big Album", "disc_number": 2.0, "track_number": 3.0,
+		"artists":          []any{fields{"id": f.artistID("virtua"), "name": "Virtua"}, fields{"id": f.artistID("akraa"), "name": "Akraa"}},
+		"duration_seconds": 200.0, "sample_rate": 44100.0, "channels": 2.0, "loudness": -9.5,
+		"release_id": f.releaseID("Big Album"), "liked": true, "banned": false,
+	}, got)
+	listed := songsIn(s.do(http.StatusOK, http.MethodGet, "/api/tracks", nil))
+	delete(got, "loudness")
+	require.Equal(t, listed[song], got)
+	require.Equal(t, false, other.do(http.StatusOK, http.MethodGet, "/api/tracks/"+song, nil)["liked"])
+	require.Equal(t, listed[loose], s.do(http.StatusOK, http.MethodGet, "/api/tracks/"+loose, nil), "no release without an album tag")
+	s.do(http.StatusNotFound, http.MethodGet, "/api/tracks/"+noSuchID, nil)
+
+	// A station's queue names the disc as well.
+	f.neighbours(loose, song)
+	require.EqualValues(t, 2, s.queue(s.songStation(loose)["id"].(string))[1]["disc_number"])
+}
