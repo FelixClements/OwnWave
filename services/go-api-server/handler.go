@@ -36,6 +36,8 @@ type Handler struct {
 	pipeline     *pipeline.Runner
 	stream       *streaming.Server
 	transcodes   *streaming.Cache // nil: transcode live, uncached
+	downloads    *streaming.Downloads
+	downloadRate *userRate
 	coverCache   *streaming.CoverCache
 	analytics    analytics.Client
 	analyticsAPI *analytics.Proxy // pass-through routes, see analytics.Routes
@@ -85,6 +87,8 @@ func NewHandler(pool *pgxpool.Pool, cfg Config) *Handler {
 	setup := newSetupToken(cfg.SetupToken)
 	return &Handler{
 		transcodes:   transcodes,
+		downloads:    streaming.NewDownloads(transcodes, cfg.FFmpegPath),
+		downloadRate: newUserRate(downloadBurst, downloadsPerSecond),
 		db:           pool,
 		auth:         auth.NewService(pool, auth.WithSetupToken(setup.value)),
 		library:      library.NewService(pool),
@@ -103,6 +107,15 @@ func NewHandler(pool *pgxpool.Pool, cfg Config) *Handler {
 		logins:       newLoginThrottle(10, 15*time.Minute),
 		soullite:     cfg.SoulLite,
 		setup:        setup,
+	}
+}
+
+// Close stops what goes on after requests: transcodes and the reading of files
+// for downloads. Call it when no request is served any more.
+func (h *Handler) Close() {
+	h.downloads.Close()
+	if h.transcodes != nil {
+		h.transcodes.Close()
 	}
 }
 

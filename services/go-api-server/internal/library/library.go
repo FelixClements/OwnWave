@@ -7,6 +7,7 @@ package library
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -79,6 +80,32 @@ func (s *Service) GetTrackByID(ctx context.Context, id string) (Track, error) {
 		WHERE t.id = $1
 	`, id).Scan(&t.ID, &t.Title, &t.Path, &t.Loudness)
 	return t, err
+}
+
+// StoredFile is a track's file as the last scan saw it.
+type StoredFile struct {
+	Path     string
+	Size     *int64
+	ModTime  *time.Time
+	Loudness *float64
+}
+
+// StoredFiles returns the files of those tracks that exist, by track id.
+func (s *Service) StoredFiles(ctx context.Context, ids []string) (map[string]StoredFile, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT t.id::text, t.path, t.file_size, t.file_mtime, af.loudness
+		FROM tracks t
+		LEFT JOIN audio_features af ON af.track_id = t.id
+		WHERE t.id = ANY($1::uuid[])
+	`, ids)
+	if err != nil {
+		return nil, err
+	}
+	files := make(map[string]StoredFile, len(ids))
+	var id string
+	var f StoredFile
+	_, err = pgx.ForEachRow(rows, []any{&id, &f.Path, &f.Size, &f.ModTime, &f.Loudness}, func() error { files[id] = f; return nil })
+	return files, err
 }
 
 // trackColumns are the columns Track.columns reads, from tracks t with

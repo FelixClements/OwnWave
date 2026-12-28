@@ -85,7 +85,8 @@ class PlaybackRepositoryTest {
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/api/tracks/$track/played", request.url.encodedPath)
-        assertEquals("""{"station_id":"$station"}""", request.body!!.utf8())
+        // To the server null is the same as nothing: a play of this moment.
+        assertEquals("""{"station_id":"$station","id":null,"played_at":null}""", request.body!!.utf8())
     }
 
     @Test fun `a listen is posted as the server reads it, and not retried`() = runTest {

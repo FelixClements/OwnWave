@@ -218,6 +218,7 @@ func main() {
 	// ListenAndServe returns as soon as Shutdown starts; wait for open
 	// requests to drain before the deferred db.Close runs.
 	<-shutdownDone
+	h.Close()
 }
 
 // newRouter serves the API under /api and, when webDir exists, the web UI at /.
@@ -277,6 +278,11 @@ func newRouter(h *Handler, webDir string) http.Handler {
 				r.Use(httprate.LimitByIP(60, time.Minute))
 				r.Get("/stream/{id}", h.StreamTrack)
 			})
+			r.Group(func(r chi.Router) {
+				r.Use(h.limitDownloads)
+				r.Get("/tracks/{id}/download", h.DownloadTrack)
+			})
+			r.Post("/downloads/check", h.CheckDownloads)
 			r.Group(func(r chi.Router) {
 				r.Use(httprate.LimitByIP(300, time.Minute))
 				r.Get("/tracks/{id}/cover", h.GetTrackCover)

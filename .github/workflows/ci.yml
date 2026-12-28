@@ -55,6 +55,10 @@ jobs:
           fi
           go vet ./...
 
+      # Without it the tests that transcode real audio are skipped.
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Test Go (unit)
         run: cd services/go-api-server && go test ./...
 

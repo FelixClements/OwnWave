@@ -60,6 +60,56 @@ func (s *Service) Record(ctx context.Context, userID, trackID, stationID string)
 	return err
 }
 
+// LatePlay is a play that a client reports with an id, a time or both, so that
+// it can do so later and more than once.
+type LatePlay struct {
+	TrackID   string
+	StationID string // as in Record
+	// ID is made by the client; "" is none, and then every report counts.
+	ID string
+	// PlayedAt is when the client would have reported it, had it been online;
+	// "" is now.
+	PlayedAt string
+}
+
+// RecordLate appends a play as RecordListens does a listen: an id the user
+// already reported is ignored, a time in the future becomes now, and a play
+// that cannot be stored is left out. ok is false when that is because of its
+// id or its time. A song that is gone is no fault of the client.
+func (s *Service) RecordLate(ctx context.Context, userID string, p LatePlay) (ok bool, err error) {
+	var id, station *string
+	if p.ID != "" {
+		v, err := uuid.Parse(p.ID)
+		if err != nil {
+			return false, nil
+		}
+		text := v.String()
+		id = &text
+	}
+	if v, err := uuid.Parse(p.StationID); err == nil {
+		text := v.String()
+		station = &text
+	}
+	var at *time.Time
+	if p.PlayedAt != "" {
+		v, err := time.Parse(time.RFC3339, p.PlayedAt)
+		if err != nil || time.Since(v) > maxListenAge {
+			return false, nil
+		}
+		at = &v
+	}
+	// The lock on the track makes this wait for a scan that is deleting it, as
+	// in RecordListens. LEAST ignores a NULL.
+	_, err = s.pool.Exec(ctx, byUserOnStation+`
+		INSERT INTO listening_history (user_id, track_id, station_id, client_id, played_at)
+		SELECT me.id, t.id, (SELECT id FROM station), $4::uuid, LEAST($5::timestamptz, NOW())
+		FROM me, tracks t WHERE t.id = $3::uuid
+		FOR KEY SHARE OF t
+		ON CONFLICT (user_id, client_id) WHERE client_id IS NOT NULL DO NOTHING
+	`, userID, station, p.TrackID, id, at)
+	return true, err
+}
+
 type HistoryEntry struct {
 	TrackID   string    `json:"track_id"`
 	Title     string    `json:"title"`
