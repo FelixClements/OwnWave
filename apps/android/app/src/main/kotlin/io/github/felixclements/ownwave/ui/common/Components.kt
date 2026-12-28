@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -495,6 +496,25 @@ fun CardBox(title: String, modifier: Modifier = Modifier, hint: String? = null, 
 }
 
 // --- Inputs ---------------------------------------------------------------------------------------
+
+@Composable
+fun SwitchRow(title: String, on: Boolean, modifier: Modifier = Modifier, hint: String? = null, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .toggleable(on, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 48.dp)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            if (hint != null) Text(hint, fontSize = 12.sp, color = Ow.Muted)
+        }
+        Switch(on, onCheckedChange = null)
+    }
+}
 
 @Composable
 fun OwTextField(

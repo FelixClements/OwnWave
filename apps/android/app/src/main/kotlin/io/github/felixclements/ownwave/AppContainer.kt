@@ -13,16 +13,24 @@ import io.github.felixclements.ownwave.auth.OfUser
 import io.github.felixclements.ownwave.auth.SessionStore
 import io.github.felixclements.ownwave.auth.TokenCipher
 import io.github.felixclements.ownwave.auth.Session
+import io.github.felixclements.ownwave.data.Answer
 import io.github.felixclements.ownwave.data.ApiFactory
 import io.github.felixclements.ownwave.data.PlaybackRepository
 import io.github.felixclements.ownwave.data.RecentSearches
 import io.github.felixclements.ownwave.data.ResumeStore
 import io.github.felixclements.ownwave.data.SettingsStore
 import io.github.felixclements.ownwave.data.StationRepository
+import io.github.felixclements.ownwave.data.currentNet
 import io.github.felixclements.ownwave.data.currentNetwork
 import io.github.felixclements.ownwave.data.forget
 import io.github.felixclements.ownwave.data.personalPlaylistRequests
 import io.github.felixclements.ownwave.data.yourMusicRequests
+import io.github.felixclements.ownwave.downloads.DownloadJobs
+import io.github.felixclements.ownwave.downloads.DownloadNotices
+import io.github.felixclements.ownwave.downloads.DownloadRequests
+import io.github.felixclements.ownwave.downloads.Downloads
+import io.github.felixclements.ownwave.downloads.OutboxKnows
+import io.github.felixclements.ownwave.downloads.SavedCovers
 import io.github.felixclements.ownwave.outbox.Answered
 import io.github.felixclements.ownwave.outbox.ChosenAnswers
 import io.github.felixclements.ownwave.outbox.JobWaker
@@ -94,6 +102,7 @@ class AppContainer(context: Context) {
         .followRedirects(false)
         .followSslRedirects(false)
         .cache(answers)
+        .addInterceptor(SavedCovers(session = { sessionStore.current }) { downloads.coverOf(it) })
         // Outside of the cache, so it sees every answer.
         .addInterceptor(chosenAnswers)
         .addInterceptor(
@@ -128,8 +137,35 @@ class AppContainer(context: Context) {
         waker = JobWaker(context),
     ) {
         chosenAnswers.answered(it)
+        val switch = it.report as? Report.Switch
+        // The server refused it: the song is as it was before.
+        if (switch?.what == Report.What.BAN && !it.accepted) downloads.setBanned(it.owner, switch.trackId, !switch.on)
         if (it.report is Report.Switch) answered.tryEmit(it)
     }
+
+    /** The songs on the phone. They outlive a session that the server ended, as the outbox does. */
+    val downloads: Downloads = Downloads(
+        File(context.noBackupFilesDir, "downloads"),
+        appScope,
+        disk = Dispatchers.IO.limitedParallelism(1),
+        io = Dispatchers.IO,
+        sessions = sessionStore.state,
+        settings = settingsStore.downloads,
+        network = context.currentNet(),
+        server = DownloadRequests(httpClient, apis),
+        outbox = object : OutboxKnows {
+            override val changes get() = outbox.choices
+            override fun hasDownloads(server: String) = outbox.hasDownloads(server)
+            override fun learned(session: Session, answer: Answer) = outbox.learned(session, answer)
+
+            override suspend fun bansOf(session: Session): Map<String, Boolean> {
+                outbox.loaded()
+                return outbox.choicesOf(session).bans
+            }
+        },
+        waker = DownloadJobs(context),
+        tell = { DownloadNotices(context).tell(it) },
+    )
 
     /** What the user does with their own playlists outlives the screens, and ends with the session. */
     val personalPlaylists = PersonalPlaylistsOfUser(sessionStore.state, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { session, scope ->
@@ -153,7 +189,7 @@ class AppContainer(context: Context) {
     val signingOut: StateFlow<Boolean> = _signingOut.asStateFlow()
 
     /**
-     * Sends what waits and revokes the device token when the server is reachable, then forgets the
+     * Removes the downloads, sends what waits and revokes the device token when the server is reachable, then forgets the
      * session. The player stops itself. In the app's scope: the screen that asks can close at any time.
      */
     fun signOut(session: Session) {
@@ -161,6 +197,7 @@ class AppContainer(context: Context) {
         appScope.launch {
             try {
                 beforeSignOut()
+                downloads.signOut(session)
                 outbox.signOut(session)
                 withTimeoutOrNull(LOGOUT_MS) { accountRepository.logout(session) }
                 sessionStore.clear(session)

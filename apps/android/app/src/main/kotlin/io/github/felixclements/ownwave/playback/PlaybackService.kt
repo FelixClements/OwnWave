@@ -20,6 +20,7 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingSimpleBasePlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -34,6 +35,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -65,6 +67,7 @@ import io.github.felixclements.ownwave.data.QueueJson
 import io.github.felixclements.ownwave.data.ResumePoint
 import io.github.felixclements.ownwave.data.SavedQueue
 import io.github.felixclements.ownwave.data.StationPreviews
+import io.github.felixclements.ownwave.downloads.Downloads
 import io.github.felixclements.ownwave.outbox.Answered
 import io.github.felixclements.ownwave.outbox.Report
 import io.github.felixclements.ownwave.outbox.owner
@@ -94,10 +97,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The one player. It serves the phone UI (through a MediaController), the notification, the lock
@@ -113,6 +118,7 @@ import java.io.InterruptedIOException
  * - What comes next, for a station, a list and the queued songs, is decided by [PlaybackQueue]. After a list
  *   songs can follow that sound like it, whoever started it ([SessionPlayer]).
  * - The app starts the station of a song with [Commands.START_STATION]. A song that plays then plays on.
+ * - A downloaded song plays from its file ([DownloadsFirst]), without a request.
  * - Plays are reported after 30 s ([PlayReporter]).
  * - Every song that made a sound is reported once more when it ends or is left, as a listen ([PlayReporter]).
  * - Auto browses `/api/browse` through [BrowseTree], with the user's own music in it ([CarTree]), and starts a list
@@ -176,6 +182,7 @@ class PlaybackService : MediaLibraryService() {
     /** The song is over and the next one is not here yet. */
     private var waitingForNext = false
     private var progressJob: Job? = null
+    private var loadingJob: Job? = null
 
     /** The player lets the phone sleep when a list is over. The songs that follow it are only waited for while this is held. */
     private val waitLock by lazy {
@@ -196,6 +203,26 @@ class PlaybackService : MediaLibraryService() {
 
     /** What this service saved last of what it played. */
     private var savedPoint: ResumePoint? = null
+
+    /** How many streams are open. */
+    private val streaming = AtomicInteger()
+
+    /** The song whose download was lost while it was the current or the next one. */
+    private var lostDownload: String? = null
+
+    /** Songs that were tried again from their file since the last song began. */
+    private val triedFile = HashSet<String>()
+
+    private val downloadedFiles = object : DownloadedFiles {
+        override fun of(trackId: String): Downloads.Local? = try {
+            runBlocking { container.downloads.fileOf(trackId) }
+        } catch (_: InterruptedException) {
+            throw InterruptedIOException()
+        }
+
+        override fun isWhole(local: Downloads.Local) = container.downloads.isWhole(local)
+        override fun broken(local: Downloads.Local) = container.downloads.broken(local)
+    }
 
     /** Set while a headset has started this service and there is no song yet. Done when there is one, or when none will come. */
     private var headsetStart: CompletableJob? = null
@@ -218,8 +245,11 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
+        val downloadsFirst = DownloadsFirst.Factory(streams, downloadedFiles, streaming)
+
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(streams).setLoadErrorHandlingPolicy(NoRetryOnClientErrors()))
+            // AAC and some MP3 files have no index: their place in time is reckoned from the bitrate.
+            .setMediaSourceFactory(DefaultMediaSourceFactory(downloadsFirst, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)).setLoadErrorHandlingPolicy(NoRetryOnClientErrors()))
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(MIN_BUFFER_MS, MAX_BUFFER_MS, START_BUFFER_MS, REBUFFER_MS)
@@ -385,6 +415,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         endListen(Listen.EndReason.STOPPED)
         container.beforeSignOut = {}
+        container.downloads.playerNeedsNetwork(false)
         scope.cancel()
         librarySession?.run {
             player.release()
@@ -817,6 +848,8 @@ class PlaybackService : MediaLibraryService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val listen = endListen(endReason(reason, wentBack))
             waitingForNext = false
+            lostDownload = null
+            triedFile.clear()
             if (waitLock.isHeld) waitLock.release()
             val track = mediaItem?.mediaId?.let(MediaIds::parseTrack)
             currentPlay = mediaItem?.let { playKey(it.mediaId, player.currentMediaItemIndex) }
@@ -857,6 +890,36 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
+        /** Downloads wait while a song that is streamed has little ahead. */
+        override fun onIsLoadingChanged(isLoading: Boolean) {
+            loadingJob?.cancel()
+            container.downloads.playerNeedsNetwork(false)
+            if (!isLoading) return
+            loadingJob = scope.launch {
+                while (isActive) {
+                    val needs = player.playWhenReady && streaming.get() > 0 && player.totalBufferedDuration < MIN_BUFFER_MS
+                    container.downloads.playerNeedsNetwork(needs)
+                    delay(LOADING_CHECK_MS)
+                }
+            }
+        }
+
+        /**
+         * A song whose download is lost goes on from the stream, at the same place. One that was streamed
+         * and is here by now goes on from its file. True: the player tries again.
+         */
+        private fun triesAgain(error: PlaybackException): Boolean {
+            val lost = error.cause as? DownloadLost
+            if (lost != null) lostDownload = lost.trackId
+            val near = listOfNotNull(currentTrack()?.trackId, player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { MediaIds.parseTrack(player.getMediaItemAt(it).mediaId)?.trackId })
+            val tries = lost?.streamFailed == false || (lost == null && error.cause is IOException && error.cause !is ParserException && near.any { it !in triedFile && container.downloads.has(it) })
+            if (tries) {
+                triedFile += near
+                player.prepare()
+            }
+            return tries
+        }
+
         /**
          * A track the server cannot serve (gone, or a file it cannot decode) is skipped, a few in a
          * row at most ([PlaybackQueue.onUnplayable]). Network errors, 401 (signed out) and 429 (rate
@@ -866,9 +929,12 @@ class PlaybackService : MediaLibraryService() {
             val code = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             val skippable = (code != null && code in 400..499 && code != 401 && code != 429) ||
                 error.errorCode in PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED..PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+            // Without its file and without a connection there is nothing to wait for.
+            val isLost = (error.cause as? DownloadLost)?.streamFailed == true || (lostDownload != null && lostDownload == currentTrack()?.trackId)
             when {
                 session == null || code == 401 -> Unit
-                skippable -> queue.onUnplayable()
+                triesAgain(error) -> Unit
+                skippable || isLost -> queue.onUnplayable()
                 player.playWhenReady -> queuedPlayer.problem(if (code == 429) "Playback stopped: too many requests. Try again in a minute." else "Playback stopped: could not load the song.")
             }
         }
@@ -1296,7 +1362,8 @@ class PlaybackService : MediaLibraryService() {
     private class NoRetryOnClientErrors : DefaultLoadErrorHandlingPolicy() {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
             val code = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-            return if (code != null && code in 400..499) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+            val isLost = (loadErrorInfo.exception as? DownloadLost)?.streamFailed == false
+            return if (isLost || (code != null && code in 400..499)) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
         }
     }
 
@@ -1307,6 +1374,7 @@ class PlaybackService : MediaLibraryService() {
         const val START_BUFFER_MS = 2_500
         const val REBUFFER_MS = 5_000
         const val PROGRESS_CHECK_MS = 1_000L
+        const val LOADING_CHECK_MS = 500L
 
         /** How long a headset waits for the last station, and after which nothing comes any more. */
         const val LAST_STATION_MS = 8_000L

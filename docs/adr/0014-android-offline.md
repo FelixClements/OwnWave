@@ -1,8 +1,9 @@
 # 0014: Android offline: downloads, and reports that come late
 
 Status: accepted, in progress, 2026-12-28. Decisions 1 to 4 are those of issue
-#175. Built so far: the server's part (issue #200, migration 046) and the outbox
-of the Android app (issue #201). #202 adds the Android side of downloads.
+#175. Built so far: the server's part (issue #200, migration 046), the outbox
+of the Android app (issue #201) and its downloads (issue #202). Pages to choose
+downloads (#203) and an app that opens without a connection (#204) follow.
 
 ## Context
 
@@ -206,8 +207,120 @@ O11. **The user is told only when the server refuses a choice.** The heart then
     shows the truth again. Nothing is said about a play or a listen. Settings has
     one line while something waits.
 
+## Decisions for the downloads on Android (#202)
+
+D1. **The app downloads by itself, and not with Media3's download service**, which
+    the issue named. That one stores what it reads in pieces in a cache:
+    - When a server answers a part with the whole file, Media3 skips the bytes it
+      has and goes on. A song that changed halfway becomes a mix of two.
+    - It knows no 204, 412 or `Retry-After`, repeats a request after a 4xx, and
+      takes an answer without a length for a whole file when it ends.
+    - Its service is a foreground service of the type `dataSync`. Android 15 allows
+      that for 6 hours a day, and not to begin after a restart of the phone.
+    So the requests are OkHttp's, the files are files, and JobScheduler wakes the
+    app. The rules of the server are in one place (`FileAnswer` in `data/Answers.kt`).
+
+D2. **Files are in the app's own storage** (`noBackupFilesDir`), not in a cache, so
+    Android never removes them. No other app can read them, and nothing about them
+    is in a backup or in the log. Every user at an address has a folder, as in O7.
+
+D3. **One list says what is here.** It is a file of lines like that of the outbox
+    (O9), and is in memory while the app runs. A change is one line, however many
+    songs it is about, so hundreds of songs come and go at once or not at all.
+    - A song has one file, and lists have songs. It goes with the last list that
+      has it. One that moves from a list to another in one change keeps its file.
+    - It keeps the title, the artists and the release of a song, and one cover for
+      each release, for the pages of #203 and #204.
+    - Each line has a checksum. The file before the last rewrite stays, and fills
+      the gaps when a line is damaged. Songs whose list is lost go to a list
+      "Recovered downloads" and are not removed. When nothing can be read, the
+      files go too, and the user is told.
+
+D4. **A file counts when the list says so, after its last byte.** A part is in the
+    list with its `ETag` before its first byte, and every file has a name of its
+    own. The bytes are written to the disk for good after each megabyte, and only
+    then more follow. After a crash a part goes on from the last full megabyte, so a
+    broken connection costs less than one. A file that no line names is removed.
+
+D5. **What an answer means for a song.**
+    | Answer | What the phone does |
+    | --- | --- |
+    | 200 with `ETag`, version and length | takes the file from its start, also when it asked for a part |
+    | 206 with the same `ETag` and the right place | goes on with the part |
+    | 412, 416, or a 206 that does not fit | throws the part away and starts anew |
+    | 204 | asks `/api/downloads/check`. Only `gone` there removes the song |
+    | 500 | this song again after 6, 12, then 24 hours |
+    | 503 with `Retry-After` | this song again after that, and others meanwhile. Three long waits in a row hold all |
+    | 429 | nothing for that time, also after a restart |
+    | 401 | stops. What is here stays |
+    | 404, 405 | the server is too old. Asked again after a day, and the outbox knows it too |
+    | other 4xx | never again for this song, unless the user says so. After three in a row it pauses |
+    | none, a page, a redirect, 502 | after 2 and 4 seconds, then D8 |
+
+    OkHttp repeats nothing by itself here, so a dead connection counts as no answer.
+    Downloads have their own connections, and new ones after an error: Android closes
+    those of an app that leaves the screen without telling it.
+
+D6. **Only on Wi-Fi means not on a metered network**, which a hotspot is too. A song
+    that is under way stops there and goes on later. With the switch off, mobile
+    data is used, but never while roaming: nobody expects that bill.
+
+D7. **At most two songs at once, and playing goes first.** While a song is streamed
+    with less than 30 seconds ahead, downloads read nothing.
+
+D8. **From Android 14 on it is a job that the user began.** It runs with the screen
+    off, in Doze and with a battery saver, and has hours instead of the 10 minutes of
+    a normal job. Android allows it only when the app is on the screen, so work that
+    begins without it (the daily check, or a new try after a long wait) is a normal
+    job, and becomes one that the user began when the app is opened. Android 9 to 13
+    have only normal jobs: 200 songs take several of them there.
+    - When the server cannot be reached, the next tries are 5, 10, 20 minutes later,
+      up to 5 hours. Opening the app ends that pause.
+    - The notification shows how far it is and has "Pause", which lasts until
+      "Resume" in Settings. Without the permission for notifications the downloads
+      go on unseen. #203 asks for it at the first download.
+    - Android shows an app that works for the user in its list of active apps. "Stop"
+      there ends the app and forgets the job; it is planned again at the next start.
+
+D9. **500 MB stay free.** The size of a song is known only from the answer, so it is
+    looked at before the first byte and then at each megabyte. The user is told once.
+    It is tried again every 3 hours, without a request while the room is missing, and
+    when the app is opened.
+
+D10. **Once a day the phone asks what changed**, for up to 500 songs at a time, and
+    reads the list of banned songs, because the check says nothing about bans. A song
+    that changed plays from its old file until the new one is whole. No error, old
+    server or wrong clock removes anything.
+
+D11. **A banned song loses its file at once** and stays in its lists, so it comes back
+    when it is allowed again. The server's list names the file that was banned. That
+    another copy of it was banned is known when the song's list is read again (#203).
+
+D12. **The player asks by the id of the file.** If the song is here it plays that file,
+    whatever quality is chosen for streaming, and asks nothing. Another copy of the
+    same song has another id and is streamed: a station names the best copy, which can
+    change, and a release names its own. #203 puts the new ids in its lists.
+    - Whether it is the file or the stream is decided when a song is loaded, and stays
+      so for its jumps: a place in one is another place in the other.
+    - The checksum of the file is compared first. A damaged or missing file is streamed
+      and downloaded again, and skipped when there is no connection.
+
+D13. **Another quality is for new downloads.** What is here stays: downloading it all
+    again would surprise more than a mix of qualities. A song that changes on the
+    server comes in the new one.
+
+D14. **Signing out by hand asks, and then removes the downloads.** The folder gets
+    another name first, which happens at once or not at all, so a phone that is
+    switched off halfway removes the rest at the next start. After a 401 they stay for the
+    same user at the same address. Another user does not see or play them, and can
+    remove them in Settings, which says how much they take.
+
 ## Considered and not done
 
+- **Media3's downloads with a data source of our own.** It would have to undo what
+  D1 lists, and the files would still be pieces in a cache with a database.
+- **Room or SQLite for the list.** A few thousand songs fit in memory, and it would be
+  a new library. The list of 2,000 songs is read in a moment: see the pull request.
 - **WorkManager.** It uses JobScheduler, and adds a database and a library for one
   job.
 - **Keeping the entries after signing out by hand.** Then the phone would still

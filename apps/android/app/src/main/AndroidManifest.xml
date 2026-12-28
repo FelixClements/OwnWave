@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Likes and plays that wait for a connection are still sent after the phone was restarted (OutboxJob). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Downloads the user asked for go on with the screen off for longer than a normal job may (DownloadJob). -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <!-- Shows how far they are, with "Pause". Without it they go on unseen. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".OwnWaveApp"
@@ -62,6 +66,15 @@
             android:name=".outbox.OutboxJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".downloads.DownloadJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".downloads.PauseDownloads"
+            android:exported="false" />
 
         <!-- A play button (Bluetooth, headset, the system's resume card) after the app stopped
              starts the service, which resumes the saved station or list (onPlaybackResumption). -->
