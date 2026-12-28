@@ -124,6 +124,10 @@ apps/android/
   ✅ playback/DownloadsFirst.kt  a downloaded song plays from its file, everything else from the stream
   ✅ downloads/              Downloads (what is wanted, what is here, one run), DownloadedSong and DownloadsFile (the list),
                              DownloadServer (the requests), DownloadJob (JobScheduler, notification), SavedCovers
+  ✅ downloads/              ListRefresh (keeps lists up to date), ListServer (its requests), StationOrder (what a station
+                             keeps and plays; pure Kotlin), DownloadSwitches (what a page asks for), ListStatus (progress, sizes)
+  ✅ playback/StationSongs.kt  the songs of a station: from the server, or from the downloads without an answer
+  ✅ ui/downloads/           DownloadSwitch (the same on each page), DownloadMarks (the mark in a row), DownloadsScreen
   ✅ data/ResumeStore.kt     last station or list, track (with its artists) and position (DataStore "resume")
   app/src/androidTest/…/AutoBrowseSmokeTest.kt  manual smoke test against a signed-in device
 ```
@@ -167,6 +171,7 @@ The plan:
 - **Listens:** every song that made a sound is also reported once when it ends or is left, as a listen (issue #177). `PlayReporter` counts the seconds from `onIsPlayingChanged`, so pauses, buffering, lost audio focus and jumps add nothing, and Media3's transition reason says how it ended. The listen that is running when Android kills the app is lost.
 - **Without a connection:** plays, listens, likes, bans and hidden songs go into the outbox (`outbox/`, issue #201), which keeps them on the disk and sends them in order when the server can be reached, also when the app is gone. The rules are in [ADR 0014](../adr/0014-android-offline.md#decisions-for-the-outbox-201).
 - **Downloads:** pages say which lists are wanted with `Downloads.change`, and a job downloads their songs, two at a time (`downloads/`, issue #202). `DownloadsFirst` gives the player the file of a song that is here, without a request. Constant bitrate seeking is on, because AAC files and some MP3 files have no index; streams of them can now seek too. The rules are in [ADR 0014](../adr/0014-android-offline.md#decisions-for-the-downloads-on-android-202).
+- **Downloaded stations and lists** (issue #203): `StationSongs` asks the server, and takes the downloads when it gives no answer, in the order of `StationOrder.offline`. The service tells `Downloads` which songs had their turn and which are in the player's line. `ListRefresh` runs with the daily check and after a change, and replaces only what was played. The rules are in [ADR 0014](../adr/0014-android-offline.md#decisions-for-stations-and-lists-on-android-203).
 - **Like and ban:** custom `SessionCommand`s, shown through `setMediaButtonPreferences` (heart and block icons) in the notification and in Auto. Ban removes the item and skips. Both go through the outbox.
 - **Buffering:** `DefaultLoadControl` with a modest buffer (about 30 s minimum, 120 s maximum). It is enough for tunnels in the car without fetching a whole track over mobile data. The first play of a track in a new quality streams while the server transcodes it (no Content-Length), so the seek bar may be unknown until the transcode is cached.
 - **Audio focus and noisy audio:** `setAudioAttributes(..., handleAudioFocus = true)` and `setHandleAudioBecomingNoisy(true)`.
@@ -243,6 +248,7 @@ The original plan:
   - ✅ Artists: the route's encoding and the back stack (`WebParityTest`), the artist and create calls (`StationRepositoryTest`), saved songs with and without artists (`ResumeStoreTest`), cached pages after a station is saved or deleted (`AppDataTest`), and whole plays of stations of 1 to 120 songs (`StationQueueTest`).
   - ✅ Outbox: `AnswersTest` (what each answer means, `Retry-After`, pauses), `OutboxTest` (a server, a phone and a clock that are not real), `OutboxFileTest`, `ChosenAnswersTest`, and the requests in `PlaybackRepositoryTest`.
   - ✅ Downloads: `DownloadsTest` (a server, a phone, a disk and an Android that starts jobs, with a clock that is not real), `DownloadsFileTest`, `DownloadRequestsTest` (the requests, and the whole way to a file, against `MockWebServer`), and `FileOrStreamTest`.
+  - ✅ Stations and lists to download: `StationOrderTest`, `DownloadedStationTest` and `DownloadedListTest` (refreshing, with a server that changes, fails and forgets), `ListRequestsTest` (against `MockWebServer`), `StationSongsTest` (with and without an answer), `DownloadSwitchesTest`, and `DownloadMarksTest`.
 - **Smoke test (manual):** `AutoBrowseSmokeTest`, 8 tests against a signed-in device (see "Picking this up later"). It is not run in CI.
 - **Manual:** emulator or phone through the T3 device panel. Android Auto through the Desktop Head Unit (DHU, in the SDK extras) with "unknown sources" turned on in Auto's developer settings.
 - `openapi_test.go` already keeps the spec complete. The Android build checks that the spec still generates and compiles against the app.

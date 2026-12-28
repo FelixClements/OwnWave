@@ -20,6 +20,7 @@ sealed interface Route {
     data object Admin : Route
     data object Stations : Route
     data object Settings : Route
+    data object Downloads : Route
     data class Station(val id: String) : Route
     data class Playlist(val id: String) : Route
 
@@ -42,6 +43,7 @@ sealed interface Route {
         Admin -> "admin"
         Stations -> "stations"
         Settings -> "settings"
+        Downloads -> "downloads"
         is Station -> "station/$id"
         is Playlist -> "playlist/$id"
         is PersonalPlaylist -> "personal-playlist/$id"
@@ -70,6 +72,7 @@ sealed interface Route {
             s == "admin" -> Admin
             s == "stations" -> Stations
             s == "settings" -> Settings
+            s == "downloads" -> Downloads
             else -> Home
         }
     }

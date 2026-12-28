@@ -69,6 +69,13 @@ class SettingsStore(private val dataStore: DataStore<Preferences>, scope: Corout
         dataStore.edit { it[DOWNLOAD_QUALITY] = quality.value }
     }
 
+    /** Whether the app has asked to show notifications of downloads. It asks once. Null until it was read. */
+    val askedToNotify: StateFlow<Boolean?> = dataStore.data.map { it[ASKED_TO_NOTIFY] ?: false }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    suspend fun setAskedToNotify() {
+        dataStore.edit { it[ASKED_TO_NOTIFY] = true }
+    }
+
     /** Whether songs that sound like it follow a list. Null until it was read: the player starts with what the user chose. */
     val playOn: StateFlow<Boolean?> = dataStore.data.map { it[PLAY_ON] ?: true }.stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -91,6 +98,8 @@ class SettingsStore(private val dataStore: DataStore<Preferences>, scope: Corout
         val PLAY_ON = booleanPreferencesKey("play_on")
         val DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
         val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
+
+        val ASKED_TO_NOTIFY = booleanPreferencesKey("asked_to_notify")
 
         /** The tabs of the Library that are sorted by name. */
         val BY_NAME = stringSetPreferencesKey("library_by_name")

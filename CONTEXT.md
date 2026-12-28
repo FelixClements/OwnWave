@@ -126,6 +126,18 @@ _Avoid_: offline copy (a copy is another file of the song), cached song
 A song that some list wants on this phone, with its download when that is here. It is kept once, however many lists have it.
 _Avoid_: saved song (saving is for releases)
 
+**Downloaded station**, **Downloaded list**:
+A station, or a release, a playlist or the liked songs, that the user keeps on this phone. Of a station it is the next songs, 100 unless set otherwise, and of a list all of them. It is kept up to date.
+_Avoid_: offline station, synced playlist
+
+**Turn** (on a downloaded station):
+That a song began to sound on this station on this phone, also when it was skipped. Without a connection songs that had no turn come first. Only a song that also counts as played is exchanged for a new one.
+_Avoid_: heard mark, played flag
+
+**Refresh** (of a downloaded station or list):
+Bringing it to what the server has now, once a day and after a change. Songs not played yet stay on a station.
+_Avoid_: sync, reload (that is a page)
+
 **Part**:
 The beginning of a download that is not finished. It never plays.
 _Avoid_: chunk, half download

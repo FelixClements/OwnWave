@@ -95,7 +95,7 @@ class PlaybackRepository(private val apis: ApiFactory) : Sender {
     private inline fun <T : Any> call(block: () -> Response<T>): Result<T?> = try {
         val response = block()
         // A 204 has no body: Retrofit gives null for Response<Unit>.
-        if (response.isSuccessful) Result.success(response.body()) else Result.failure(IOException("HTTP ${response.code()}"))
+        if (response.isSuccessful) Result.success(response.body()) else Result.failure(ApiException("HTTP ${response.code()}", response.code()))
     } catch (e: IOException) {
         Result.failure(e)
     } catch (e: SerializationException) {

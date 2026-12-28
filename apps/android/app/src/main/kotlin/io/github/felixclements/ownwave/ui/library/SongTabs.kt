@@ -21,14 +21,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import io.github.felixclements.ownwave.api.apis.PlaybackApi.FeedbackListFeedback
+import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.data.bannedOrLiked
 import io.github.felixclements.ownwave.data.songPage
+import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.SongList
 import io.github.felixclements.ownwave.playback.SongPage
@@ -46,6 +49,8 @@ import io.github.felixclements.ownwave.ui.common.SongRow
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
+import io.github.felixclements.ownwave.ui.downloads.DownloadSwitch
+import io.github.felixclements.ownwave.ui.downloads.PageNotLoaded
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlinx.coroutines.delay
@@ -115,6 +120,11 @@ internal fun songsTab(tab: LibraryTab, openFilter: String, place: PagePlace): Ta
         onStopOrDispose {}
     }
 
+    val downloads = LocalContext.current.container.downloads
+    if (tab == LibraryTab.Liked) {
+        LaunchedEffect(songs.page) { if (!songs.restoring && songs.page.songs.isNotEmpty()) downloads.sawFirst(app.session.owner, Source.Liked, songs.page.songs.map { it.id }) }
+    }
+
     val above = buildList<Pair<String, @Composable () -> Unit>> {
         if (tab == LibraryTab.Tracks) {
             add(
@@ -132,13 +142,16 @@ internal fun songsTab(tab: LibraryTab, openFilter: String, place: PagePlace): Ta
             )
         }
         if (tab == LibraryTab.Liked && list.songs.isNotEmpty()) {
-            add("play" to { ListButtons(list, "liked songs", Modifier.padding(horizontal = PagePad).padding(bottom = 16.dp), primary = true) })
+            add("play" to { ListButtons(list, "liked songs", Modifier.padding(horizontal = PagePad), primary = true) })
+            add("download" to { DownloadSwitch(Source.Liked, Modifier.padding(horizontal = PagePad, vertical = 8.dp)) })
         }
     }
     if (list.songs.isEmpty() || songs.restoring) {
         val waits = songs.error == null && list.loaded.more
         return TabContent(above, ids = if (waits || songs.error != null) null else ({ emptyList() })) {
-            if (songs.error != null) LoadFailed(songs.error, songs::retry) else if (waits) Spinner() else NoSongs(tab, query)
+            if (songs.error != null) {
+                if (tab == LibraryTab.Liked) PageNotLoaded(Source.Liked, "Could not load your liked songs", songs.error, songs::retry) else LoadFailed(songs.error, songs::retry)
+            } else if (waits) Spinner() else NoSongs(tab, query)
         }
     }
     // One that was allowed again from its menu goes, as with the button.

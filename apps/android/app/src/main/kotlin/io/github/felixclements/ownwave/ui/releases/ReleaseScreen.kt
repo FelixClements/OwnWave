@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.felixclements.ownwave.api.models.CreditedArtist
 import io.github.felixclements.ownwave.api.models.ReleasePage
+import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.data.discsOf
 import io.github.felixclements.ownwave.data.inOrder
 import io.github.felixclements.ownwave.data.toSong
@@ -63,6 +65,8 @@ import io.github.felixclements.ownwave.ui.common.rememberArtColor
 import io.github.felixclements.ownwave.ui.common.rememberQuery
 import io.github.felixclements.ownwave.ui.common.rememberRelease
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
+import io.github.felixclements.ownwave.ui.downloads.DownloadSwitch
+import io.github.felixclements.ownwave.ui.downloads.PageNotLoaded
 import io.github.felixclements.ownwave.ui.library.LocalYourMusic
 import io.github.felixclements.ownwave.ui.library.ReleaseTrace
 import io.github.felixclements.ownwave.ui.library.SaveButton
@@ -92,13 +96,13 @@ fun ReleaseScreen(id: String) {
         Column(Modifier.fillMaxSize()) {
             TopSpacer()
             when {
-                gone && moving.data != Moving.NOWHERE -> if (moving.error == null) Spinner() else NotLoaded(moving.error, moving.refresh)
+                gone && moving.data != Moving.NOWHERE -> if (moving.error == null) Spinner() else NotLoaded(id, moving.error, moving.refresh)
                 gone -> Empty(
                     "Release not found",
                     body = "It is not in the library any more, or a scan has filed its songs anew. Search for it to find it again.",
                 )
                 release.fetching -> Spinner()
-                else -> NotLoaded(release.error, release.refresh)
+                else -> NotLoaded(id, release.error, release.refresh)
             }
         }
         return
@@ -106,6 +110,8 @@ fun ReleaseScreen(id: String) {
     val list = remember(r) { SongList.whole(Source.release(r.id, r.title), r.songs.inOrder()) }
     val discs = remember(r) { discsOf(r.songs) }
     val rows = rememberSongRows(list)
+    val downloads = LocalContext.current.container.downloads
+    LaunchedEffect(r) { downloads.saw(app.session, list.source, list.songs, mark = "") }
 
     LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
         item(key = "hero") {
@@ -120,7 +126,7 @@ fun ReleaseScreen(id: String) {
         }
         item(key = "play") {
             FlowRow(
-                Modifier.padding(horizontal = PagePad, vertical = 24.dp),
+                Modifier.padding(horizontal = PagePad).padding(top = 24.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -136,6 +142,7 @@ fun ReleaseScreen(id: String) {
                 }
             }
         }
+        if (list.songs.isNotEmpty()) item(key = "download") { DownloadSwitch(list.source, Modifier.padding(horizontal = PagePad).padding(bottom = 16.dp)) }
         if (list.songs.isEmpty()) {
             item(key = "empty") { Empty("No songs right now", body = "This release has no songs in the library right now.") }
         }
@@ -162,7 +169,7 @@ fun ReleaseScreen(id: String) {
 }
 
 @Composable
-private fun NotLoaded(error: String?, again: () -> Unit) = Empty("Could not load this release", body = error, action = { OwButton("Try again", again) })
+private fun NotLoaded(id: String, error: String?, again: () -> Unit) = PageNotLoaded(Source.release(id, ""), "Could not load this release", error, again)
 
 /** What came of the search for a release that is gone. */
 private enum class Moving { NOWHERE, FOUND }

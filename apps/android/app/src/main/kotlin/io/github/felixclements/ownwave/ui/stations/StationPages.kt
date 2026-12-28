@@ -96,6 +96,8 @@ import io.github.felixclements.ownwave.ui.common.rememberSongMenu
 import io.github.felixclements.ownwave.ui.common.rememberStationGenreLabel
 import io.github.felixclements.ownwave.ui.common.rememberStations
 import io.github.felixclements.ownwave.ui.common.toColor
+import io.github.felixclements.ownwave.ui.downloads.DownloadSwitch
+import io.github.felixclements.ownwave.ui.downloads.PageNotLoaded
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.theme.Ow
@@ -262,7 +264,11 @@ fun StationScreen(id: String, session: Session) {
     if (s == null) {
         Column(Modifier.fillMaxSize()) {
             TopSpacer()
-            if (station.loading) Spinner() else Empty("Station not found", body = "It may have been deleted or hidden.")
+            when {
+                station.loading -> Spinner()
+                uuid == null || station.errorCode == 404 -> Empty("Station not found", body = "It may have been deleted or hidden.")
+                else -> PageNotLoaded(Source.station(id), "Could not load this station", station.error, station.refresh)
+            }
         }
         return
     }
@@ -377,6 +383,7 @@ fun StationScreen(id: String, session: Session) {
             Column(Modifier.padding(horizontal = PagePad)) {
                 ErrorText(del.error ?: save.error)
                 s.song?.let { SongStationNotes(it, s.trackCount) }
+                DownloadSwitch(from, Modifier.padding(vertical = 8.dp))
                 Text(
                     buildAnnotatedString {
                         append(if (active) "Now playing and up next" else "Coming up when you press play" + if (s.song == null) " (shuffled each time)" else "")

@@ -33,6 +33,33 @@ class DownloadsFileTest {
         assertEquals(mapOf("s" to 5L), shelf.covers)
     }
 
+    @Test fun `what was heard and read comes back too, also when the file is written anew`() {
+        val file = DownloadsFile(path)
+        file.read()
+        val station = DownloadList(Source.station("s"), listOf("a", "b"), read = 7, mark = "m \"1\"", again = true)
+        file.save(DownloadChange(songs = listOf(kept("a"), kept("b")), lists = listOf(station), turns = mapOf(station.key to mapOf("a" to Turn(3, played = true), "b" to Turn(4, played = false)))))
+        repeat(600) { file.save(DownloadChange(notes = mapOf("n" to "$it"))) }
+        val read = DownloadsFile(path).read().shelf
+        assertEquals(shelf, read)
+        assertEquals(station, read.lists[station.key])
+        assertEquals(Turn(3, played = true), read.turns[station.key]!!["a"])
+    }
+
+    @Test fun `what another version of the app wrote is read, without what this one does not know`() {
+        fun line(json: String) = "${java.util.zip.CRC32().apply { update(json.toByteArray()) }.value.toString(16)} $json\n"
+        path.writeText(
+            line("""{"songs":[{"song":{"id":"a","title":"A"},"new":[1]}],"lists":[{"type":"liked","id":null,"name":"Liked songs","songs":["a"],"new":{"x":1}}]}""") +
+                line("""{"new":{"liked":{"a":[1,true]}}}""") + line("""{"turns":{"liked":{"a":"new"}}}"""),
+        )
+        val read = DownloadsFile(path).read()
+        assertFalse(read.damaged)
+        assertEquals(setOf("a"), read.shelf.songs.keys)
+        val list = read.shelf.lists.values.single()
+        assertEquals(listOf("a"), list.songs)
+        assertEquals(listOf(0L, "", false), listOf(list.read, list.mark, list.again))
+        assertEquals(Downloads.STATION_SONGS, read.shelf.stationSize)
+    }
+
     @Test fun `a change is there as a whole or not at all, wherever the app was killed`() {
         val file = DownloadsFile(path)
         file.read()

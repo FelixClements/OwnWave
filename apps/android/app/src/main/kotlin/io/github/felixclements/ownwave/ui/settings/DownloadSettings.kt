@@ -26,10 +26,15 @@ import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.downloads.DownloadSettings
 import io.github.felixclements.ownwave.downloads.DownloadStatus
 import io.github.felixclements.ownwave.downloads.DownloadsState
+import io.github.felixclements.ownwave.downloads.shown
 import io.github.felixclements.ownwave.playback.QualityPolicy
+import io.github.felixclements.ownwave.ui.LocalNavigator
+import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.ConfirmDialog
 import io.github.felixclements.ownwave.ui.common.OwButton
 import io.github.felixclements.ownwave.ui.common.SwitchRow
+import io.github.felixclements.ownwave.ui.common.TabItem
+import io.github.felixclements.ownwave.ui.common.Tabs
 import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlinx.coroutines.launch
@@ -42,7 +47,8 @@ internal fun DownloadSettingsSection() {
     val settings by app.settingsStore.downloads.collectAsStateWithLifecycle()
     val downloads by app.downloads.state.collectAsStateWithLifecycle()
     val chosen = settings ?: DownloadSettings()
-    var asks by remember { mutableStateOf<Int?>(null) }
+    var asks by remember { mutableStateOf(false) }
+    val nav = LocalNavigator.current
 
     // All in the app's scope: the page can close at once.
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -55,39 +61,56 @@ internal fun DownloadSettingsSection() {
             }
             Text(stringResource(R.string.downloads_quality_hint), fontSize = 12.sp, color = Ow.Muted)
         }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.downloads_station_size), fontSize = 13.sp, color = Ow.Muted)
+            Tabs(STATION_SIZES.map { TabItem(it, "$it") }, downloads.shelf.stationSize, { app.appScope.launch { app.downloads.setStationSize(it) } })
+            Text(stringResource(R.string.downloads_station_size_hint), fontSize = 12.sp, color = Ow.Muted)
+        }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(R.string.downloads_used), fontSize = 13.sp, color = Ow.Muted)
-            Text(if (downloads.shelf.lists.isEmpty()) stringResource(R.string.downloads_none) else context.songsAndSize(downloads), fontSize = 15.sp)
-            Status(downloads.status, chosen.wifiOnly)
+            Text(if (downloads.shelf.shown.isEmpty()) stringResource(R.string.downloads_none) else context.songsAndSize(downloads), fontSize = 15.sp)
+            DownloadsStatus(downloads.status)
         }
-        if (downloads.shelf.lists.isNotEmpty()) OwButton(stringResource(R.string.downloads_remove_all), { asks = R.string.downloads_remove_all }, variant = Variant.Danger)
-        if (downloads.others > 0) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.downloads_others, Formatter.formatShortFileSize(context, downloads.others)), fontSize = 12.sp, color = Ow.Muted)
-                OwButton(stringResource(R.string.downloads_remove_others), { asks = R.string.downloads_remove_others }, small = true)
-            }
-        }
+        OwButton(stringResource(R.string.downloads_open), { nav.push(Route.Downloads) })
+        if (downloads.shelf.lists.isNotEmpty()) OwButton(stringResource(R.string.downloads_remove_all), { asks = true }, variant = Variant.Danger)
+        if (downloads.others > 0) OtherDownloads(downloads.others)
     }
-    when (asks) {
-        R.string.downloads_remove_all -> ConfirmDialog(
+    if (asks) {
+        ConfirmDialog(
             stringResource(R.string.downloads_remove_all_ask, context.songsAndSize(downloads)),
             stringResource(R.string.downloads_remove_all),
             onConfirm = { app.appScope.launch { app.downloads.removeAll() } },
-            onDismiss = { asks = null },
+            onDismiss = { asks = false },
         )
-        R.string.downloads_remove_others -> ConfirmDialog(
+    }
+}
+
+/** What the downloads of other users take. */
+@Composable
+internal fun OtherDownloads(bytes: Long) {
+    val context = LocalContext.current
+    var asks by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.downloads_others, Formatter.formatShortFileSize(context, bytes)), fontSize = 12.sp, color = Ow.Muted)
+        OwButton(stringResource(R.string.downloads_remove_others), { asks = true }, small = true)
+    }
+    if (asks) {
+        ConfirmDialog(
             stringResource(R.string.downloads_remove_others_ask),
             stringResource(R.string.downloads_remove_others),
-            onConfirm = { app.appScope.launch { app.downloads.removeOthers() } },
-            onDismiss = { asks = null },
+            onConfirm = { context.container.run { appScope.launch { downloads.removeOthers() } } },
+            onDismiss = { asks = false },
         )
     }
 }
 
 /** Why the rest is not here yet, and a way to stop and go on for who does not see the notification. */
 @Composable
-private fun Status(status: DownloadStatus, wifiOnly: Boolean) {
-    val downloads = LocalContext.current.container.downloads
+internal fun DownloadsStatus(status: DownloadStatus) {
+    val app = LocalContext.current.container
+    val downloads = app.downloads
+    val settings by app.settingsStore.downloads.collectAsStateWithLifecycle()
+    val wifiOnly = settings?.wifiOnly != false
     val progress by downloads.progress.collectAsStateWithLifecycle()
     val text = when (status) {
         DownloadStatus.IDLE -> return
@@ -108,7 +131,9 @@ private fun Status(status: DownloadStatus, wifiOnly: Boolean) {
     }
 }
 
-private fun Context.songsAndSize(downloads: DownloadsState): String {
+private val STATION_SIZES = listOf(50, 100, 200)
+
+internal fun Context.songsAndSize(downloads: DownloadsState): String {
     val songs = downloads.shelf.songs.values.count { it.file != null }
     return getString(R.string.downloads_songs_and_size, resources.getQuantityString(R.plurals.song_count, songs, songs), Formatter.formatShortFileSize(this, downloads.used))
 }

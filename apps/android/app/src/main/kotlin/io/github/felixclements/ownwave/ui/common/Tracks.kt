@@ -50,6 +50,7 @@ fun TrackListRow(
         index = index,
         current = current,
         playing = current && player.state.isPlaying,
+        trackId = song.id,
         menu = SongMenuTarget(song.title, song, from),
     ) {
         if (song.similar) {
@@ -143,6 +144,7 @@ fun SongRow(
         current = current,
         playing = current && rows.isPlaying,
         banned = rows != null && LocalPlayer.current.banned(song.id, song.banned),
+        trackId = song.id,
         onClick = rows?.let {
             {
                 onUse()

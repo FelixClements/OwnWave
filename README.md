@@ -29,7 +29,7 @@ An open-source, self-hosted smart radio. Turn a local library of lossless audio 
 
 ## Android app
 
-A native app for phones and Android Auto lives in [`apps/android`](apps/android). Download the signed APK from the [Releases](https://github.com/FelixClements/OwnWave/releases) page (tags `v…`); install steps, including Android Auto, are in [`apps/android/README.md`](apps/android/README.md#install).
+A native app for phones and Android Auto lives in [`apps/android`](apps/android). Download the signed APK from the [Releases](https://github.com/FelixClements/OwnWave/releases) page (tags `v…`); install steps, including Android Auto, are in [`apps/android/README.md`](apps/android/README.md#install). It can keep stations, releases, playlists and liked songs on the phone to play them without a connection ([ADR 0014](docs/adr/0014-android-offline.md)).
 
 ## Quick start
 

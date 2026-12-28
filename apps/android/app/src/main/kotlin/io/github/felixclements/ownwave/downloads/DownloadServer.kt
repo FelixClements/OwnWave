@@ -131,32 +131,18 @@ class DownloadRequests(client: OkHttpClient, private val apis: ApiFactory, priva
     }
 
     override suspend fun check(session: Session, tracks: List<Pair<String, String?>>) =
-        ask({ apis.ofSession(session).checkDownloads(CheckDownloadsRequest(tracks.map { (id, version) -> CheckDownloadsRequestTracksInner(id, version) })) }) { it.tracks }
+        ask({ apis.ofSession(session).playback.checkDownloads(CheckDownloadsRequest(tracks.map { (id, version) -> CheckDownloadsRequestTracksInner(id, version) })) }) { it.tracks }
 
     override suspend fun bans(session: Session): Said<Set<String>> {
         val all = HashSet<String>()
         var offset = 0
         while (true) {
-            val page = ask({ apis.ofSession(session).listFeedback(FeedbackListFeedback.BAN, MAX_PAGE, offset) }) { it }
+            val page = ask({ apis.ofSession(session).playback.listFeedback(FeedbackListFeedback.BAN, MAX_PAGE, offset) }) { it }
             val (tracks, total) = page.value ?: return Said(page.answer)
             tracks.mapTo(all) { it.id }
             offset += tracks.size
             if (tracks.isEmpty() || offset >= (total ?: 0)) return Said(Answer.Done, all)
         }
-    }
-
-    private suspend fun <T : Any, R> ask(request: suspend () -> ApiResponse<T>, value: (T) -> R): Said<R> = try {
-        val response = request()
-        val body = response.body()
-        when (val answer = answerOf(response.code(), response.headers())) {
-            Answer.Done -> if (body == null) Said(Answer.None(reached = false)) else Said(answer, value(body))
-            else -> Said(answer)
-        }
-    } catch (_: IOException) {
-        Said(Answer.None(reached = false))
-    } catch (_: SerializationException) {
-        // A page, or something else that is not of OwnWave.
-        Said(Answer.None(reached = false))
     }
 
     override suspend fun cover(session: Session, trackId: String): Said<ByteArray> {
@@ -183,4 +169,22 @@ class DownloadRequests(client: OkHttpClient, private val apis: ApiFactory, priva
     } catch (_: IllegalArgumentException) {
         null
     }
+}
+
+/** One request, and what its answer means. */
+internal suspend fun <T : Any, R> ask(request: suspend () -> ApiResponse<T>, value: (T) -> R): Said<R> = try {
+    val response = request()
+    val body = response.body()
+    when (val answer = answerOf(response.code(), response.headers())) {
+        Answer.Done -> if (body == null) Said(Answer.None(reached = false)) else Said(answer, value(body))
+        else -> Said(answer)
+    }
+} catch (_: IOException) {
+    Said(Answer.None(reached = false))
+} catch (_: SerializationException) {
+    // A page, or something else that is not of OwnWave.
+    Said(Answer.None(reached = false))
+} catch (_: IllegalArgumentException) {
+    // Not a UUID: never sent, as the server would refuse it.
+    Said(Answer.Refused(400))
 }

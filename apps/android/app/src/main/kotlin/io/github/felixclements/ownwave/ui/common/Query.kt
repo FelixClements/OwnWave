@@ -29,7 +29,13 @@ import java.util.concurrent.ConcurrentHashMap
  * What every signed-in screen needs: the session, its APIs, and a small cache. Mutations call
  * [invalidate], and every query on screen refetches (like the web's react-query invalidations, only coarser).
  */
-class AppData(val session: Session, val apis: ApiFactory.Apis, val stations: StationRepository) {
+class AppData(
+    val session: Session,
+    val apis: ApiFactory.Apis,
+    val stations: StationRepository,
+    /** Hears of each station that was changed or deleted here. */
+    private val stationChanged: (id: String) -> Unit = {},
+) {
     internal val version = MutableStateFlow(0)
     internal val cache = ConcurrentHashMap<String, Any>()
 
@@ -38,6 +44,7 @@ class AppData(val session: Session, val apis: ApiFactory.Apis, val stations: Sta
     /** Puts a created or changed station in the cached answers, so no page shows the old one while it refetches. */
     @Suppress("UNCHECKED_CAST")
     fun stationSaved(s: Station) {
+        stationChanged(s.id)
         cache["station:${s.id}"] = s
         cache.computeIfPresent("stations") { _, v ->
             val list = v as List<Station>
@@ -49,6 +56,7 @@ class AppData(val session: Session, val apis: ApiFactory.Apis, val stations: Sta
     /** Takes a deleted station out of the cached answers. */
     @Suppress("UNCHECKED_CAST")
     fun stationDeleted(id: String) {
+        stationChanged(id)
         cache.remove("station:$id")
         cache.remove("queue:$id")
         cache.computeIfPresent("stations") { _, list -> (list as List<Station>).filter { it.id != id } }

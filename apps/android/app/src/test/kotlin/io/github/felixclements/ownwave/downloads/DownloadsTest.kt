@@ -60,7 +60,7 @@ class DownloadsTest {
         p.put(one, "a", "b")
         p.put(two, "b", "c")
         p.pass(MINUTE)
-        assertEquals(listOf("a", "b", "c"), p.server.files)
+        assertEquals("the list that was asked for last comes first", listOf("b", "c", "a"), p.server.files)
         p.remove(one)
         p.pass(MINUTE)
         p.assertAllHere("b", "c")
@@ -590,6 +590,19 @@ class DownloadsTest {
         p.downloads.hurry()
         p.pass(SECOND)
         p.assertAllHere("a")
+    }
+
+    @Test fun `an app that starts goes on when there is room again`() = phone { p ->
+        p.server.has("a", "b")
+        p.room = 100L * MB
+        p.put(one, "a", "b")
+        p.pass(MINUTE)
+        p.room = GB
+        p.kill()
+        p.start()
+        p.downloads.hurry()
+        p.pass(MINUTE)
+        p.assertAllHere("a", "b")
     }
 
     // --- Changes on the server -------------------------------------------------------------------

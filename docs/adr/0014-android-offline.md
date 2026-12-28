@@ -2,8 +2,9 @@
 
 Status: accepted, in progress, 2026-12-28. Decisions 1 to 4 are those of issue
 #175. Built so far: the server's part (issue #200, migration 046), the outbox
-of the Android app (issue #201) and its downloads (issue #202). Pages to choose
-downloads (#203) and an app that opens without a connection (#204) follow.
+of the Android app (issue #201), its downloads (issue #202), and stations and
+lists to download (issue #203). An app that opens without a connection (#204)
+follows.
 
 ## Context
 
@@ -315,6 +316,92 @@ D14. **Signing out by hand asks, and then removes the downloads.** The folder ge
     same user at the same address. Another user does not see or play them, and can
     remove them in Settings, which says how much they take.
 
+## Decisions for stations and lists on Android (#203)
+
+L1. **"Played" means played on this station.** The server's order is per station, so a
+    station keeps a song that was only heard elsewhere. Plays of this phone count at
+    once, also those that wait in the outbox. Those of other devices come from
+    `/api/history`, in one request for all stations. A song that was skipped is not
+    exchanged, as on the server.
+
+L2. **A refresh exchanges only what was played.** `/queue` is in another order at each
+    request, so its answer never replaces what is here. Songs not played yet stay, in
+    their order. Then come new ones of the answer, then the played ones, longest ago
+    first, and the list is cut at the number.
+    - When nothing was played and the station did not change, `/queue` is not asked.
+    - A station with fewer songs than the number keeps all of them.
+    - After its rules changed, songs that are not in the answer go. An answer with 200
+      songs may be a part of the station, so without such a change a song that is
+      missing in it stays, unless it is hidden there.
+    - What the player has, from the current song on, keeps its file until it is through.
+
+L3. **Without an answer a station plays from its downloads.** Songs that had no turn come
+    first, in the saved order, and then those heard longest ago. A turn is a song that
+    began to sound there, also when it was skipped, and is written to the list at once.
+    Songs of one artist are kept three apart, by the rule of the server. A lost file
+    does not count for the three songs in a row that end a station.
+
+L4. **No answer is no network, no connection, a page, a redirect or a 5xx.** A 401, a 429
+    and any other 4xx are answers. Without a network the phone does not ask. With one
+    it waits 4 seconds for the first song and 15 for a refill, and only for a station
+    that is downloaded. When the server answers, the station plays as if it were not
+    downloaded. One that began without it goes on with the server's songs, without the
+    last 50, and with those last whose play still waits in the outbox.
+
+L5. **One number for all stations**: 50, 100 or 200, in Settings. A number for each would
+    need a control on every page, for a choice that depends on the phone and not on the
+    station. A smaller one takes songs off at once, played ones first.
+
+L6. **A list changes only by a clear and whole answer.** All pages are read first. When
+    the total or the version changes between two of them, it is read again. An error,
+    a page that is empty though there should be songs, or a 401 changes nothing.
+    - Something is gone when the list of the server does not name it and its own
+      address says 404. Then its download goes. A release that a scan made again is
+      found by one of its songs.
+    - Of a Spotify playlist the songs found in the library are downloaded. A song that
+      is in a playlist twice is one file.
+
+L7. **The daily refresh is part of the daily check (D10)**, so there is one wake-up. One
+    request each tells for all stations, all personal and all Spotify playlists what
+    changed, and only those are read.
+    - Of the liked songs the first page mostly tells it all, because the last liked
+      come first and the total is known. They are read to the end once a week, or when
+      the total does not fit.
+    - Nothing tells whether a release changed, so five are read each day, those that
+      waited longest first. At most ten Spotify playlists are.
+    - Ten stations with three played, 450 liked songs and ten each of both playlists and
+      releases take 16 requests, half a second apart, and those of D10.
+
+L8. **What the user does counts at once.** A like, a hide and a page that has just been read
+    change the list, and it is read again 5 seconds after the last such change. A
+    song that is liked while the server is away counts at once when the phone knows it
+    from another list. A hidden song leaves its station and another takes its place. A
+    banned one loses its file (D11) and is replaced by the next daily refresh.
+
+L9. **Two copies of a song are two files.** The API does not tell which files are the same
+    song. A list that names another copy than before gets the new one, and the old file
+    goes with it. In the library of ADR 0002 at most 30% of the songs of releases are
+    not the best copy, so a station of 100 and a release it draws from have less than
+    one song twice. A field for it can come when somebody misses the space.
+
+L10. **What was asked for last is downloaded first**, each list in its own order, so a
+    station can play after its first songs.
+
+L11. **The app asks before a download that takes 1 GB, or more than there is room for.** The
+    size is the length times the bit rate. The originals are taken as 900 kbit/s, and
+    the text says that this is rough. Songs that are here count nothing. Liked songs
+    have no limit: the question is there for that. Turning a download off asks when it
+    has songs.
+
+L12. **It is all in the list of D3**: which lists, their versions, the turns and the number.
+    So it belongs to one user on one server, goes when they sign out, and is written
+    with the songs in one line. An app from before this one reads the list without what
+    it does not know, and after the next update the lists are read again.
+
+L13. **The mark in a row is read for that song alone**, so a finished song draws one row
+    anew. The page Downloads counts a song in the size of each list that has it, and
+    once in the total, and says so.
+
 ## Considered and not done
 
 - **Media3's downloads with a data source of our own.** It would have to undo what
@@ -327,6 +414,10 @@ D14. **Signing out by hand asks, and then removes the downloads.** The folder ge
   hold what somebody heard who has left it.
 - **Slots for downloads next to those for plays.** Simpler than stopping one, but
   the server would then run more transcodes than it is set to.
+- **Exchanging songs that were played anywhere.** A station would lose songs that it
+  has not played, and the server would send the same ones again.
+- **A second daily job for the lists.** It would wake the phone twice, and could run
+  before the check that says which songs are gone.
 - **A limit on downloads that are sent at once.** A connection that broke is
   noticed only after minutes, and would keep its place for so long.
 - **A hash of the audio in the database.** The scan would have to read the whole

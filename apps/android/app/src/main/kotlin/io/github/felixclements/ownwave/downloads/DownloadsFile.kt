@@ -15,7 +15,12 @@ data class Shelf(
     /** The size of each cover, by [DownloadedSong.cover]. 0: the server has none. */
     val covers: Map<String, Long> = emptyMap(),
     val notes: Map<String, String> = emptyMap(),
+    /** By the key of a station and the song, see [DownloadChange.turns]. */
+    val turns: Map<String, Map<String, Turn>> = emptyMap(),
 ) {
+    /** How many songs a station keeps. */
+    val stationSize get() = notes[Downloads.STATION_SIZE]?.toIntOrNull()?.takeIf { it > 0 } ?: Downloads.STATION_SONGS
+
     operator fun plus(change: DownloadChange): Shelf {
         fun <T> Map<String, T>.with(put: Map<String, T>, gone: Collection<String>) = if (put.isEmpty() && gone.isEmpty()) this else LinkedHashMap(this).also {
             it.putAll(put)
@@ -27,8 +32,19 @@ data class Shelf(
             lists.with(change.lists.associateBy { it.key }, change.goneLists),
             covers.with(change.covers.there(), change.covers.filterValues { it == null }.keys),
             notes.with(change.notes.there(), change.notes.filterValues { it == null }.keys),
+            if (change.turns.isEmpty() && (turns.isEmpty() || (change.lists.isEmpty() && change.goneLists.isEmpty()))) turns else HashMap(turns).also { it.take(change) },
         )
     }
+}
+
+private fun MutableMap<String, Map<String, Turn>>.take(change: DownloadChange) {
+    for (list in change.lists) {
+        val before = get(list.key) ?: continue
+        val songs = list.songs.toHashSet()
+        if (before.keys.any { it !in songs }) put(list.key, before.filterKeys { it in songs })
+    }
+    for ((key, turns) in change.turns) put(key, get(key).orEmpty() + turns)
+    keys.removeAll(change.goneLists.toSet())
 }
 
 /**
@@ -65,6 +81,7 @@ class DownloadsFile(private val file: File) {
         private val lists = LinkedHashMap<String, DownloadList>()
         private val covers = LinkedHashMap<String, Long>()
         private val notes = LinkedHashMap<String, String>()
+        private val turns = HashMap<String, Map<String, Turn>>()
 
         fun take(change: DownloadChange) {
             change.songs.associateByTo(songs) { it.id }
@@ -73,9 +90,10 @@ class DownloadsFile(private val file: File) {
             lists.keys.removeAll(change.goneLists.toSet())
             change.covers.forEach { (key, size) -> if (size == null) covers.remove(key) else covers[key] = size }
             change.notes.forEach { (name, value) -> if (value == null) notes.remove(name) else notes[name] = value }
+            turns.take(change)
         }
 
-        fun shelf() = Shelf(songs, lists, covers, notes)
+        fun shelf() = Shelf(songs, lists, covers, notes, turns)
     }
 
     private class Lines(val changes: List<DownloadChange>, val lines: Int, val damaged: Boolean, val torn: Boolean)
@@ -118,7 +136,7 @@ class DownloadsFile(private val file: File) {
     private fun writeAnew(shelf: Shelf) {
         val next = File(file.path + ".new")
         // A line for each, so that a damaged one costs no more than that.
-        val all = shelf.lists.values.map { DownloadChange(lists = listOf(it)) } +
+        val all = shelf.lists.values.map { DownloadChange(lists = listOf(it), turns = shelf.turns.filterKeys { key -> key == it.key }) } +
             shelf.songs.values.map { DownloadChange(songs = listOf(it)) } +
             DownloadChange(covers = shelf.covers, notes = shelf.notes)
         FileOutputStream(next).use { out -> out.save(all.joinToString("", transform = ::line)) }
