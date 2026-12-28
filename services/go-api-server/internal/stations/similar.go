@@ -205,8 +205,16 @@ func (s *songInfos) load(ctx context.Context, songs []string) error {
 // who has every fourth song already: with more, the artist's songs could not
 // be kept apart.
 func (s *songInfos) choose(from []string, n int, names playlists.SongNames, taken ...string) []string {
+	return s.chooseWith(everyFourth(n+len(taken)), from, n, names, taken...)
+}
+
+// everyFourth is how many of n songs an artist can have with artistGap others
+// between two of theirs.
+func everyFourth(n int) int { return (n + artistGap) / (artistGap + 1) }
+
+// chooseWith is choose for at most so many songs by each artist.
+func (s *songInfos) chooseWith(most int, from []string, n int, names playlists.SongNames, taken ...string) []string {
 	by := map[string]int{}
-	most := (n + len(taken) + artistGap) / (artistGap + 1)
 	add := func(info songInfo) {
 		names.Add(info.name)
 		for _, a := range info.artists {

@@ -140,7 +140,7 @@ func (h *Handler) GetPersonalPlaylistCover(w http.ResponseWriter, r *http.Reques
 		writePersonalError(w, r, "personal playlist cover", err)
 		return
 	}
-	h.writeFirstCover(w, r, "personal playlist cover", ids)
+	h.writeFirstCover(w, r, "personal playlist cover", ids, wholeDay)
 }
 
 // AddToPersonalPlaylist adds songs and says what became of each.

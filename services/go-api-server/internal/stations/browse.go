@@ -42,7 +42,7 @@ const recentLimit = 20
 // Browse returns a node of the media tree:
 //
 //	root                  Stations, Recently played, Genres, Playlists
-//	stations              every station the user can play
+//	stations              every station the user can play, those made for them last
 //	recent                stations by last play
 //	genres                genres used by stations (or their styles) -> genre:<id>
 //	playlists             playlists used by stations -> playlist:<id>
@@ -357,6 +357,7 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 		}
 	}
 
+	asked := strings.TrimPrefix(q, "my ") // "play my daily mix"
 	matchingGenres := map[string]bool{}
 	for id, name := range names {
 		if n := strings.ToLower(name); strings.Contains(n, q) || strings.Contains(q, n) || strings.ReplaceAll(id, "_", " ") == q {
@@ -374,6 +375,16 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 
 	for _, st := range list {
 		name := strings.ToLower(st.Name)
+		if st.MadeForYou != nil {
+			// Its name has a genre in it, for which people mean the genre's own
+			// station. So "daily" must be said, or the others come first.
+			if strings.Contains(asked, "daily") && strings.Contains(name, asked) {
+				add(st, "station", 90)
+			} else if strings.Contains(name, q) {
+				add(st, "station", 5)
+			}
+			continue
+		}
 		switch {
 		case st.Song != nil:
 			// A song's title can hold any word. So it must be said in full, or
@@ -409,7 +420,7 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 
 	others := 0
 	for _, st := range list {
-		if _, found := best[st.ID]; found && st.Song == nil {
+		if _, found := best[st.ID]; found && st.Definition().StoredWith == "" {
 			others++
 		}
 	}
@@ -440,8 +451,9 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 // artists whose name matches q.
 func (s *Service) addArtistHits(ctx context.Context, userID, q string, list []Station, add func(Station, float64)) error {
 	for _, st := range list {
-		// A song station is for its song, whoever else is on it.
-		if st.TrackCount == 0 || st.Song != nil {
+		// A song station is for its song and a mix for its genre, whoever else
+		// is on it.
+		if st.TrackCount == 0 || st.Definition().StoredWith != "" {
 			continue
 		}
 		args := sqlArgs{userID, q}
@@ -462,12 +474,24 @@ func (s *Service) addArtistHits(ctx context.Context, userID, q string, list []St
 // CoverCandidates returns up to limit track ids of a station, one per
 // album, in a stable order, to take the station's cover art from. An artist
 // station's are the artist's songs, not the similar ones, and a song
-// station's the files of its song.
+// station's the files of its song. A daily station's go by the order of its
+// songs, so that its cover changes with them.
 func (s *Service) CoverCandidates(ctx context.Context, userID string, st Station, limit int) ([]string, error) {
 	if st.Song != nil {
 		rows, err := s.pool.Query(ctx, `
 			SELECT track_id::text FROM songs WHERE song_id = $1::uuid ORDER BY best_copy DESC, track_id LIMIT $2
 		`, st.Song.ID, limit)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if st.MadeForYou != nil {
+		rows, err := s.pool.Query(ctx, `
+			SELECT t.id::text FROM stations s CROSS JOIN `+stationSongs+` JOIN tracks t ON t.id = f.song_id
+			WHERE s.id = $2::uuid AND `+notBanned("$1")+` AND `+notHidden("$1", "$2")+`
+			GROUP BY t.id ORDER BY MIN(f.place) LIMIT $3
+		`, userID, st.ID, limit)
 		if err != nil {
 			return nil, err
 		}

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -219,6 +220,11 @@ func (h *Handler) GetTrack(w http.ResponseWriter, r *http.Request) {
 // of coverless tracks costs one request per track per day, not one per render.
 const coverCacheControl = "private, max-age=86400"
 
+// coverCacheFor is a Cache-Control that lets a client keep a cover this long.
+func coverCacheFor(d time.Duration) string {
+	return fmt.Sprintf("private, max-age=%d", int(d.Seconds()))
+}
+
 // GetTrackCover returns a track's embedded cover art. A track without one gets
 // 204, not 404: the UI requests a cover for every row, and bursts of 404s get
 // users banned by the edge proxy's probing detection (CrowdSec http-probing).
@@ -232,7 +238,7 @@ func (h *Handler) GetTrackCover(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, pgx.ErrNoRows):
 		http.Error(w, "track not found", http.StatusNotFound)
 	case errors.Is(err, streaming.ErrNoCover):
-		writeNoCover(w)
+		writeNoCover(w, coverCacheControl)
 	case err != nil:
 		writeCoverError(w, r, "track cover", err)
 	default:
@@ -271,7 +277,7 @@ func writeCover(w http.ResponseWriter, cover []byte, cacheControl string) {
 
 // writeNoCover answers "no cover art" with a cacheable, empty 204. <img>
 // fires onError on it, so the UI falls back to initials.
-func writeNoCover(w http.ResponseWriter) {
-	w.Header().Set("Cache-Control", coverCacheControl)
+func writeNoCover(w http.ResponseWriter, cacheControl string) {
+	w.Header().Set("Cache-Control", cacheControl)
 	w.WriteHeader(http.StatusNoContent)
 }

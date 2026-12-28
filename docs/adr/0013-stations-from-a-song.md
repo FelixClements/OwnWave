@@ -3,7 +3,8 @@
 Status: accepted, 2026-12-28. Decisions 1 to 4 are those of issue #174 and hold
 for its eight steps. Built so far: song stations and similar songs on the
 server (issue #192, migration 045), and in the web player and the Android app
-(issue #193). How a player uses them is in [ADR 0010](0010-playback-queue.md), rules 22 to 35.
+(issue #193), and daily mixes on the server (issue #194, migration 046). How a
+player uses the first two is in [ADR 0010](0010-playback-queue.md), rules 22 to 35.
 
 ## Context
 
@@ -201,11 +202,190 @@ about 430 KB. It answers with up to 20 songs, in the form of a station's queue.
 - **A parameter that says "start"** on the queue. Installed apps do not send it.
 - **`GET` for similar songs.** Thousands of ids do not fit in an address.
 
+## Decisions for daily mixes
+
+11. **A daily mix has 50 songs of one genre: about 30 the user likes and 20
+    like those that they have not heard on OwnWave.** Of songs nobody is sure
+    about the genre is not known, so they are on none.
+12. **The genres they like most get one, at most six**, each genre with at
+    least 15 songs they like. A user with less has none, and that is no error.
+13. **They are made once a day and stay the same until the next**, by the first
+    background run after 4 in the morning, for users who listened in the last 30
+    days.
+14. **To clients a mix is a custom station with `made_for_you`.** That holds for
+    every daily station; `made_for_you.type` says which sort. Nobody can change
+    or delete one, admins included. They get a 409 with a text to show.
+15. **A mix keeps its id from day to day**, and so its history and hides. When
+    a day has none for the genre, it is not listed, but not deleted either.
+
+## What the user likes
+
+`internal/stations/liking.go` is the only place that says how much a user likes
+a song, next to `taste.go`, which says what they banned, hid and heard. In
+points:
+
+| What | Points |
+| --- | --- |
+| Like | 3 |
+| Heard to the end | 1 each time, at most 3 together |
+| Skipped | −1 each time |
+| Banned | never counts |
+
+Each is worth half after 90 days. A like stays worth 1 at least: the heart is
+there until the user takes it off. A song counts as liked from 0.5 points, so
+one that was heard to the end once is liked for 90 days, unless it was skipped
+since. All copies count for the song, and so does a file that is no longer the
+best copy.
+
+**What a play is.** There are two records. `listens` (ADR 0005) says how a play
+ended. `listening_history` is older and has no word on that: clients add a row
+after 30 seconds or half the song. Newer clients write both, so a listen takes
+the nearest row of the same song with it, and a play counts once.
+
+- **Heard to the end** is a listen that ended with `finished` and in which at
+  least half was heard, or one that ended in the last tenth of the song for
+  another reason.
+- **A skip** is what it is on the other pages: `next` or `removed` before the
+  point where a play counts. `previous`, `replaced` and `stopped` say nothing
+  about the song, nor does `next` after that point.
+- **A row of the history without a listen** counts as heard to the end when the
+  next row follows about when the song ended: up to 20 seconds sooner, because
+  songs fade into each other, or 10 minutes later. Each row is written at the
+  same point of its song, so the time between two rows is the length of the
+  first when that played on. In the data the gaps are of two clear sorts, about
+  the length of the song, or much less. After the last play before a break
+  nobody knows, and it does not count.
+
+**Why not every row.** Most plays come from a station and are not a choice. The
+issue's starting values make each row of the history worth 1, and then every
+song that was ever heard for 30 seconds is liked. Others were compared on a copy
+of the live library: of songs that were played again, how many were then heard to
+the end, among those that counted as liked by then and among the others.
+
+| A row of the history is worth | Known songs that are liked | Heard to the end again: liked / others | Genres with a mix |
+| --- | --- | --- | --- |
+| 1, always (issue #194) | 100% | 45% / – | 6 |
+| **1 when heard to the end** | **51%** | **65% / 26%** | **6** |
+| the same, and −0.5 when left before | 49% | 64% / 27% | 6 |
+| the same, and −1 when left before | 49% | 63% / 29% | 6 |
+| 1 when heard to the end, 0.5 when unknown | 52% | 63% / 25% | 6 |
+| 1 always, and liked from two plays | 14% | 48% / 44% | 3 |
+| 1 when heard to the end, and liked from two | 5% | 55% / 44% | 0 |
+
+Which plays count makes the difference, and the points hardly any. A point off
+for a song that was left halfway adds nothing, and the issue does not have it.
+Asking for more than one play leaves too little. With the issue's reading, 42%
+of the liked songs on the mixes of one day had no play that is known to have
+gone to the end. These are the plays of one user, so the points stay those of
+the issue.
+
+How a song sounds or who made it does not count. Songs near one that was heard
+to the end were hardly more often heard to the end themselves.
+
+## Which songs are on a mix
+
+1. **The genres** are ordered by the points of their liked songs, by a song's
+   main genre. A genre that has a mix keeps it down to 12 liked songs, so that
+   it does not come and go.
+2. **The liked songs** are drawn anew for each day: a song with twice the
+   points is twice as likely to come before another, and the songs of the mix
+   before come last. At most two in three are on a mix (but at least 10), so
+   that some are left for the next day.
+3. **The new songs** are found from these liked songs through the neighbour lists,
+   two rounds as for a song station. They have the same main genre, and the user
+   never liked, banned or heard them: by both records, on any station or list,
+   through any copy, be it for a second. Another edit of a known song is not
+   new. Those of the mix before come last here too. There are at most two for
+   three liked ones.
+4. **Too few new songs**: liked ones take their place, as far as rule 2 allows.
+   Too few of both: the mix is shorter, with at least 10 songs, or is not made.
+5. **No artist has more than 5 songs**, a joint credit counting for each. Every
+   fourth, as on a song station, let one artist have 9 of 50.
+6. **They take turns**: three liked and two new in every five, a liked one first.
+   Then songs are moved, or left out if need be, until every artist is at most
+   once in four songs. Artist stations only try that.
+7. **No song is on two mixes of a day**, by title and artist, so not in two edits
+   either. A remix is a song of its own, as everywhere.
+8. What the user hid on the genre's station is not on its mix.
+
+The draw is seeded with the user, the genre and the day. So the same input gives
+the same mixes on the same day, and another day gives others. On the data copy
+three of the six mixes had no song of the day before, and the others 7 to 15 of
+23 to 50, as they have fewer liked songs.
+
+**Listening to a mix counts like any listening**, for the history, for the
+liking and for the next mixes. A new song that was heard to the end is a liked
+one from then on. The mixes do not become narrower by that: at most 3 points
+count, the songs of the day before go last, and the draw gives each its turn. In
+a run of 60 days on the data copy, with a user who hears 12 songs of each mix
+every day and likes some songs and not others, the mixes stayed at 300 songs in
+total, and there were 1645 different songs in 4335 plays. A rule by which the
+plays on mixes count only once was tried and left out. It gave 1641 songs, and
+for a user who hears the mixes in full, they shrank to half in 60 days, because
+skips then outweigh.
+
+## A day of a mix
+
+- **The day starts at 4 in the morning** in the time zone `OWNWAVE_TIMEZONE`
+  (default UTC), so that the songs do not change on somebody who listens until
+  late. All users have the same one: the server does not know where they are.
+- **The pipeline makes them** in its background runs, which come at startup, after
+  a scan and at least every hour, also when a step before failed. So they do
+  not wait for a scan, and a server that was off makes them when it is back.
+  Days in between are not made up for.
+- **`daily_station_runs` has the last day each user's were made for**, also
+  when there was too little for one. Each user has a transaction of their own
+  that takes the day first. A second run, or a second server during an update,
+  waits for that and finds nothing to do. A user whose run fails is tried again
+  by the next one, and the others go on.
+- **It holds no lock that a play, a like, a ban or a scan waits for.**
+- **A user who comes back after 30 days** gets mixes with the first background
+  run after their first play.
+
+**What it plays.** The songs in the order they were made. What the user heard or
+skipped on the mix since then comes after the others, longest ago first. So a
+mix that is started again goes on where it was, and after its last song it goes
+round. A ban or a hide takes a song out at once, and no other takes its place.
+
+**A client that is playing while the mix is renewed** asks for more under the
+same id and gets the new songs. One that has the id of a mix that is no longer
+made plays its last songs. Nothing ends in an error.
+
+**The name** is that of the genre and "daily mix", such as "Jazz daily mix",
+so it differs from the genre's own station. **The cover** is that of the first
+of its songs that has one, so it changes with them. Clients may keep a cover for
+an hour, but not past 4 in the morning.
+
+**Where it is listed.** With the user's stations, after the ones they made, and
+in the same place for Android Auto. Installed apps have no other place to show
+it. `made_for_you` lets a client give it a section of its own, as Home will
+(#197). It is not among a genre's stations. In a search, the other stations come
+first, unless "daily" is said.
+
+## Considered options for daily mixes
+
+- **A new `kind`.** The installed Android apps read `kind` as an enum and would
+  fail on the whole list.
+- **A user table with a time zone each.** Nobody has asked, and a client would
+  have to send it.
+- **Work a mix out when it is asked for**, from the day as the seed. A like or a
+  ban would change all of it during the day.
+- **Delete the mixes and make new ones each day.** A client would play an id that
+  is gone, and history and hides would go too.
+- **An advisory lock for the run.** One slow user would hold up the others, and
+  it does not tell a second server that the day is done.
+- **Give each mix a cover of its own.** Nothing here draws pictures.
+
 ## Room for the next steps
 
-Daily mixes and stations from a personal playlist can be custom stations with a
-field of their own too. `Station.ofPlaylists` and `Request.refusePool` are the
-two places that say what such a station is not.
+Stations from a personal playlist (#196) can be custom stations with a field of
+their own too. `Station.ofPlaylists` and `Request.refusePool` are the two places
+that say what such a station is not.
+
+Rediscover (#195) is a second sort of daily station: another value of
+`stations.daily` with no genre, and another `made_for_you.type`, which clients
+take for a daily station without knowing it. `likingOf` has what the user likes,
+and `MakeDailyStations` is where it would be made.
 
 ## Consequences
 
@@ -223,3 +403,12 @@ two places that say what such a station is not.
 - On the data copy, making a station takes 11 ms and its queue 4 ms. Listing 200
   song stations adds about 30 ms to a list, where 200 artist stations add about
   190 ms. Bringing 2000 stations in line takes 1.4 s, in the background.
+- On the data copy, one user's mixes take 0.2 s once a day, those of 50 users
+  11 to 20 s, one after the other. A run with nothing to do takes 8 ms. Six
+  mixes add 1 to 2 ms to a station list, and the queue of one takes 4 to 9 ms.
+- Installed web players and Android apps show a mix among the user's own
+  stations, with buttons to edit, enhance and delete. Those get the text of the
+  409. Issues #197 to #199 change that.
+- After a rollback to a version from before migration 046 without its down
+  migration, mixes are custom stations that play nothing. The down migration
+  deletes them.

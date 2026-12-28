@@ -540,6 +540,9 @@ paths:
       operationId: listStations
       tags: [stations]
       summary: The user's stations and the shared ones (shared first)
+      description: |
+        The daily stations OwnWave makes for the user (see made_for_you) come
+        last, the one they like most first.
       responses:
         "200":
           description: Stations
@@ -655,6 +658,8 @@ paths:
         A genre station only changes its name; the refresh then keeps it. An
         artist station only changes its name and similar_songs, and a song
         station only its name; enhance is accepted and changes nothing there.
+        409 for a daily station (see made_for_you), which nobody can change.
+        The text can be shown to the user.
       parameters: [{ $ref: "#/components/parameters/id" }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/StationRequest" } } } }
       responses:
@@ -667,7 +672,7 @@ paths:
       operationId: deleteStation
       tags: [stations]
       summary: Delete a custom station
-      description: Genre stations are not deleted (409); exclude the genre instead.
+      description: Genre stations are not deleted (409); exclude the genre instead. Nor are the daily stations OwnWave makes for the user (409).
       parameters: [{ $ref: "#/components/parameters/id" }]
       responses:
         "204": { description: Deleted }
@@ -694,6 +699,11 @@ paths:
         A song station opens with its song when it is started, and after that
         the song takes its turn like the others. Songs never played on it come
         first here too, those most like the song before the rest.
+
+        A daily station (see made_for_you) has an order of its own for the
+        day. What the user heard or skipped on it since it was made comes
+        after the others, least recent first. When the next day's songs are
+        there, the queue has those, under the same station id.
       parameters: [{ $ref: "#/components/parameters/id" }]
       responses:
         "200":
@@ -756,7 +766,7 @@ paths:
       operationId: getStationCover
       tags: [stations]
       summary: Cover art for a station (its playlist's cover, or one of its tracks')
-      description: A station made from exactly one playlist uses that playlist's cover when it has one; otherwise the cover art of one of its tracks (for an artist station, one of the artist's songs; for a song station, the song). 204 when there is none; 404 only for an unknown station.
+      description: A station made from exactly one playlist uses that playlist's cover when it has one; otherwise the cover art of one of its tracks (for an artist station, one of the artist's songs; for a song station, the song; for a daily station, the first of its songs that has any, so it changes when they do). 204 when there is none; 404 only for an unknown station.
       parameters: [{ $ref: "#/components/parameters/id" }]
       responses:
         "200": { $ref: "#/components/responses/Image" }
@@ -782,7 +792,9 @@ paths:
       summary: Stations to play for a (voice) query
       description: |
         Strips request words ("play … radio on OwnWave"), then ranks
-        stations by name, genre, playlist, then artist share. Up to 10.
+        stations by name, genre, playlist, then artist share. Up to 10. The
+        daily stations made for the user come after the others, unless the
+        query says "daily".
       parameters: [{ name: q, in: query, required: true, schema: { type: string, maxLength: 200 } }]
       responses:
         "200":
@@ -1988,18 +2000,19 @@ components:
         kind:
           type: string
           enum: [custom, genre]
-          description: "genre = made and kept up to date by OwnWave, one per station genre or style; custom = made by hand, artist stations (see artist) and song stations (see song) included"
+          description: "genre = made and kept up to date by OwnWave, one per station genre or style; custom = made by hand, artist stations (see artist), song stations (see song) and daily stations (see made_for_you) included"
         artist: { $ref: "#/components/schemas/CreditedArtist", description: "Set on an artist station only, which plays every song that credits this artist. It has no playlists or genres" }
         similar_songs: { type: boolean, description: "Artist stations only: also plays library songs that sound like the artist's" }
         artist_track_count: { type: integer, description: "Artist stations only: how many of track_count are the artist's songs" }
         similar_track_count: { type: integer, description: "Artist stations only: how many of track_count are similar songs" }
         song: { $ref: "#/components/schemas/StationSong", description: "Set on a song station only, which plays this song and songs that sound like it. It has no playlists or genres" }
+        made_for_you: { $ref: "#/components/schemas/MadeForYou", description: "Set only on a daily station: a personal station OwnWave makes for this user, with other songs every day. Nobody can change or delete it. It has no playlists" }
         parent_genre: { type: string, description: "Set on a style station: the genre its style belongs to" }
         all_playlists: { type: boolean, description: "Plays every playlist, including ones added later" }
         playlist_ids: { type: array, items: { type: string }, description: "For all_playlists stations, every playlist now" }
-        genres: { type: array, items: { type: string }, description: "Station genre or style ids; empty = every genre" }
+        genres: { type: array, items: { type: string }, description: "Station genre or style ids; empty = every genre. On a daily mix, its genre" }
         main_genres: { type: array, items: { type: string }, description: "For a station of chosen playlists without genres: the genres at least 20% of its songs have as their main genre (at most 3, most songs first); it is listed under them. Empty otherwise" }
-        enhance: { type: boolean, description: "Also plays library songs that sound like its playlists; off = only the playlists' tracks. On an artist station the same as similar_songs; always true on a song station" }
+        enhance: { type: boolean, description: "Also plays library songs that sound like its playlists; off = only the playlists' tracks. On an artist station the same as similar_songs; always true on a song station and a daily station" }
         track_count: { type: integer, description: Tracks it plays for this user (bans excluded) }
         updated_at: { type: string, format: date-time }
     StationSong:
@@ -2011,6 +2024,13 @@ components:
         title: { type: string }
         artist: { type: string }
         in_library: { type: boolean, description: "false: the song has left the library. The station plays the songs like it that are still there, and the song again when it returns" }
+    MadeForYou:
+      type: object
+      description: What a daily station is
+      required: [type, date]
+      properties:
+        type: { type: string, description: "`daily_mix`: songs of one genre, those the user likes and others like them that they have not heard. Plain text, because later versions add types: treat one you do not know as a daily station all the same" }
+        date: { type: string, format: date, description: "The day its songs are for. A day starts at 4 in the morning, in the server's time zone" }
     StationRequest:
       type: object
       properties:

@@ -44,8 +44,8 @@ type QueueTrack struct {
 // Queue returns up to QueuePageSize songs of the station for the user: the
 // station's pool (Definition.where) less the songs the user banned or hid
 // on it, with likes flagged, in the order orderQueue describes, or
-// orderArtistQueue for an artist station and orderSongQueue for a song
-// station. History, bans, likes and hides
+// orderArtistQueue for an artist station, orderSongQueue for a song station and
+// orderDailyQueue for a daily one. History, bans, likes and hides
 // count for a whole song, through any of its copies.
 // ErrNotFound unless the user may play the station.
 func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueTrack, error) {
@@ -55,6 +55,9 @@ func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueT
 	}
 	if st.Song != nil {
 		return s.songQueue(ctx, userID, st)
+	}
+	if st.MadeForYou != nil {
+		return s.dailyQueue(ctx, userID, st)
 	}
 	def, args := st.Definition(), sqlArgs{userID, st.ID}
 	items, err := s.readSongs(ctx, def.similar(&args), `h.station_id = $2::uuid`,

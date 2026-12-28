@@ -244,6 +244,18 @@ func orderSongQueue(items []queued, song string, place map[string]int, goesOn bo
 	return queuePage(spreadEvenly(nil, songsByTurn(items, place, recentHours, now), len(items)))
 }
 
+// orderDailyQueue orders a daily station: first what the user has not heard on
+// it since it was made, in its own order (place), and then the rest, the song
+// from longest ago first. The order was made to keep artists apart, so the
+// songs are only moved when some are gone and that no longer holds.
+func orderDailyQueue(items []queued, place map[string]int, recentHours int, now time.Time) []QueueTrack {
+	items = songsByTurn(items, place, recentHours, now)
+	if firstClash(items, artistGap) >= 0 {
+		items = spreadEvenly(nil, items, len(items))
+	}
+	return queuePage(items)
+}
+
 // songsByTurn is byTurn with the songs the user has not heard by their place.
 func songsByTurn(items []queued, place map[string]int, recentHours int, now time.Time) []queued {
 	var never, heard []queued

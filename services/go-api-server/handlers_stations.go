@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -372,18 +373,22 @@ func (h *Handler) GetStationCover(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, "station cover", err)
 		return
 	}
-	h.writeFirstCover(w, r, "station cover", ids)
+	h.writeFirstCover(w, r, "station cover", ids, h.stations.CoverMaxAge(st, time.Now()))
 }
 
+// wholeDay is how long a client may keep a cover that stays the same.
+const wholeDay = 24 * time.Hour
+
 // writeFirstCover answers with the cover art of the first of the tracks that
-// has any.
-func (h *Handler) writeFirstCover(w http.ResponseWriter, r *http.Request, op string, trackIDs []string) {
+// has any. A client may keep the answer for as long as is usual, but no longer
+// than maxAge.
+func (h *Handler) writeFirstCover(w http.ResponseWriter, r *http.Request, op string, trackIDs []string, maxAge time.Duration) {
 	var firstErr error
 	for _, trackID := range trackIDs {
 		cover, err := h.trackCover(r.Context(), trackID)
 		switch {
 		case err == nil:
-			writeCover(w, cover, "private, max-age=3600")
+			writeCover(w, cover, coverCacheFor(min(time.Hour, maxAge)))
 			return
 		case errors.Is(err, streaming.ErrNoCover), errors.Is(err, pgx.ErrNoRows):
 			// try the next candidate
@@ -396,5 +401,5 @@ func (h *Handler) writeFirstCover(w http.ResponseWriter, r *http.Request, op str
 		return
 	}
 	// Having no cover art at all is normal; see GetTrackCover.
-	writeNoCover(w)
+	writeNoCover(w, coverCacheFor(min(wholeDay, maxAge)))
 }

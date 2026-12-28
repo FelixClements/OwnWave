@@ -57,6 +57,8 @@ type Config struct {
 	FFmpegPath  string
 	PythonURL   string
 	RecentHours int
+	// TimeZone is where a new day starts for daily stations (nil = UTC).
+	TimeZone *time.Location
 	// TranscodeCacheDir holds transcoded files ("" = no cache).
 	TranscodeCacheDir string
 	// TranscodeCacheMB caps the cache size; least recently played go first.
@@ -81,7 +83,7 @@ func NewHandler(pool *pgxpool.Pool, cfg Config) *Handler {
 		}
 	}
 	playlistService := playlists.NewService(pool, spotify.NewClient(&http.Client{Timeout: 20 * time.Second}))
-	stationService := stations.NewService(pool, stations.WithRecentHours(cfg.RecentHours))
+	stationService := stations.NewService(pool, stations.WithRecentHours(cfg.RecentHours), stations.WithTimeZone(cfg.TimeZone))
 	setup := newSetupToken(cfg.SetupToken)
 	return &Handler{
 		transcodes:   transcodes,
