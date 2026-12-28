@@ -96,7 +96,7 @@ function Sidebar() {
                   <span className="min-w-0 flex-1">
                     <span className={clsx('block truncate font-medium', active && 'text-accent')}>{s.name}</span>
                     <span className="block truncate text-[13px] text-muted">
-                      {s.artist ? 'Artist station' : s.shared ? 'Station' : 'Your station'} · {plural(s.track_count, 'track')}
+                      {s.artist ? 'Artist station' : s.song ? 'Song station' : s.shared ? 'Station' : 'Your station'} · {plural(s.track_count, 'track')}
                     </span>
                   </span>
                   {active && player.playing && <Volume2 className="h-4 w-4 shrink-0 text-accent" aria-label="Playing" />}

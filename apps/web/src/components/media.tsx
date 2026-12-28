@@ -62,10 +62,18 @@ export function ReleaseLink({ song, onNavigate }: { song: Pick<Track, 'album' | 
   );
 }
 
-/** "Techno, House", "All genres" or "Artist station". */
+/** Marks a song that is there because it sounds like the others. */
+export const SimilarMark = () => (
+  <span title="Similar song" className="shrink-0">
+    <Sparkle className="h-3.5 w-3.5" aria-hidden />
+    <span className="sr-only">Similar song by </span>
+  </span>
+);
+
+/** "Techno, House", "All genres", "Artist station" or "Song station". */
 export function useStationGenreLabel() {
   const name = useGenreNames();
-  return (s: Pick<Station, 'genres' | 'artist'>) => (s.artist ? 'Artist station' : s.genres.length ? s.genres.map(name).join(', ') : 'All genres');
+  return (s: Pick<Station, 'genres' | 'artist' | 'song'>) => (s.artist ? 'Artist station' : s.song ? 'Song station' : s.genres.length ? s.genres.map(name).join(', ') : 'All genres');
 }
 
 /**

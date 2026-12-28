@@ -27,7 +27,7 @@ import { timeAgo } from '@/lib/format';
 import { useDevices, useRevokeDevice, useUpdateProfile } from '@/lib/queries';
 import { QUALITY_LABELS, defaultSettings, onCellular, updateSettings, useSettings } from '@/lib/settings';
 import { Slider } from '@/components/player-ui';
-import { Block, Note, Row, Section, SelectControl, Switch, Tag, table } from '@/components/settings-ui';
+import { Block, Note, PlayOnSwitch, Row, Section, SelectControl, Switch, Tag, table } from '@/components/settings-ui';
 import { Button, ErrorText, Spinner } from '@/components/ui';
 import { GenreStationsPane, LibraryPane, OverviewPane, PeoplePane, StationRefreshPane, useAdminBadges } from './Admin';
 import { GenresAdminPane } from './GenresAdmin';
@@ -45,6 +45,9 @@ function PlaybackPane() {
         <Row title="Crossfade" description="Blend the end of one song into the next.">
           <Slider label="Crossfade seconds" value={s.crossfade} max={12} step={1} onChange={(crossfade) => updateSettings({ crossfade })} className="w-40" />
           <span className="w-8 text-right text-sm tabular-nums text-muted">{s.crossfade ? `${s.crossfade} s` : 'Off'}</span>
+        </Row>
+        <Row title="Play similar songs after a list" description="When a list or a single song ends, go on with songs from your library that sound like it. Not while repeat is on.">
+          <PlayOnSwitch />
         </Row>
         <Row title="Even out loudness" description="Play every song at about the same volume.">
           <Switch label="Even out loudness" checked={s.normalize} onChange={(normalize) => updateSettings({ normalize })} />
@@ -267,7 +270,7 @@ type Page = {
 };
 
 export const SETTINGS_PAGES: Page[] = [
-  { path: 'playback', label: 'Playback', icon: Play, group: '', keywords: 'crossfade loudness normalize volume', element: <PlaybackPane />, restorable: true },
+  { path: 'playback', label: 'Playback', icon: Play, group: '', keywords: 'crossfade loudness normalize volume similar songs autoplay end of list', element: <PlaybackPane />, restorable: true },
   { path: 'quality', label: 'Audio quality', icon: AudioLines, group: '', keywords: 'streaming bitrate opus aac lossless mobile data wifi', element: <QualityPane />, restorable: true },
   { path: 'profile', label: 'Profile', icon: User, group: 'Account', keywords: 'name email', element: <ProfilePane /> },
   { path: 'password', label: 'Password', icon: Lock, group: 'Account', keywords: 'security change', element: <PasswordPane /> },

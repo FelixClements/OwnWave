@@ -52,7 +52,7 @@ export function StationsPage() {
       ) : (
         <Empty icon={<Radio className="h-12 w-12" />} title="Nothing here yet">
           A station plays the songs of one or more playlists that are in your library, optionally only some genres, or the songs of an
-          artist. Each genre and
+          artist. “Start station” in the menu of a song makes one of songs that sound like it. Each genre and
           style gets its own station once enough of your library's songs are in it.
         </Empty>
       )}

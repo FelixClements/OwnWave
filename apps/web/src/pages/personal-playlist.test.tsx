@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import type { ArtistPage, Listen, PlaylistItem, ReleasePage } from '@/api/types';
 import { formatDuration } from '@/lib/format';
 import { hideMessage } from '@/lib/message';
-import { getSettings } from '@/lib/settings';
+import { defaultSettings, getSettings, updateSettings } from '@/lib/settings';
 import { TestAudio, admin, at, bar, finish, main, now, oxia, paged, playing, playlist, renderAt, settle, signedIn, song, songs, station, type Handler } from '@/test-app';
 import { FakePlaylists } from '@/test-playlist';
 
@@ -61,6 +61,7 @@ describe('personal playlists', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+    updateSettings(defaultSettings);
     cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -707,7 +708,11 @@ describe('personal playlists', () => {
       expect(hear()).toEqual(['d', 'c']);
     });
 
-    it('starts what the page shows when the list is over, and goes on with the old one when it is not', async () => {
+    it.each([
+      ['without similar songs after it', false],
+      ['when the server has no similar songs to give', true],
+    ])('starts what the page shows when the list is over, and goes on with the old one when it is not, %s', async (_, playOn) => {
+      updateSettings({ playOn });
       mine.make('m1', 'Mix', ['a', 'b']);
       server();
       renderAt('/personal-playlist/m1');
@@ -722,6 +727,7 @@ describe('personal playlists', () => {
       await press('Play Mix');
       expect(hear()).toEqual(['a', 'b']);
       // It is over and waits at its first song. The bar starts it again as it was.
+      if (playOn) await within(bar()).findByRole('button', { name: 'Play' }); // once the server has answered
       await user.click(within(bar()).getByRole('button', { name: 'Play' }));
       expect(hear()).toEqual(['a', 'b']);
       await press('Play Mix');
@@ -735,6 +741,7 @@ describe('personal playlists', () => {
       await press('Play Mix');
       await waitFor(() => expect(now()).toBe('a'));
       expect(hear()).toEqual(['a', 'b', 'c', 'd', 'e']);
+      if (playOn) await within(bar()).findByRole('button', { name: 'Play' });
       window.dispatchEvent(new Event('pagehide'));
       cleanup();
       TestAudio.all = [];

@@ -1,13 +1,15 @@
 import { memo, useCallback, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
-import { X } from 'lucide-react';
+import { Sparkle, X } from 'lucide-react';
 import { formatDuration } from '@/lib/format';
+import { useSettings } from '@/lib/settings';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
 import type { PlayerSong } from '@/player/source';
 import { ArtistLinks } from './media';
 import { MoveHandle, useFocusNext, useReorder } from './reorder';
 import { HOLDABLE, MenuButton, useMenuPress, useSongMenu, type MenuAnchor } from './song-menu';
+import { PlayOnSwitch } from './settings-ui';
 import { Art, Button, IconButton } from './ui';
 
 type OnMenu = (song: PlayerSong, anchor: MenuAnchor) => void;
@@ -116,10 +118,44 @@ function QueuedSongs({ onMenu, onEmptied }: { onMenu: OnMenu; onEmptied: () => v
   );
 }
 
+/** What a list goes on with when it is over, and the switch for it. */
+function AfterList({ children, loaded }: { children: ReactNode; loaded: boolean }) {
+  const { repeat, more, nothingSimilar, similar, current } = usePlayer();
+  const { playOn } = useSettings();
+  const beyond = current?.type === 'similar';
+  const text = () => {
+    if (!playOn) return beyond ? 'Playback stops after this song.' : 'Playback stops when the list ends.';
+    if (repeat === 'all' || (repeat === 'one' && !beyond)) return 'Not while repeat is on.';
+    if (loaded) return null;
+    if (nothingSimilar) return beyond ? 'No more similar songs were found.' : 'No similar songs were found.';
+    if (beyond) return 'More load as you listen.';
+    return more ? 'They follow when the list ends.' : 'They load while the last song plays.';
+  };
+  return (
+    <section aria-label="Similar songs" className="mt-4 border-t border-white/10 pt-3">
+      <div className="mb-1 flex items-center justify-between gap-3">
+        <h4 className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-muted">
+          <Sparkle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="truncate" title={similar ?? undefined}>
+            {similar}
+          </span>
+        </h4>
+        <PlayOnSwitch />
+      </div>
+      {text() && <p className="text-[13px] text-muted">{text()}</p>}
+      {children}
+    </section>
+  );
+}
+
 /** What plays next: first what the user queued, then the station or list. */
 export function UpNext() {
   const player = usePlayer();
-  const { queued, upcoming, current, more } = player;
+  const { queued, more } = player;
+  const upcoming = player.upcoming.slice(0, 30);
+  const similar = upcoming.filter((s) => s.from.type === 'similar');
+  const own = upcoming.slice(0, upcoming.length - similar.length);
+  const beyond = player.current?.type === 'similar';
   const showMenu = useSongMenu();
   const title = useRef<HTMLHeadingElement>(null);
   // A song can come more than once. Its number stays the same while the songs move up.
@@ -130,6 +166,13 @@ export function UpNext() {
     return `${id} ${count.get(id)}`;
   };
   const onMenu = useCallback<OnMenu>((song, anchor) => showMenu({ title: song.title, song, from: song.from }, anchor), [showMenu]);
+  const rows = (songs: readonly PlayerSong[]) => (
+    <ol className="space-y-1">
+      {songs.map((song) => (
+        <Row key={rowKey(song)} song={song} onMenu={onMenu} />
+      ))}
+    </ol>
+  );
   return (
     <div className="min-w-0 self-stretch rounded-xl bg-black/25 p-4 md:max-h-[75vh] md:overflow-y-auto">
       <h3 ref={title} tabIndex={-1} className="mb-3 font-bold outline-none">
@@ -137,20 +180,19 @@ export function UpNext() {
       </h3>
       {/* The buttons that had the focus go with the last queued song. */}
       {queued.length > 0 && <QueuedSongs onMenu={onMenu} onEmptied={() => title.current?.focus()} />}
-      {queued.length > 0 && current && upcoming.length > 0 && (
+      {queued.length > 0 && own.length > 0 && (
         <h4 className="mb-1 truncate text-[13px] font-semibold text-muted">
           Then from{' '}
-          <Link to={current.href} onClick={() => player.setExpanded(false)} className="text-ink hover:underline">
-            {current.name}
+          <Link to={own[0].from.href} onClick={() => player.setExpanded(false)} className="text-ink hover:underline">
+            {own[0].from.name}
           </Link>
         </h4>
       )}
-      {upcoming.length === 0 && (more || queued.length === 0) && <p className="text-sm text-muted">{more ? 'More tracks load as you listen.' : 'This is the last song.'}</p>}
-      <ol className="space-y-1">
-        {upcoming.slice(0, 30).map((song) => (
-          <Row key={rowKey(song)} song={song} onMenu={onMenu} />
-        ))}
-      </ol>
+      {own.length === 0 && !beyond && (more || queued.length === 0) && (
+        <p className="text-sm text-muted">{more ? 'More tracks load as you listen.' : player.list ? 'This is the last song of the list.' : 'This is the last song.'}</p>
+      )}
+      {rows(own)}
+      {player.list && <AfterList loaded={similar.length > 0}>{rows(similar)}</AfterList>}
     </div>
   );
 }

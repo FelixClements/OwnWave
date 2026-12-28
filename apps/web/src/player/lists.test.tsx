@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ArtistPage, HistoryEntry, Listen, PlaylistItem, Station } from '@/api/types';
 import { formatDuration } from '@/lib/format';
+import { defaultSettings, updateSettings } from '@/lib/settings';
 import { TestAudio, at, bar, finish, main, now, oxia, paged, playing, playlist, renderAt, settle, signedIn, song, songs, station, type Handler } from '@/test-app';
 
 // Counts how often rows are drawn: each shows its song's length.
@@ -40,6 +41,7 @@ describe('playing lists', () => {
     user = userEvent.setup();
   });
   afterEach(() => {
+    updateSettings(defaultSettings);
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -100,7 +102,11 @@ describe('playing lists', () => {
   /** Follows a link of the sidebar. */
   const go = async (name: string | RegExp) => user.click(await within(await screen.findByRole('complementary', { name: 'Sidebar' })).findByRole('link', { name }));
 
-  it('plays one liked song and the rest of the list after it, then stops', async () => {
+  it.each([
+    ['without similar songs after it', false],
+    ['when the server has no similar songs to give', true],
+  ])('plays one liked song and the rest of the list after it, then stops, %s', async (_, playOn) => {
+    updateSettings({ playOn });
     const { listens, played } = server();
     renderAt('/library?tab=liked');
     await play('Title l1');
@@ -115,6 +121,7 @@ describe('playing lists', () => {
     finish();
     // Over: it waits at the first song, and play starts the list again.
     expect(playing()).toBeUndefined();
+    if (playOn) await within(bar()).findByText('Title l0'); // once the server has answered
     expect(within(bar()).getByText('Title l0')).toBeInTheDocument();
     expect(within(bar()).getByRole('button', { name: 'Play' })).toBeEnabled();
     await waitFor(() => expect(listens().map((l) => [l.track_id, l.from_type, l.from_id, l.end_reason])).toEqual([

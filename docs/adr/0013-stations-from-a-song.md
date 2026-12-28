@@ -2,7 +2,8 @@
 
 Status: accepted, 2026-12-28. Decisions 1 to 4 are those of issue #174 and hold
 for its eight steps. Built so far: song stations and similar songs on the
-server (issue #192, migration 045).
+server (issue #192, migration 045), and in the web player (issue #193). How a
+player uses them is in [ADR 0010](0010-playback-queue.md), rules 22 to 35.
 
 ## Context
 
@@ -210,9 +211,14 @@ two places that say what such a station is not.
 
 - A station follows the library after a pipeline run, not at once. A new song
   that sounds like the first one is on it after the next scan.
-- Installed Android apps and the web player show a song station as a custom
-  station without genres. Their Enhance button is on and changes nothing, and
-  their editor refuses playlists with a clear text.
+- Android apps from before issue #193 show a song station as a custom station
+  without genres. Their Enhance button is on and changes nothing, and their
+  editor refuses playlists with a clear text.
+- **The page of a song station names its song**, with a link to its release if it
+  has one. It has no Enhance button, and its editor has only the name. When the
+  song is not in the library, it says that the station plays on without it. With
+  fewer than 10 songs it says that the station repeats quickly, as on an artist
+  station. The preview is not shuffled, because the order is by likeness.
 - A song that is tagged with another title keeps its station and its name.
 - On the data copy, making a station takes 11 ms and its queue 4 ms. Listing 200
   song stations adds about 30 ms to a list, where 200 artist stations add about
