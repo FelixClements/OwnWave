@@ -1,4 +1,4 @@
-import type { Artist, PersonalPlaylist, ReleaseHit } from '@/api/types';
+import type { Artist, PersonalPlaylist, ReleaseHit, SavedRelease } from '@/api/types';
 import { plural } from '@/lib/format';
 import { unreadPlaylist } from '@/lib/queries';
 import type { SongList } from '@/player/source';
@@ -8,19 +8,23 @@ import { Art } from './ui';
 
 /** `songs`: what its play button plays (`useUnreadLists`). */
 export function ArtistCard({ artist, songs }: { artist: Artist; songs: SongList }) {
+  const play = useListPlay(songs);
   return (
     <Card
       to={`/artist/${artist.id}`}
       art={<Art src={artistCover(artist.id)} name={artist.name} rounded="full" className="aspect-square w-full shadow-lift" />}
       title={artist.name}
-      subtitle={artist.song_count === undefined ? 'Artist' : plural(artist.song_count, 'song')}
+      subtitle={artist.song_count === undefined ? 'Artist' : artist.song_count ? plural(artist.song_count, 'song') : 'No songs right now'}
       playLabel={`Play songs by ${artist.name}`}
-      {...useListPlay(songs)}
+      {...play}
+      onPlay={artist.song_count === 0 ? undefined : play.onPlay}
     />
   );
 }
 
-export function ReleaseCard({ release, songs }: { release: ReleaseHit; songs: SongList }) {
+type Release = Omit<ReleaseHit, 'match_rank'> & Pick<SavedRelease, 'year'>;
+
+export function ReleaseCard({ release, songs }: { release: Release; songs: SongList }) {
   return (
     <Card
       to={`/release/${release.id}`}
@@ -47,4 +51,4 @@ export function PersonalPlaylistCard({ playlist }: { playlist: Pick<PersonalPlay
   );
 }
 
-export const releaseSubtitle = (r: ReleaseHit) => [r.album_artist, plural(r.song_count, 'song')].filter(Boolean).join(' · ');
+export const releaseSubtitle = (r: Release) => [r.album_artist, r.year, plural(r.song_count, 'song')].filter(Boolean).join(' · ');

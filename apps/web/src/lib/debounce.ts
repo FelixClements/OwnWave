@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 /** The value once it has stayed the same for `ms`, for searching while typing. */
 export function useDebounced<T>(value: T, ms = 250): T {
@@ -33,4 +33,26 @@ export function useSearchText(filter?: string) {
     setParams(next, { replace: true });
   }, [typed]);
   return { text, setText, query };
+}
+
+/**
+ * A text field for what belongs to this visit of a page: it is there again
+ * after going back and after a reload. It is kept with the page in the
+ * browser's history, and not in the address, so that it can be the user's: one
+ * who signs in later and goes back does not see it.
+ */
+export function useVisitText(userId: string | undefined) {
+  const { pathname, search, state } = useLocation();
+  const navigate = useNavigate();
+  const kept: { user: string; text: string } | undefined = state?.filter;
+  const before = kept && kept.user === userId ? kept.text : '';
+  const [text, setText] = useState(before);
+  const typed = useDebounced(text.trim());
+  useEffect(() => setText((t) => (t.trim() === before ? t : before)), [before]);
+  const latest = useRef(() => {});
+  latest.current = () => {
+    if (typed !== before) navigate({ pathname, search }, { replace: true, state: { ...state, filter: typed ? { user: userId, text: typed } : undefined } });
+  };
+  useEffect(() => latest.current(), [typed]);
+  return { text, setText };
 }

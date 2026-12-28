@@ -1,26 +1,70 @@
-import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ApiError } from '@/api/client';
+import { useId, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { ArtistPage as Artist, ArtistRelease } from '@/api/types';
-import { plural } from '@/lib/format';
-import { useArtist, useGenreNames, useSaveStation } from '@/lib/queries';
+import { plural, quoted } from '@/lib/format';
+import { isMissing, useArtist, useGenreNames, useSaveStation } from '@/lib/queries';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
 import { artistList, stationSource, type SongList } from '@/player/source';
 import { HeroBody, HeroHeader, artistCover, useArtColor } from '@/components/media';
 import { ListButtons, ListError, NumberedSong, useSongList } from '@/components/songs';
-import { Art, Button, Empty, ErrorText, PlayButton, PlayGlyph, Spinner } from '@/components/ui';
+import { Art, Button, Empty, ErrorText, Modal, PlayButton, PlayGlyph, Spinner } from '@/components/ui';
+import { SwitchButton, useFollowed } from '@/components/your-music';
 
 /** How many releases, and how many songs of each, show before the buttons for more. */
 const RELEASES = 5;
 const SONGS = 3;
 
-/** Starts the artist station; once the user has it, plays it and links to it. Next to it, plays the artist's own songs. */
+/**
+ * Follows the artist. One without songs is only there for who follows them or
+ * has their station: without either their page is gone, and they cannot be
+ * followed again. So this asks first then, and goes to the artists that are left.
+ */
+function Follow({ artist, describedBy }: { artist: Artist; describedBy: string }) {
+  const { on, press } = useFollowed(artist);
+  const [asking, setAsking] = useState(false);
+  const navigate = useNavigate();
+  const last = on && artist.song_count === 0 && !artist.station;
+  return (
+    <>
+      <SwitchButton on={on} onPress={last ? () => setAsking(true) : press} label={`Follow ${artist.name}`} words={['Follow', 'Following']} describedBy={describedBy} />
+      {asking && (
+        <Modal
+          title={`Unfollow ${quoted(artist.name)}?`}
+          open
+          onClose={() => setAsking(false)}
+          footer={
+            <>
+              <Button data-first onClick={() => setAsking(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  press();
+                  navigate('/library?tab=artists', { replace: true });
+                }}
+              >
+                Unfollow
+              </Button>
+            </>
+          }
+        >
+          <p>They have no songs in the library right now, so this page goes too. You can follow them again once they have songs here.</p>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+/** Starts the artist station; once the user has it, plays it and links to it. Next to it, follows the artist and plays their own songs. */
 function Actions({ artist, list }: { artist: Artist; list: SongList }) {
   const player = usePlayer();
   const save = useSaveStation();
   const station = artist.station;
   const active = !!station && player.station?.id === station.id;
   const songs = list.songs.length > 0 && <ListButtons list={list} what={`songs by ${artist.name}`} />;
+  const about = useId();
+  const follow = <Follow artist={artist} describedBy={about} />;
   return (
     <div className="py-6">
       <div className="flex flex-wrap items-center gap-4">
@@ -31,11 +75,14 @@ function Actions({ artist, list }: { artist: Artist; list: SongList }) {
               label={active && player.playing ? 'Pause' : `Play ${station.name}`}
               onClick={() => (active ? player.toggle() : void player.playStation(station))}
             />
+            {follow}
             <Link to={`/station/${station.id}`} className="text-sm font-semibold hover:underline">
               Go to your artist station
             </Link>
             {songs}
           </>
+        ) : artist.song_count === 0 ? (
+          follow
         ) : (
           <>
             <Button
@@ -45,13 +92,17 @@ function Actions({ artist, list }: { artist: Artist; list: SongList }) {
             >
               {!save.isPending && <PlayGlyph className="h-4 w-4" />} Start station
             </Button>
-            <span className="text-[13px] text-muted">Plays {artist.name}
+            {follow}
+            <span className="min-w-0 break-words text-[13px] text-muted">Plays {artist.name}
               {artist.similar_count !== 0 && ' and songs that sound similar'}
             </span>
             {songs}
           </>
         )}
       </div>
+      <p id={about} className="mt-3 text-[13px] text-muted">
+        Following is for new songs by them in this library. Nothing outside it is looked up.
+      </p>
       <ErrorText error={save.error ?? (station && player.error?.href === stationSource(station).href ? player.error.message : null)} />
       <ListError list={list} />
     </div>
@@ -135,7 +186,7 @@ function ArtistView({ artist }: { artist: Artist }) {
         }
       />
       <HeroBody color={color}>
-        {(artist.song_count > 0 || artist.station) && <Actions artist={artist} list={list} />}
+        <Actions artist={artist} list={list} />
         {releases.map((r) => (
           <Release key={r.id ?? 'none'} release={r} rows={rows} />
         ))}
@@ -153,11 +204,11 @@ function ArtistView({ artist }: { artist: Artist }) {
 /** An artist's page: their songs by release, and a station of them. */
 export function ArtistPage() {
   const { id = '' } = useParams();
-  const artist = useArtist(id);
+  const artist = useArtist(id, true);
   if (artist.isLoading) return <Spinner />;
+  // First: an artist who is gone can still be here from an earlier visit.
+  if (isMissing(artist.error)) return <Empty title="Artist not found">No song in the library credits them any more.</Empty>;
   if (artist.data) return <ArtistView key={id} artist={artist.data} />;
-  if (artist.error instanceof ApiError && [400, 404].includes(artist.error.status))
-    return <Empty title="Artist not found">No song in the library credits them any more.</Empty>;
   return (
     <Empty title="Could not load this artist" action={<Button onClick={() => void artist.refetch()}>Try again</Button>}>
       {artist.error?.message}

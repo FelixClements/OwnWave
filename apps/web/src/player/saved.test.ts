@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { saveQueue, savedQueue, type SavedQueue, type SavedSong } from './saved';
 import type { Source } from './source';
 
-const LIBRARY: Source = { type: 'library', name: 'All tracks', href: '/library' };
+const LIBRARY: Source = { type: 'library', name: 'All tracks', href: '/library?tab=tracks' };
 const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
 const song = (i: number): SavedSong => ({
   id: uuid(i),
@@ -45,6 +45,21 @@ describe('a stored queue', () => {
       '{"v":1,"source":{"type":"artist","id":"a1","name":"Oxia","href":"/artist/a1"},"list":true,"songs":[{"id":"x1","title":"One","artist":"Oxia","artists":[{"id":"a1","name":"Oxia"}],"album":"First","duration_seconds":321,"release_id":"r1","liked":false,"banned":false,"key":"x1"},{"id":"x2","title":"Two","key":"x2"}],"at":1,"detour":null,"queued":[{"id":"x3","title":"Three","from":{"type":"liked","name":"Liked songs","href":"/library?tab=liked"}}],"position":12.5,"counted":true,"repeat":"all"}';
     localStorage.setItem('ownwave.queue.a', before);
     expect(savedQueue('a')).toEqual(JSON.parse(before));
+  });
+
+  it('links to the right tab of the library when the version before the tabs changed stored it', () => {
+    const all = (href: string, name = 'All tracks') => ({ type: 'library' as const, name, href });
+    const stored = (source: Source, from: Source, detour: Source) => {
+      localStorage.setItem('ownwave.queue.a', JSON.stringify({ v: 1, ...queue({ source, queued: [{ ...song(9), from }], detour: { ...song(8), from: detour } }) }));
+      const q = savedQueue('a')!;
+      return [q.source, q.queued[0].from, q.detour!.from].map((s) => s!.href);
+    };
+    // "All tracks" was the page without a tab, also with a text to filter by.
+    expect(stored(all('/library'), all('/library?q=deep+tide', 'All tracks: deep tide'), all('/library'))).toEqual(['/library?tab=tracks', '/library?tab=tracks&q=deep+tide', '/library?tab=tracks']);
+    // The others had one, and the new ones have.
+    const others = ['/library?tab=liked', '/library?tab=history', '/library?tab=tracks&q=x'];
+    expect(stored(...(others.map((href) => all(href)) as [Source, Source, Source]))).toEqual(others);
+    expect(stored({ type: 'artist', id: 'a1', name: 'Oxia', href: '/artist/a1' }, all('/library'), all('/library?tab=banned'))).toEqual(['/artist/a1', '/library?tab=tracks', '/library?tab=banned']);
   });
 
   it('comes back from a personal playlist, with two entries of one song', () => {

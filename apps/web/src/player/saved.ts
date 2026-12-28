@@ -88,11 +88,27 @@ export function forgetQueue(userId: string) {
 export function savedQueue(userId: string): SavedQueue | null {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(storageKey(userId)) ?? 'null');
-    return isQueue(stored) ? stored : null;
+    return isQueue(stored) ? linked(stored) : null;
   } catch {
     return null;
   }
 }
+
+/** "All tracks" was the library without a tab, which opens another one now. */
+function linkOf(source: Source): Source {
+  const [path, query] = source.href.split('?');
+  if (path !== '/library' || new URLSearchParams(query).has('tab')) return source;
+  return { ...source, href: `${path}?tab=tracks${query ? `&${query}` : ''}` };
+}
+const fromLinked = (song: PlayerSong): PlayerSong => ({ ...song, from: linkOf(song.from) });
+
+/** A stored queue whose links are those of this version. */
+const linked = (queue: SavedQueue): SavedQueue => ({
+  ...queue,
+  source: queue.source && linkOf(queue.source),
+  detour: queue.detour && fromLinked(queue.detour),
+  queued: queue.queued.map(fromLinked),
+});
 
 /** Tells `forgotten` when another tab signs this user out. Returns how to stop. */
 export function onForgotten(userId: string, forgotten: () => void): () => void {

@@ -168,7 +168,7 @@ describe('releases', () => {
 
     it('marks the song that plays, also from another list', async () => {
       server(release([onDisc('t0', 1, 1), onDisc('x2', 1, 2)]));
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t0');
       await user.click(within(main()).getByRole('link', { name: 'First' }));
       await screen.findByRole('heading', { level: 1, name: 'First' });
@@ -260,7 +260,7 @@ describe('releases', () => {
 
     it('are in the song menu, for songs that are on one', async () => {
       server(twoDiscs);
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await press('More for Title t1');
       expect(screen.queryByRole('menuitem', { name: 'Go to release' })).not.toBeInTheDocument();
       await user.keyboard('{Escape}');
@@ -270,7 +270,7 @@ describe('releases', () => {
       expect(await screen.findByRole('heading', { level: 1, name: 'First' })).toBeInTheDocument();
     });
 
-    it.each(['/library', '/station/s1', '/search?q=title'])('are on the release name in %s, and plain text without a release', async (path) => {
+    it.each(['/library?tab=tracks', '/station/s1', '/search?q=title'])('are on the release name in %s, and plain text without a release', async (path) => {
       server(twoDiscs, {
         'GET /api/search': () => ({ tracks: [onDisc('t0', 1, 1), song('t1', { album: 'Loose' })], artists: [], releases: [] }),
         'GET /api/search/stations': () => ({ results: [] }),
@@ -287,7 +287,7 @@ describe('releases', () => {
 
     it('open with the keyboard, next to the row that plays', async () => {
       server(twoDiscs);
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       (await screen.findByRole('button', { name: 'Play Title t0 by Oxia' })).focus();
       await user.tab();
       await user.tab();
@@ -308,7 +308,7 @@ describe('releases', () => {
 
     it('are in the full player, which they close', async () => {
       server(twoDiscs);
-      renderAt('/library');
+      renderAt('/library?tab=tracks');
       await play('Title t0');
       await press('Open now playing');
       const full = screen.getByRole('dialog', { name: 'Now playing' });
