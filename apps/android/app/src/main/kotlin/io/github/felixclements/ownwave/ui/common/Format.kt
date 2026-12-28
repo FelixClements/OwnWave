@@ -29,7 +29,10 @@ object Format {
     fun number(n: Int): String = NumberFormat.getIntegerInstance().format(n)
 
     /** “Name”, in its own direction, so that an Arabic name does not turn the text around it. */
-    fun quoted(name: String): String = "“\u2068$name\u2069”"
+    fun quoted(name: String): String = "“${isolated(name)}”"
+
+    /** A name between other text: one that is written from right to left leaves the order of the rest alone. */
+    fun isolated(name: String): String = "\u2068$name\u2069"
 
     /** 3:07, or 1:02:03 past an hour. */
     fun duration(seconds: Double?): String {

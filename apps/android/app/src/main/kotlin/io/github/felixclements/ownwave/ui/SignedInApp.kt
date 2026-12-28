@@ -30,6 +30,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -92,6 +95,7 @@ import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.LocalTopInset
 import io.github.felixclements.ownwave.ui.home.HomeScreen
 import io.github.felixclements.ownwave.ui.library.LibraryScreen
+import io.github.felixclements.ownwave.ui.library.LocalYourMusic
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.player.MiniPlayer
 import io.github.felixclements.ownwave.ui.player.NowPlaying
@@ -114,14 +118,30 @@ import io.github.felixclements.ownwave.ui.theme.Ow
 /** Whether the page has scrolled under the top bar, which then darkens (the web's TopBar). */
 private val LocalScrolled = compositionLocalOf<MutableState<Boolean>> { mutableStateOf(false) }
 
+/** How much of a page the keyboard covers: it comes up over the bars below the page too. */
+val LocalKeyboard = staticCompositionLocalOf { WindowInsets(0) }
+
 /** A list state for a page, reporting to the top bar when it scrolls. */
 @Composable
 fun rememberPageListState(): LazyListState {
     val state = rememberLazyListState()
-    val scrolled = LocalScrolled.current
-    val past by remember { derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 40 } }
-    LaunchedEffect(past) { scrolled.value = past }
+    ReportScrolled { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 40 }
     return state
+}
+
+/** The same for a page that is a grid and finds its place by itself. */
+@Composable
+fun rememberPageGridState(): LazyGridState {
+    val state = remember { LazyGridState() }
+    ReportScrolled { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 40 }
+    return state
+}
+
+@Composable
+private fun ReportScrolled(isPast: () -> Boolean) {
+    val scrolled = LocalScrolled.current
+    val past by remember { derivedStateOf(isPast) }
+    LaunchedEffect(past) { scrolled.value = past }
 }
 
 /**
@@ -149,6 +169,7 @@ fun SignedInApp(session: Session) {
         }
     }
     val playlists = remember(session) { app.personalPlaylists.of(session) }
+    val yourMusic = remember(session) { app.yourMusic.of(session) }
     LaunchedEffect(playlists) { playlists.renamed.collect { appData.invalidate() } }
     val nav = rememberNavigator()
     // Each open page keeps its scroll position, search text and tabs, so back returns to where the user was.
@@ -160,6 +181,7 @@ fun SignedInApp(session: Session) {
     }
     val scrolled = remember { mutableStateOf(false) }
     var barsHeight by remember { mutableIntStateOf(0) }
+    val ime = WindowInsets.ime
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     // Open without a song when the app was ended meanwhile and nothing plays yet: then the page is on top.
@@ -171,6 +193,8 @@ fun SignedInApp(session: Session) {
         LocalPlayer provides player,
         LocalNavigator provides nav,
         LocalPersonalPlaylists provides playlists,
+        LocalYourMusic provides yourMusic,
+        LocalKeyboard provides remember(ime, barsHeight) { ime.exclude(WindowInsets(bottom = barsHeight)) },
         LocalScrolled provides scrolled,
         LocalTopInset provides statusBar + 64.dp,
     ) {
@@ -197,7 +221,7 @@ fun SignedInApp(session: Session) {
         }
         // Over the page and the full player, and above the bars and the keyboard.
         val bars = if (playerOnTop) WindowInsets.navigationBars else WindowInsets(bottom = barsHeight)
-        Box(Modifier.fillMaxSize().windowInsetsPadding(bars.union(WindowInsets.ime)), contentAlignment = Alignment.BottomCenter) { PlaylistMessages() }
+        Box(Modifier.fillMaxSize().windowInsetsPadding(bars.union(ime)), contentAlignment = Alignment.BottomCenter) { PlaylistMessages() }
         AddToPlaylistDialog()
     }
 }
@@ -207,7 +231,7 @@ private fun Page(route: Route, session: Session) {
     when (route) {
         Route.Home -> HomeScreen(session)
         Route.Search -> SearchScreen()
-        Route.Library -> LibraryScreen()
+        Route.Library -> LibraryScreen(openTab(route))
         Route.Playlists -> PlaylistsScreen(session)
         Route.Admin -> if (session.isAdmin) AdminScreen(session) else HomeScreen(session)
         Route.Stations -> StationsScreen()

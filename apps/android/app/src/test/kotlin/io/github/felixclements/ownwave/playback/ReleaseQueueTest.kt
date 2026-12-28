@@ -51,4 +51,15 @@ class ReleaseQueueTest : QueueHarness() {
         assertEquals(Source.Liked, queue.source)
         assertEquals("t0", player.current?.trackId)
     }
+
+    /** The service finds a release that a scan made again, and says where it is now. */
+    @Test fun `a release with another id by now plays under that one`() = runTest {
+        list(release, discs)
+        moved = Source.release("r9", "Double Harbour")
+        start(notLoaded)
+        assertEquals("one1", player.current?.trackId)
+        assertEquals("r9", queue.source?.id)
+        assertEquals(PlayedFrom("release", "r9"), player.current!!.from)
+        assertEquals("r9", savedPoint().list?.source?.id)
+    }
 }

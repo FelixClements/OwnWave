@@ -76,7 +76,14 @@ data class Queued(val song: Song, val from: Source) {
 enum class Repeat { OFF, ALL, ONE }
 
 /** Rows of a list, the first of them at place [at] of it. The rows after them are read from [next] on. */
-data class SongPage(val songs: List<Song>, val at: Int, val next: Int, val more: Boolean)
+data class SongPage(
+    val songs: List<Song>,
+    val at: Int,
+    val next: Int,
+    val more: Boolean,
+    /** Where the list is now, when that is not where it was asked for: a scan gives a release another id. */
+    val source: Source? = null,
+)
 
 /** A list of songs in the order it plays, as far as its page has loaded it. */
 data class SongList(val source: Source, val loaded: SongPage) {

@@ -21,8 +21,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -45,26 +45,26 @@ import io.github.felixclements.ownwave.api.models.ReleaseHit
 import io.github.felixclements.ownwave.api.models.SearchHit
 import io.github.felixclements.ownwave.data.TopResult
 import io.github.felixclements.ownwave.playback.Song
-import io.github.felixclements.ownwave.playback.SongList
-import io.github.felixclements.ownwave.playback.SongPage
 import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.Art
 import io.github.felixclements.ownwave.ui.common.ArtistLinks
+import io.github.felixclements.ownwave.ui.common.CardContent
 import io.github.felixclements.ownwave.ui.common.ErrorText
 import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.LocalAppData
-import io.github.felixclements.ownwave.ui.common.MediaCard
 import io.github.felixclements.ownwave.ui.common.OwButton
 import io.github.felixclements.ownwave.ui.common.PagePad
 import io.github.felixclements.ownwave.ui.common.PlayButton
+import io.github.felixclements.ownwave.ui.common.PlayableCard
 import io.github.felixclements.ownwave.ui.common.Query
 import io.github.felixclements.ownwave.ui.common.SongMenu
 import io.github.felixclements.ownwave.ui.common.SongMenuTarget
 import io.github.felixclements.ownwave.ui.common.SongRows
 import io.github.felixclements.ownwave.ui.common.aspectSquare
 import io.github.felixclements.ownwave.ui.common.rememberSongMenu
+import io.github.felixclements.ownwave.ui.common.unread
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
 import io.github.felixclements.ownwave.ui.theme.Ow
@@ -117,48 +117,19 @@ private fun reason(hit: SearchHit) = when (hit.reason) {
 internal fun subtitle(release: ReleaseHit) =
     listOfNotNull(release.albumArtist?.ifBlank { null }, Format.plural(release.songCount, "song")).joinToString(" · ")
 
-/** What a card needs of a station, a playlist, an artist or a release: its page, its cover, and playing it without opening it. */
-private class Result(
-    val name: String,
-    val kind: String,
-    val about: String?,
-    val art: String,
-    val shape: Shape,
-    val route: Route,
-    val active: Boolean,
-    val playing: Boolean,
-    /** "songs by Oxia" for an artist. */
-    val what: String,
-    val onPlay: () -> Unit,
-) {
-    /** For a screen reader. */
-    val description get() = listOfNotNull(name, kind.lowercase(), about).joinToString()
-    val playLabel get() = "${if (playing) "Pause" else "Play"} $what"
-}
-
 @Composable
-private fun station(hit: SearchHit): Result {
+private fun station(hit: SearchHit): CardContent {
     val player = LocalPlayer.current
     val id = hit.stationId.orEmpty()
-    return Result(
+    return CardContent(
         hit.title, "Station", reason(hit).takeIf { hit.reason != SearchHit.Reason.STATION }, LocalAppData.current.stationCover(id), RoundedCornerShape(6.dp), Route.Station(id),
         player.isActive(id), player.isPlaying(id), hit.title,
     ) { player.playOrToggle(id, hit.title) }
 }
 
-/** The songs of a playlist, an artist or a release that no page has read yet: the player reads them when it starts. */
-@Composable
-private fun unread(source: Source, name: String, kind: String, about: String?, art: String, shape: Shape, route: Route, what: String): Result {
-    val player = LocalPlayer.current
-    val active = player.isActive(source)
-    return Result(name, kind, about, art, shape, route, active, active && player.state.isPlaying, what) {
-        player.playOrToggle(SongList(source, SongPage(emptyList(), at = 0, next = 0, more = true)))
-    }
-}
-
 /** A search does not say which version of a playlist it found, which its cover needs. The list of playlists does. */
 @Composable
-private fun playlist(p: PersonalPlaylistHit): Result {
+private fun playlist(p: PersonalPlaylistHit): CardContent {
     val all by LocalPersonalPlaylists.current.all.collectAsStateWithLifecycle()
     return unread(
         Source.personalPlaylist(p.id, p.name), p.name, "Your playlist", Format.plural(p.songCount, "song"),
@@ -180,45 +151,16 @@ private fun release(r: ReleaseHit) = unread(
 // --- Cards ------------------------------------------------------------------------------------------
 
 @Composable
-internal fun StationHitCard(hit: SearchHit, used: () -> Unit) = Card(station(hit), used)
+internal fun StationHitCard(hit: SearchHit, used: () -> Unit) = PlayableCard(station(hit), used)
 
 @Composable
-internal fun PlaylistCard(p: PersonalPlaylistHit, used: () -> Unit) = Card(playlist(p), used)
+internal fun PlaylistCard(p: PersonalPlaylistHit, used: () -> Unit) = PlayableCard(playlist(p), used)
 
 @Composable
-internal fun ArtistCard(a: Artist, used: () -> Unit) = Card(artist(a), used)
+internal fun ArtistCard(a: Artist, used: () -> Unit) = PlayableCard(artist(a), used)
 
 @Composable
-internal fun ReleaseCard(r: ReleaseHit, used: () -> Unit) = Card(release(r), used)
-
-@Composable
-private fun Card(result: Result, used: () -> Unit) {
-    val nav = LocalNavigator.current
-    MediaCard(
-        art = result.art,
-        name = result.name,
-        subtitle = result.about ?: result.kind,
-        onClick = {
-            used()
-            nav.push(result.route)
-        },
-        highlight = result.active,
-        shape = result.shape,
-        description = result.description,
-        overlay = {
-            PlayButton(
-                playing = result.playing,
-                label = result.playLabel,
-                onClick = {
-                    used()
-                    result.onPlay()
-                },
-                size = 44.dp,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
-            )
-        },
-    )
-}
+internal fun ReleaseCard(r: ReleaseHit, used: () -> Unit) = PlayableCard(release(r), used)
 
 @Composable
 internal fun CardPlace() = Box(Modifier.padding(12.dp).fillMaxWidth().aspectSquare().clip(CARD).background(Ow.Card))
@@ -284,7 +226,7 @@ internal fun StationTiles(stations: List<SearchHit>, used: () -> Unit) {
                         result.playLabel,
                         {
                             used()
-                            result.onPlay()
+                            result.onPlay?.invoke()
                         },
                         size = 48.dp,
                     )
@@ -365,7 +307,7 @@ private fun BoxScope.TopContent(art: String, shape: Shape, name: String, active:
 
 /** The best match, when it is something with a page of its own. */
 @Composable
-private fun TopPage(result: Result, used: () -> Unit) {
+private fun TopPage(result: CardContent, used: () -> Unit) {
     val nav = LocalNavigator.current
     TopPlace(
         Modifier.clickable {
@@ -381,7 +323,7 @@ private fun TopPage(result: Result, used: () -> Unit) {
             result.playLabel,
             {
                 used()
-                result.onPlay()
+                result.onPlay?.invoke()
             },
             Modifier.align(Alignment.BottomEnd).padding(20.dp),
             size = 48.dp,

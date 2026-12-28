@@ -44,7 +44,7 @@
 
         <!-- Exported without a permission so the system UI, Bluetooth and Android Auto can connect:
              media controllers hold no common permission. The session only plays OwnWave stations and
-             songs of the signed-in account. -->
+             songs of the signed-in account, and ControllerAccess says who may browse what. -->
         <service
             android:name=".playback.PlaybackService"
             android:exported="true"
@@ -67,8 +67,8 @@
         </receiver>
 
         <!-- Covers for Android Auto, which cannot send the Bearer token. Read-only, images only, and
-             only station, playlist and track covers of the signed-in account (see ArtworkUris).
-             Exported because Auto runs in another app; any app on the phone could read covers. -->
+             only covers of the signed-in account (see ArtworkUris). Exported because Auto runs in
+             another app; any app on the phone could read covers, but not those of the user's own playlists. -->
         <provider
             android:name=".artwork.ArtworkProvider"
             android:authorities="io.github.felixclements.ownwave.artwork"

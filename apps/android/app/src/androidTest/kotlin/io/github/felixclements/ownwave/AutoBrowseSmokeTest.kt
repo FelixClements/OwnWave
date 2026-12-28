@@ -32,7 +32,8 @@ import java.util.concurrent.TimeUnit
  * adb shell am instrument -w io.github.felixclements.ownwave.test/androidx.test.runner.AndroidJUnitRunner
  * ```
  *
- * The voice test plays a station for a few seconds and pauses it before a play is recorded (30 s).
+ * The voice test and the lists test play for a few seconds and pause before a play is recorded (30 s).
+ * What the user has none of (playlists, saved releases) is passed over.
  */
 @RunWith(AndroidJUnit4::class)
 class AutoBrowseSmokeTest {
@@ -65,15 +66,17 @@ class AutoBrowseSmokeTest {
         if (::browser.isInitialized) instrumentation.runOnMainSync { browser.disconnect() }
     }
 
-    private fun children(parentId: String): List<MediaBrowser.MediaItem> {
+    private fun children(parentId: String, options: Bundle = Bundle.EMPTY): List<MediaBrowser.MediaItem> {
         val result = CompletableFuture<List<MediaBrowser.MediaItem>>()
         instrumentation.runOnMainSync {
             browser.subscribe(
                 parentId,
+                options,
                 object : MediaBrowser.SubscriptionCallback() {
-                    override fun onChildrenLoaded(parentId: String, children: MutableList<MediaBrowser.MediaItem>) {
+                    override fun onChildrenLoaded(parentId: String, children: MutableList<MediaBrowser.MediaItem>, options: Bundle) {
                         result.complete(children)
                     }
+                    override fun onError(parentId: String, options: Bundle) = onError(parentId)
                     override fun onError(parentId: String) {
                         result.completeExceptionally(IllegalStateException("No children for $parentId"))
                     }
@@ -89,7 +92,7 @@ class AutoBrowseSmokeTest {
         assertEquals(2, extras.getInt("android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"))
 
         val tabs = children(browser.root)
-        assertEquals(listOf("stations", "recent", "genres", "playlists"), tabs.map { it.mediaId })
+        assertEquals(listOf("stations", "recent", "your-music", "genres"), tabs.map { it.mediaId })
         assertTrue(tabs.all { it.isBrowsable })
     }
 
@@ -98,7 +101,11 @@ class AutoBrowseSmokeTest {
         assertTrue("no stations", stations.isNotEmpty())
         assertTrue(stations.all { it.isPlayable && it.mediaId!!.startsWith("station:") })
 
-        val icon = stations.first().description.iconUri!!
+        assertCover(stations.first())
+    }
+
+    private fun assertCover(item: MediaBrowser.MediaItem) {
+        val icon = item.description.iconUri!!
         assertEquals(ArtworkUris.AUTHORITY, icon.authority)
         val head = context.contentResolver.openInputStream(icon)!!.use { it.readNBytes(12) }
         assertTrue("cover is not an image: ${head.toList()}", head.isImage())
@@ -109,6 +116,51 @@ class AutoBrowseSmokeTest {
         assertTrue(children(genre.mediaId!!).all { it.isPlayable })
         val playlist = children("playlists").firstOrNull() ?: return
         assertTrue(children(playlist.mediaId!!).all { it.isPlayable })
+    }
+
+    @Test fun yourMusicHasTheListsOfTheUser() {
+        val kinds = children("your-music")
+        assertEquals(listOf("list:liked", "your-music:playlists", "your-music:releases", "playlists"), kinds.map { it.mediaId })
+        assertEquals(listOf(true, false, false, false), kinds.map { it.isPlayable })
+
+        for (folder in listOf("your-music:playlists", "your-music:releases")) {
+            val lists = children(folder)
+            assertTrue(lists.all { it.isPlayable && it.mediaId!!.startsWith("list:") })
+            lists.firstOrNull()?.let(::assertCover)
+        }
+    }
+
+    @Test fun pagesOfReleasesFollowEachOther() {
+        val all = children("your-music:releases").map { it.mediaId }
+        val pages = (0..4).flatMap { page ->
+            children(
+                "your-music:releases",
+                Bundle().apply {
+                    putInt(MediaBrowser.EXTRA_PAGE, page)
+                    putInt(MediaBrowser.EXTRA_PAGE_SIZE, 7)
+                },
+            ).map { it.mediaId }
+        }
+        assertEquals(all.take(35), pages)
+    }
+
+    @Test fun listsOfYourMusicPlay() {
+        lateinit var controller: MediaController
+        instrumentation.runOnMainSync { controller = MediaController(context, browser.sessionToken) }
+        val lists = listOfNotNull(
+            "list:liked",
+            children("your-music:playlists").firstOrNull()?.mediaId,
+            children("your-music:releases").firstOrNull()?.mediaId,
+        )
+        try {
+            for (list in lists) {
+                val before = controller.queue.orEmpty().map { it.description.mediaId }
+                instrumentation.runOnMainSync { controller.transportControls.playFromMediaId(list, Bundle.EMPTY) }
+                assertTrue("$list did not load and play", controller.playsOtherThan(before))
+            }
+        } finally {
+            instrumentation.runOnMainSync { controller.transportControls.pause() }
+        }
     }
 
     /** The platform browser has no search, so this one uses Media3's (same onSearch / onGetSearchResult). */
@@ -145,17 +197,22 @@ class AutoBrowseSmokeTest {
             before = controller.queue.orEmpty().map { it.description.mediaId }
             controller.transportControls.playFromSearch(QUERY, Bundle.EMPTY)
         }
+        val started = controller.playsOtherThan(before)
+        instrumentation.runOnMainSync { controller.transportControls.pause() }
+        assertTrue("voice search did not load and play a station", started)
+    }
+
+    private fun MediaController.playsOtherThan(before: List<String?>): Boolean {
         val deadline = System.currentTimeMillis() + 20_000
         var started = false
         while (System.currentTimeMillis() < deadline && !started) {
             Thread.sleep(250)
-            val queue = controller.queue.orEmpty().map { it.description.mediaId }
-            started = controller.playbackState?.state == PlaybackState.STATE_PLAYING &&
-                controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) != null &&
+            val queue = queue.orEmpty().map { it.description.mediaId }
+            started = playbackState?.state == PlaybackState.STATE_PLAYING &&
+                metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) != null &&
                 queue.isNotEmpty() && queue != before
         }
-        instrumentation.runOnMainSync { controller.transportControls.pause() }
-        assertTrue("voice search did not load and play a station", started)
+        return started
     }
 
     private fun ByteArray.isImage(): Boolean {

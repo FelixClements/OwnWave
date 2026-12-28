@@ -18,7 +18,7 @@ Detail for [Phase 5 of the redesign plan](PLAN.md#phase-5-android-app).
 ### Picking this up later
 
 - **Build:** `cd apps/android && ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug`. You need JDK 21 and the SDK platform `android-37.0`. On the dev box, the toolchain is in `~/Android`: JDK, Gradle and an SDK with platforms 36 and 37.0.
-- **Emulator:** the AVD `t3_pixel` (Android 16), opened through the T3 Device panel. Install with `ANDROID_SERIAL=emulator-5554 ./gradlew :app:installDebug`. The DHU for Android Auto is not installed (SDK extras `extras;google;auto`, and it needs a desktop window).
+- **Emulator:** the AVD `t3_pixel` (Android 16), opened through the T3 Device panel. Install with `ANDROID_SERIAL=emulator-5554 ./gradlew :app:installDebug`. The DHU for Android Auto (SDK extras `extras;google;auto`) needs a desktop window, and a phone with the real Android Auto app: the AVD has only its stub, and the app comes from the Play Store, which needs an account.
 - **Auto smoke test:** sign in on the emulator, then `./gradlew :app:installDebug :app:installDebugAndroidTest` and `adb shell am instrument -w io.github.felixclements.ownwave.test/androidx.test.runner.AndroidJUnitRunner`. Do not use `connectedDebugAndroidTest`: it uninstalls the app afterwards and so deletes the sign-in (this happened once, which left an unused device token on the server).
 - **Versions:** they are pinned in `apps/android/gradle/libs.versions.toml`. Notes from the scaffold:
   - `kotlinx-coroutines` is 1.10.2 because 1.12.0 could not be resolved from Maven Central.
@@ -117,8 +117,9 @@ apps/android/
   ✅   StreamResolver.kt      ownwave://track/<id> -> https URL with current quality
   ✅   Commands.kt            LIKE / BAN session commands, PLAY_LIST / BAN_CHANGED for the app itself
   ✅   BrowseTree.kt          /api/browse -> browse entries (Auto): node check, 60 s cache, paging, search picks
+  ✅   CarTree.kt             that tree with "Your music" in it, for car hosts and the app; pure Kotlin
   ✅ data/SongLists.kt       the pages of a list, for the screens and the player
-  ✅ artwork/ArtworkUris.kt   content://…artwork/<stations|playlists|tracks>/<id> <-> api/<kind>/<id>/cover
+  ✅ artwork/ArtworkUris.kt   content://…artwork/<kind>/<id> <-> api/<kind>/<id>/cover
   ✅ artwork/ArtworkProvider.kt  content:// proxy for covers (Auto, notification, phone UI)
   ✅ data/ResumeStore.kt     last station or list, track (with its artists) and position (DataStore "resume")
   app/src/androidTest/…/AutoBrowseSmokeTest.kt  manual smoke test against a signed-in device
@@ -180,11 +181,11 @@ The rules are in [ADR 0010](../adr/0010-playback-queue.md). How it was built:
 How it was built:
 
 - **Browse:** `onGetChildren` passes the node id to `/api/browse` unchanged. `BrowseTree` refuses unknown node ids locally, so they never reach the server as 404s (CrowdSec counts 404s). It caches each node for 60 s, because Auto asks again on every screen change, and failures are not cached. Folders are browsable, and stations are playable `station:<id>` items. Paging is done locally and cannot overflow when Auto asks for `Int.MAX_VALUE` items.
-- **Root hints:** folders show as lists and stations as a grid. `android.media.browse.SEARCH_SUPPORTED` turns on Auto's search button. The server root has 4 tabs (Stations, Recently played, Genres, Playlists).
+- **Root hints:** folders show as lists and stations as a grid. `android.media.browse.SEARCH_SUPPORTED` turns on Auto's search button. The server root has 4 tabs (Stations, Recently played, Genres, Playlists), and Auto shows no more. Since #191 the app puts "Your music" there and the server's Playlists into it ([ADR 0012](../adr/0012-your-music.md#android-auto)).
 - **Signed out:** browse and search return `ERROR_SESSION_AUTHENTICATION_EXPIRED` with "Sign in to OwnWave on your phone", which Auto shows.
 - **Voice:** a `searchQuery` in `onSetMediaItems` plays the first playable hit of `/api/search/stations`. An empty query ("play OwnWave") goes on with the list that played last, or else plays the last station, or the most recent one. The activity also has the `MEDIA_PLAY_FROM_SEARCH` filter (lint requires it) and sends the query to the service through a `MediaController`.
 - **Resume:** a `ResumePoint` (station or list, track and its metadata, position) is saved on every track change and pause, and every 10 s. `onPlaybackResumption` gives only that track at its position, so it starts at once. The queue reads the rest while it plays. When `isForPlayback` is false, nothing is fetched. A `MediaButtonReceiver` lets a Bluetooth play button start it. Sign-out clears the point.
-- **Artwork:** every cover, including track covers in the notification and the phone UI, is a `content://` URI from `ArtworkProvider`. The provider allows 4 fetches at a time, so a grid of covers does not burst the server. Only `stations`, `playlists` and `tracks` with plain ids are allowed. It serves only `image/*` responses. A 204 or 404 gets a generated placeholder PNG. The session's bitmap loader reads `content://` through `DefaultDataSource`.
+- **Artwork:** every cover, including track covers in the notification and the phone UI, is a `content://` URI from `ArtworkProvider`. The provider allows 4 fetches at a time, so a grid of covers does not burst the server. Only `stations`, `playlists`, `tracks`, `releases` and `personal-playlists` with plain ids are allowed, and the last only for the app itself and car hosts. It serves only `image/*` responses. A 204 or 404 gets a generated placeholder PNG. The session's bitmap loader reads `content://` through `DefaultDataSource`.
 - **Thumbs:** the like and ban `CommandButton`s from PR 2 are the custom actions Auto shows. Not yet checked in Auto.
 
 The original plan:
@@ -225,11 +226,12 @@ The original plan:
   - ✅ PR 2 adds 25 tests, for 38 in all: `MediaIdsTest`, `StationQueueTest`, `PlayReporterTest`, `QualityPolicyTest`, `StreamResolverTest`, and `PlaybackRepositoryTest` (MockWebServer: queue, a failure that is not retried, ids that are not UUIDs are never sent, play body, like POST and unlike DELETE with body, ban).
   - ✅ PR 3 adds 14 tests, for 52 in all:
     - `ArtworkUrisTest`: the mapping and what is refused (other paths, traversal, other hosts).
+    - `CarTreeTest`: "Your music", its order and pages, and what is left after signing out. `CarListQueueTest`: a list that a car starts.
     - `BrowseTreeTest`: entries, known nodes only, the cache and its TTL with failures not cached, paging without overflow, the voice pick, search dedupe.
     - `StationRepositoryTest`: browse node, a failure that is not retried, the search query trimmed, a blank search sends nothing.
   - ✅ PR 4 adds 7 tests, for 59 in all: `DeviceRepositoryTest` (this device first, failures not retried, an HTML page, DELETE path, 404 counts as done, never revokes this device or a non-UUID id).
   - ✅ Artists: the route's encoding and the back stack (`WebParityTest`), the artist and create calls (`StationRepositoryTest`), saved songs with and without artists (`ResumeStoreTest`), cached pages after a station is saved or deleted (`AppDataTest`), and whole plays of stations of 1 to 120 songs (`StationQueueTest`).
-- **Smoke test (manual):** `AutoBrowseSmokeTest`, 5 tests against a signed-in device (see "Picking this up later"). It is not run in CI.
+- **Smoke test (manual):** `AutoBrowseSmokeTest`, 8 tests against a signed-in device (see "Picking this up later"). It is not run in CI.
 - **Manual:** emulator or phone through the T3 device panel. Android Auto through the Desktop Head Unit (DHU, in the SDK extras) with "unknown sources" turned on in Auto's developer settings.
 - `openapi_test.go` already keeps the spec complete. The Android build checks that the spec still generates and compiles against the app.
 

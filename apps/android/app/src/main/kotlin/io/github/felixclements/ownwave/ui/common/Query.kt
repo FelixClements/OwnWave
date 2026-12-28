@@ -11,6 +11,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.compose.LifecycleStartEffect
 import io.github.felixclements.ownwave.api.models.ArtistPage
 import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.auth.Session
@@ -92,6 +93,8 @@ fun <T : Any> rememberQuery(
     key: String,
     enabled: Boolean = true,
     pollMs: (T) -> Long? = { null },
+    /** Fetches again when the user comes back to the app: another device can have changed it. */
+    live: Boolean = false,
     fetch: suspend AppData.() -> Result<T>,
 ): Query<T> {
     val app = LocalAppData.current
@@ -124,6 +127,13 @@ fun <T : Any> rememberQuery(
             }
             val wait = result.getOrNull()?.let(currentPoll) ?: break
             delay(wait)
+        }
+    }
+    if (live) {
+        var left by remember(key) { mutableStateOf(false) }
+        LifecycleStartEffect(key) {
+            if (left) nonce++
+            onStopOrDispose { left = true }
         }
     }
     return Query(data, error, fetching, { nonce++ }, errorCode)

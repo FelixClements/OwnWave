@@ -26,7 +26,7 @@ class BrowseTree(
     private val ttlMs: Long = DEFAULT_TTL_MS,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    private val cache = HashMap<String, Pair<Long, List<BrowseEntry>>>()
+    private var cache = HashMap<String, Pair<Long, List<BrowseEntry>>>()
 
     /** The children of [node], from the cache or [fetch]. Failures are not cached. */
     suspend fun children(
@@ -35,10 +35,14 @@ class BrowseTree(
     ): Result<List<BrowseEntry>> {
         if (!isNode(node)) return Result.failure(IllegalArgumentException("Unknown node $node"))
         cache[node]?.let { (at, entries) -> if (now() - at < ttlMs) return Result.success(entries) }
-        return fetch(node).map(::entries).onSuccess { cache[node] = now() to it }
+        val own = cache
+        return fetch(node).map(::entries).onSuccess { own[node] = now() to it }
     }
 
-    fun clear() = cache.clear()
+    /** Another cache, so that an answer that is still on its way does not come into it. */
+    fun clear() {
+        cache = HashMap()
+    }
 
     companion object {
         const val DEFAULT_TTL_MS = 60_000L

@@ -1,0 +1,42 @@
+package io.github.felixclements.ownwave.data
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import io.github.felixclements.ownwave.ui.LibraryTab
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class SettingsStoreTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test fun `each tab of the library keeps its order, also after the app was ended`() = runBlocking {
+        val file = File(folder.root, "settings.preferences_pb")
+        suspend fun <T> app(block: suspend (SettingsStore) -> T): T {
+            val scope = CoroutineScope(Dispatchers.IO + Job())
+            return try {
+                block(SettingsStore(PreferenceDataStoreFactory.create(scope = scope) { file }, scope))
+            } finally {
+                scope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+        app {
+            assertEquals(LibrarySort.ADDED, it.sorts.filterNotNull().first().of(LibraryTab.Releases))
+            it.setSort(LibraryTab.Releases, LibrarySort.NAME)
+        }
+        app {
+            assertEquals(listOf(LibrarySort.ADDED, LibrarySort.NAME, LibrarySort.ADDED), it.sorts.filterNotNull().first().let { s -> listOf(LibraryTab.Playlists, LibraryTab.Releases, LibraryTab.Artists).map(s::of) })
+            it.setSort(LibraryTab.Releases, LibrarySort.ADDED)
+            assertEquals(LibrarySort.ADDED, it.sorts.filterNotNull().first { s -> s.of(LibraryTab.Releases) == LibrarySort.ADDED }.of(LibraryTab.Releases))
+        }
+    }
+}

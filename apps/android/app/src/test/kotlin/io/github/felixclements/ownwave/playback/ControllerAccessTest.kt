@@ -64,4 +64,14 @@ class ControllerAccessTest {
         }
         for (denied in listOf(Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE)) assertFalse(denied in ControllerAccess.TRANSPORT_COMMANDS)
     }
+
+    @Test fun `only this app and a real car see the user's own music`() {
+        fun sees(pkg: String, verified: Boolean = true) = ControllerAccess.seesYourMusic(pkg, own, verified)
+        for (pkg in ControllerAccess.CAR_PACKAGES + own) {
+            assertTrue(pkg, sees(pkg))
+            assertFalse(pkg, sees(pkg, verified = false)) // says it is that app
+        }
+        // Trusted, but they had stations only.
+        for (pkg in listOf("com.android.systemui", "com.android.bluetooth", "com.example.listener", "$own.evil")) assertFalse(pkg, sees(pkg))
+    }
 }

@@ -3,6 +3,10 @@ package io.github.felixclements.ownwave.playback
 import io.github.felixclements.ownwave.api.models.BrowseItem
 import io.github.felixclements.ownwave.api.models.SearchHit
 import io.github.felixclements.ownwave.artwork.ArtworkUris
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class BrowseTreeTest {
     private val techno = "11111111-1111-1111-1111-111111111111"
     private val trance = "22222222-2222-2222-2222-222222222222"
@@ -105,5 +110,16 @@ class BrowseTreeTest {
         val entries = BrowseTree.searchEntries(listOf(hit(techno, playable = false), hit(trance), hit(techno), hit(trance)))
         assertEquals(listOf("station:$trance", "station:$techno"), entries.map { it.mediaId })
         assertFalse(entries.any { it.browsable })
+    }
+
+    @Test fun `an answer from before the tree was cleared is not kept for the next user`() = runTest {
+        val tree = BrowseTree()
+        val gate = CompletableDeferred<Unit>()
+        val late = async { tree.children("stations") { gate.await(); Result.success(listOf(station(techno, "Anna's"))) } }
+        runCurrent()
+        tree.clear()
+        gate.complete(Unit)
+        late.await()
+        assertEquals("Ben's", tree.children("stations") { Result.success(listOf(station(trance, "Ben's"))) }.getOrThrow().single().title)
     }
 }

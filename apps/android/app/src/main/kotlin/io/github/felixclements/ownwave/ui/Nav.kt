@@ -61,7 +61,7 @@ sealed interface Route {
             s.startsWith("artist/") -> Artist(s.removePrefix("artist/"))
             s.startsWith("release/") -> Release(s.removePrefix("release/"))
             s.startsWith("library/") -> s.removePrefix("library/").split('/', limit = 2).let { (tab, filter) ->
-                LibraryTab.entries.find { it.name == tab }?.let { LibraryList(it, filter) } ?: Library
+                LibraryTab.of(tab)?.let { LibraryList(it, filter) } ?: Library
             }
             s.startsWith("search/") -> SearchFor(s.removePrefix("search/"))
             s == "search" -> Search
@@ -75,7 +75,24 @@ sealed interface Route {
     }
 }
 
-enum class LibraryTab { Tracks, Liked, History, Banned }
+/** The tabs of the Library, in their order. The first one opens. Their names are in saved back stacks, so they stay. */
+enum class LibraryTab(val label: String) {
+    Liked("Liked songs"),
+    Playlists("Playlists"),
+    Releases("Releases"),
+    Artists("Artists"),
+    Tracks("All tracks"),
+    History("Recently played"),
+    Banned("Banned"),
+    ;
+
+    companion object {
+        fun of(name: String): LibraryTab? = entries.find { it.name == name }
+    }
+}
+
+/** The tab that a page of the Library opens. */
+fun openTab(route: Route): LibraryTab = (route as? Route.LibraryList)?.tab ?: LibraryTab.entries.first()
 
 /** The page of what plays. */
 fun Source.route(): Route? = when (type) {
@@ -101,6 +118,9 @@ class Navigator(private val stack: SnapshotStateList<String>, private val restar
     val keys: List<String> get() = stack.mapIndexed { i, page -> "${restarts.intValue}:$i:$page" }
 
     val canGoBack: Boolean get() = stack.size > 1
+
+    /** Where [back] leads. */
+    val previous: Route? get() = stack.getOrNull(stack.size - 2)?.let(Route::decode)
 
     fun push(route: Route) {
         val r = route.encode()

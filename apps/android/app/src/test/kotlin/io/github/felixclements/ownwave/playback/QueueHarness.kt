@@ -192,6 +192,9 @@ open class QueueHarness {
     val requests = mutableListOf<String>()
     var online = true
 
+    /** Where the lists are now, when that is not where they are asked for. */
+    var moved: Source? = null
+
     /** When set, a request waits for it. */
     var gate: CompletableDeferred<Unit>? = null
 
@@ -215,7 +218,7 @@ open class QueueHarness {
                 val all = lists[source].orEmpty()
                 val songs = all.drop(offset).take(limit)
                 if (source.type in listOf(Source.ARTIST, Source.RELEASE, Source.PLAYLIST)) {
-                    SongPage(all.toList(), 0, all.size, more = false)
+                    SongPage(all.toList(), 0, all.size, more = false, source = moved)
                 } else {
                     SongPage(songs, offset, offset + songs.size, more = offset + songs.size < all.size)
                 }

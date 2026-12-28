@@ -14,7 +14,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -47,13 +54,18 @@ import io.github.felixclements.ownwave.ui.common.ListButtons
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.OwButton
 import io.github.felixclements.ownwave.ui.common.PagePad
+import io.github.felixclements.ownwave.ui.common.Query
 import io.github.felixclements.ownwave.ui.common.SongRow
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.TopSpacer
 import io.github.felixclements.ownwave.ui.common.aspectSquare
 import io.github.felixclements.ownwave.ui.common.rememberArtColor
+import io.github.felixclements.ownwave.ui.common.rememberQuery
 import io.github.felixclements.ownwave.ui.common.rememberRelease
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
+import io.github.felixclements.ownwave.ui.library.LocalYourMusic
+import io.github.felixclements.ownwave.ui.library.ReleaseTrace
+import io.github.felixclements.ownwave.ui.library.SaveButton
 import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
 import io.github.felixclements.ownwave.ui.playlists.ToAdd
 import io.github.felixclements.ownwave.ui.rememberPageListState
@@ -71,17 +83,22 @@ fun ReleaseScreen(id: String) {
     val r = release.data
     // First: a release that a scan has removed can still be here from an earlier visit.
     val gone = release.errorCode == 400 || release.errorCode == 404
+    val moving = moved(id, r, gone)
+    val refresh by rememberUpdatedState(release.refresh)
+    val yourMusic = LocalYourMusic.current
+    LaunchedEffect(yourMusic, id) { yourMusic.releases.outdated.collect { if (it == id) refresh() } }
     val color = rememberArtColor(app.releaseCover(id), r?.title ?: id)
     if (gone || r == null) {
         Column(Modifier.fillMaxSize()) {
             TopSpacer()
             when {
+                gone && moving.data != Moving.NOWHERE -> if (moving.error == null) Spinner() else NotLoaded(moving.error, moving.refresh)
                 gone -> Empty(
                     "Release not found",
                     body = "It is not in the library any more, or a scan has filed its songs anew. Search for it to find it again.",
                 )
                 release.fetching -> Spinner()
-                else -> Empty("Could not load this release", body = release.error, action = { OwButton("Try again", release.refresh) })
+                else -> NotLoaded(release.error, release.refresh)
             }
         }
         return
@@ -101,16 +118,15 @@ fun ReleaseScreen(id: String) {
                 meta = { ReleaseMeta(r) },
             )
         }
-        if (list.songs.isEmpty()) {
-            item(key = "empty") { Empty("No songs right now", body = "This release has no songs in the library right now.") }
-        } else {
-            item(key = "play") {
-                FlowRow(
-                    Modifier.padding(horizontal = PagePad, vertical = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ListButtons(list, r.title, primary = true)
+        item(key = "play") {
+            FlowRow(
+                Modifier.padding(horizontal = PagePad, vertical = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (list.songs.isNotEmpty()) ListButtons(list, r.title, primary = true)
+                SaveButton(r)
+                if (list.songs.isNotEmpty()) {
                     OwButton(
                         "Add to playlist",
                         { playlists.addToPlaylist(ToAdd(r.title, list.songs)) },
@@ -119,6 +135,9 @@ fun ReleaseScreen(id: String) {
                     )
                 }
             }
+        }
+        if (list.songs.isEmpty()) {
+            item(key = "empty") { Empty("No songs right now", body = "This release has no songs in the library right now.") }
         }
         discs.forEach { disc ->
             if (discs.size > 1) {
@@ -142,6 +161,36 @@ fun ReleaseScreen(id: String) {
     }
 }
 
+@Composable
+private fun NotLoaded(error: String?, again: () -> Unit) = Empty("Could not load this release", body = error, action = { OwButton("Try again", again) })
+
+/** What came of the search for a release that is gone. */
+private enum class Moving { NOWHERE, FOUND }
+
+/**
+ * Looks for the release when a scan has made it again with another id, and opens its page in place of
+ * this one. [r]: what its page had, which tells where it is now, also after Android ended the app.
+ */
+@Composable
+private fun moved(id: String, r: ReleasePage?, gone: Boolean): Query<Moving> {
+    val nav = LocalNavigator.current
+    val yourMusic = LocalYourMusic.current
+    var trace by rememberSaveable(stateSaver = TraceSaver) { mutableStateOf(null) }
+    LaunchedEffect(r) { if (r != null) trace = ReleaseTrace.of(r) }
+    return rememberQuery("moved:$id", enabled = gone) {
+        yourMusic.movedRelease(id, trace).map { now ->
+            if (now != null) nav.replace(Route.Release(now))
+            if (now != null) Moving.FOUND else Moving.NOWHERE
+        }
+    }
+}
+
+/** A few songs are enough to know a release by. */
+private val TraceSaver = listSaver<ReleaseTrace?, String>(
+    save = { if (it == null) emptyList() else listOf(it.artistId.orEmpty()) + it.songIds.take(20) },
+    restore = { saved -> saved.firstOrNull()?.let { ReleaseTrace(it.ifEmpty { null }, saved.drop(1)) } },
+)
+
 /**
  * The album artist's page. The API gives them as text: only someone that a song of the release
  * credits is known to have a page.
@@ -160,7 +209,7 @@ private fun ReleaseMeta(r: ReleasePage) {
         buildAnnotatedString {
             if (by != null) {
                 withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                    if (artist == null) append(by) else withLink(LinkAnnotation.Clickable(artist.id, link) { nav.push(Route.Artist(artist.id)) }) { append(by) }
+                    if (artist == null) append(Format.isolated(by)) else withLink(LinkAnnotation.Clickable(artist.id, link) { nav.push(Route.Artist(artist.id)) }) { append(Format.isolated(by)) }
                 }
                 append("  •  ")
             }

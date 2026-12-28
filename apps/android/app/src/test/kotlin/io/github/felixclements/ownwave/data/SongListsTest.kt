@@ -1,5 +1,6 @@
 package io.github.felixclements.ownwave.data
 
+import io.github.felixclements.ownwave.playback.PlayedFrom
 import io.github.felixclements.ownwave.playback.Source
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
@@ -141,5 +142,34 @@ class SongListsTest {
         assertTrue(apis.songPage(Source.Liked, 0, 200).isFailure)
         assertTrue(apis.songPage(Source.artist("not-a-uuid", "A"), 0, 200).isFailure)
         assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `a release that a scan made again is read where it is now, and says so`() = runTest {
+        val now = "22222222-2222-2222-2222-222222222222"
+        val release = Source.release(id, "R")
+        val looked = mutableListOf<String>()
+        suspend fun page(to: String?) = apis.songPage(release, 0, 200) { looked += it; to }
+        enqueue("release not found", 404)
+        enqueue("""{"id":"$now","title":"R","is_compilation":false,"song_count":1,"duration_seconds":2.5,"songs":[{"id":"t1","title":"One"}]}""")
+        val page = page(now).getOrThrow()
+        assertEquals(listOf("/api/releases/$id", "/api/releases/$now"), List(2) { server.takeRequest().url.encodedPath })
+        assertEquals(release.copy(id = now), page.source)
+        assertEquals("t1", page.songs.single().id)
+        // It is gone, or this cannot be known now.
+        enqueue("release not found", 404)
+        assertEquals(404, (page(null).exceptionOrNull() as ApiException).code)
+        assertEquals(2, looked.size)
+        enqueue("no", 500)
+        assertTrue(page(now).isFailure)
+        assertEquals(2, looked.size)
+    }
+
+    @Test fun `a list that a car asks for gets its name from the server`() = runTest {
+        enqueue("""{"id":"$id","title":"Double Harbour","is_compilation":false,"song_count":0,"duration_seconds":0,"songs":[]}""")
+        assertEquals(Source.release(id, "Double Harbour"), apis.source(PlayedFrom("release", id)).getOrThrow())
+        enqueue("""{"playlist":{"id":"$id","name":"Mix","song_count":0,"duration_seconds":0,"created_at":"2026-12-27T10:00:00Z","updated_at":"2026-12-27T10:00:00Z","last_used_at":"2026-12-27T10:00:00Z","version":"1"},"entries":[]}""")
+        assertEquals(Source.personalPlaylist(id, "Mix"), apis.source(PlayedFrom("personal_playlist", id)).getOrThrow())
+        assertEquals(Source.Liked, apis.source(PlayedFrom("liked")).getOrThrow())
+        assertEquals(2, server.requestCount)
     }
 }

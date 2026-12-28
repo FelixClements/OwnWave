@@ -214,24 +214,42 @@ class PlaybackQueue(
 
     /** Starts a list. Returns why it could not; then what played before goes on. */
     suspend fun startList(start: ListStart): String? = starting {
+        val (list, songs) = read(start).getOrElse { return@starting it.message ?: "Could not load the songs." }
+        val run = Run(list.source)
+        begin(run)
+        player.loaded(songs)
+        show(run, list, start.from)
+        player.play()
+        null
+    }
+
+    /**
+     * The songs of a list and which of them is first, for the player to start with: a car starts a list
+     * like a station. When this fails, what played before goes on.
+     */
+    suspend fun songsOf(source: Source): Pair<List<Song>, Int> = starting {
+        val (list, loaded) = read(ListStart(SongList(source, SongPage(emptyList(), at = 0, next = 0, more = true)))).getOrThrow()
+        val run = Run(list.source)
+        begin(run)
+        run.rounds[0] = list
+        player.loaded(loaded)
+        list.around(null, BEHIND, AHEAD).also { (songs, index) -> expected = ref(songs[index], list.source) }
+    }
+
+    /** What a list needs to start, and all songs that were read for that. */
+    private suspend fun read(start: ListStart): Result<Pair<ListQueue, List<Song>>> {
         val source = start.list.source
         val began = start.from ?: if (source.recent) start.list.songs.firstOrNull { !isBanned(it) }?.row else null
         val list = ListQueue(source, began, if (start.shuffle) newSeed() else null, banned = ::isBanned)
         val songs = start.list.songs.toMutableList()
         if (songs.isNotEmpty() || !start.list.loaded.more) list.read(start.list.loaded)
         while (list.more && (start.shuffle || list.isEmpty)) {
-            val page = loadPage(source, list.next, PAGE).getOrElse { return@starting it.message ?: "Could not load the songs." }
+            val page = loadPage(source, list.next, PAGE).getOrElse { return Result.failure(it) }
             list.read(page)
             songs += page.songs
         }
         currentCoroutineContext().ensureActive()
-        if (list.isEmpty) return@starting "There is nothing to play here."
-        val run = Run(source)
-        begin(run)
-        player.loaded(songs)
-        show(run, list, start.from)
-        player.play()
-        null
+        return if (list.isEmpty) Result.failure(IOException("There is nothing to play here.")) else Result.success(list to songs)
     }
 
     /**

@@ -3,6 +3,8 @@ package io.github.felixclements.ownwave.ui.artists
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,9 +21,11 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +54,7 @@ import io.github.felixclements.ownwave.data.songs
 import io.github.felixclements.ownwave.data.toSong
 import io.github.felixclements.ownwave.playback.SongList
 import io.github.felixclements.ownwave.playback.Source
+import io.github.felixclements.ownwave.ui.LibraryTab
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.Art
@@ -59,6 +65,7 @@ import io.github.felixclements.ownwave.ui.common.HeroHeader
 import io.github.felixclements.ownwave.ui.common.ListButtons
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.OwButton
+import io.github.felixclements.ownwave.ui.common.OwDialog
 import io.github.felixclements.ownwave.ui.common.PagePad
 import io.github.felixclements.ownwave.ui.common.SongRow
 import io.github.felixclements.ownwave.ui.common.Spinner
@@ -70,6 +77,9 @@ import io.github.felixclements.ownwave.ui.common.rememberArtist
 import io.github.felixclements.ownwave.ui.common.rememberGenreNames
 import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
+import io.github.felixclements.ownwave.ui.library.FollowButton
+import io.github.felixclements.ownwave.ui.library.LocalYourMusic
+import io.github.felixclements.ownwave.ui.library.asFollowed
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.theme.Ow
@@ -87,13 +97,17 @@ fun ArtistScreen(id: String) {
     var openReleases by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val a = artist.data
     val color = rememberArtColor(app.artistCover(id), a?.name ?: id)
-    if (a == null) {
+    // First: an artist who lost all songs can still be here from an earlier visit.
+    val gone = artist.errorCode == 400 || artist.errorCode == 404
+    val refresh by rememberUpdatedState(artist.refresh)
+    val yourMusic = LocalYourMusic.current
+    LaunchedEffect(yourMusic, id) { yourMusic.artists.outdated.collect { if (it == id) refresh() } }
+    if (gone || a == null) {
         Column(Modifier.fillMaxSize()) {
             TopSpacer()
             when {
-                artist.loading -> Spinner()
-                artist.errorCode == 400 || artist.errorCode == 404 ->
-                    Empty("Artist not found", body = "No song in the library credits them any more.")
+                gone -> Empty("Artist not found", body = "No song in the library credits them any more.")
+                artist.fetching -> Spinner()
                 else -> Empty("Could not load this artist", body = artist.error, action = { OwButton("Try again", artist.refresh) })
             }
         }
@@ -172,7 +186,8 @@ private fun ArtistMeta(a: ArtistPage) {
     )
 }
 
-/** Starts the artist station, or plays the one the user already has and links to it. Then the songs as a list. */
+/** Starts the artist station, or plays the one the user already has and links to it. Next to it, follows the artist. Then the songs as a list. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StationActions(a: ArtistPage, list: SongList) {
     val player = LocalPlayer.current
@@ -184,9 +199,9 @@ private fun StationActions(a: ArtistPage, list: SongList) {
         Modifier.fillMaxWidth().padding(horizontal = PagePad, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Without songs a station plays nothing.
-        if (a.songCount > 0) {
-            OwButton(
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(8.dp)) {
+            // Without songs a station plays nothing.
+            if (a.songCount > 0) OwButton(
                 if (playing) "Pause" else "Start station",
                 {
                     if (station != null) {
@@ -195,12 +210,20 @@ private fun StationActions(a: ArtistPage, list: SongList) {
                         save.run<Station>(onSuccess = { player.play(it.id, it.name) }) { stations.createArtistStation(session, a.id).onSuccess(::stationSaved) }
                     }
                 },
-                Modifier.fillMaxWidth(),
+                Modifier.weight(1f),
                 variant = Variant.Primary,
                 loading = save.pending,
                 icon = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
             )
+            Follow(a)
         }
+        Text(
+            "Following is for new songs by them in this library. Nothing outside it is looked up.",
+            fontSize = 13.sp,
+            color = Ow.Muted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp).widthIn(max = 420.dp),
+        )
         if (station != null) {
             Text(
                 "Go to your artist station",
@@ -211,6 +234,39 @@ private fun StationActions(a: ArtistPage, list: SongList) {
         }
         if (list.songs.isNotEmpty()) ListButtons(list, "songs by ${a.name}", Modifier.padding(top = 12.dp))
         ErrorText(save.error, Modifier.padding(top = 12.dp))
+    }
+}
+
+/**
+ * Follows the artist. One without songs is only there for who follows them or has their station:
+ * without either their page is gone, and they cannot be followed again. So this asks first, and
+ * leaves the page then.
+ */
+@Composable
+private fun Follow(a: ArtistPage) {
+    val nav = LocalNavigator.current
+    val artists = LocalYourMusic.current.artists
+    var asking by rememberSaveable { mutableStateOf(false) }
+    FollowButton(a, ask = if (a.songCount == 0 && a.station == null) ({ asking = true }) else null)
+    if (!asking) return
+    val close = { asking = false }
+    OwDialog(
+        "Unfollow ${Format.quoted(a.name)}?",
+        close,
+        footer = {
+            OwButton("Cancel", close, variant = Variant.Ghost)
+            OwButton(
+                "Unfollow",
+                {
+                    close()
+                    artists.set(a.asFollowed(), false)
+                    if (nav.previous.let { it is Route.Library || it is Route.LibraryList }) nav.back() else nav.replace(Route.LibraryList(LibraryTab.Artists))
+                },
+                variant = Variant.Danger,
+            )
+        },
+    ) {
+        Text("They have no songs in the library right now, so this page goes too. You can follow them again once they have songs here.", fontSize = 15.sp)
     }
 }
 

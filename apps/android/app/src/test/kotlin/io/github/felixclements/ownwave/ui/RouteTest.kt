@@ -25,4 +25,8 @@ class RouteTest {
         assertEquals(Route.Library, Route.decode("library"))
         assertEquals(Route.Search, Route.decode("search"))
     }
+
+    @Test fun `each tab of the library has its page`() {
+        for (tab in LibraryTab.entries) assertEquals(Route.LibraryList(tab), Route.decode(Route.LibraryList(tab).encode()))
+    }
 }

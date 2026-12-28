@@ -6,6 +6,7 @@ import io.github.felixclements.ownwave.api.models.HistoryEntry
 import io.github.felixclements.ownwave.api.models.PlaylistItem
 import io.github.felixclements.ownwave.api.models.QueueTrack
 import io.github.felixclements.ownwave.api.models.Track
+import io.github.felixclements.ownwave.playback.PlayedFrom
 import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.SongPage
 import io.github.felixclements.ownwave.playback.Source
@@ -40,6 +41,27 @@ suspend fun ApiFactory.Apis.songPage(source: Source, offset: Int, limit: Int = M
         source.type == Source.PLAYLIST -> apiBody { playlists.getPlaylist(UUID.fromString(source.id)) }.map { whole(it.items.toSongs()) }
         // A search result plays alone.
         else -> Result.success(whole(emptyList()))
+    }
+}
+
+/**
+ * As [songPage], also for a release that a scan has made again: it has another id then, which [moved]
+ * finds. The page says where it is now.
+ */
+suspend fun ApiFactory.Apis.songPage(source: Source, offset: Int, limit: Int, moved: suspend (String) -> String?): Result<SongPage> {
+    val page = songPage(source, offset, limit)
+    val gone = source.type == Source.RELEASE && (page.exceptionOrNull() as? ApiException)?.code == 404
+    val now = (if (gone) moved(source.id.orEmpty()) else null)?.let { source.copy(id = it) } ?: return page
+    return songPage(now, offset, limit).map { it.copy(source = now) }
+}
+
+/** The list that a media id names, with the name that it has on the server. */
+suspend fun ApiFactory.Apis.source(from: PlayedFrom): Result<Source> {
+    val id = from.id.orEmpty()
+    return when (from.type) {
+        Source.RELEASE -> apiBody { library.getRelease(UUID.fromString(id)) }.map { Source.release(id, it.title) }
+        Source.PERSONAL_PLAYLIST -> apiBody { personalPlaylists.getPersonalPlaylist(UUID.fromString(id), 1, 0) }.map { Source.personalPlaylist(id, it.playlist.name) }
+        else -> Result.success(Source.Liked)
     }
 }
 

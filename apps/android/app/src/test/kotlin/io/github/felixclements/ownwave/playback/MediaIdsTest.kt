@@ -90,4 +90,17 @@ class MediaIdsTest {
             assertEquals(MediaIds.parseTrack(MediaIds.track(song, source)), again.copy(round = 0))
         }
     }
+
+    @Test fun `a list to play is one that Android Auto shows, and nothing else`() {
+        val id = "11111111-1111-1111-1111-111111111111"
+        for (list in listOf(PlayedFrom("liked"), PlayedFrom("release", id), PlayedFrom("personal_playlist", id))) {
+            assertEquals(list, MediaIds.parseList(MediaIds.list(list.type, list.id)))
+        }
+        for (other in listOf("list:", "list:liked:$id", "list:release", "list:release:", "list:release:../1", "list:artist:$id", "list:library", "station:$id", "track:$id", id)) {
+            assertNull(other, MediaIds.parseList(other))
+        }
+        // No other kind of id is taken for a list, or the other way around.
+        assertNull(MediaIds.parseStation(MediaIds.list("release", id)))
+        assertNull(MediaIds.parseTrack(MediaIds.list("release", id)))
+    }
 }
