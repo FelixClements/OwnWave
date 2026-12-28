@@ -47,6 +47,7 @@ export const keys = {
   picks: (id: string) => ['playlists', id, 'picks'] as const,
   genres: ['genres'] as const,
   tracks: (q: string) => ['tracks', q] as const,
+  track: (id: string) => ['track', id] as const,
   search: (q: string) => ['search', q] as const,
   stationSearch: (q: string) => ['stationSearch', q] as const,
   history: ['history'] as const,
@@ -139,6 +140,8 @@ export function useSaveStation() {
         : call(api.POST('/api/stations', { body })),
     onSuccess: (station: Station) => {
       qc.setQueryData(keys.station(station.id), station);
+      // The lists show it at once, and put it in its place when they have loaded again.
+      qc.setQueryData<Station[]>(keys.stations, (list) => list && (list.some((s) => s.id === station.id) ? list.map((s) => (s.id === station.id ? station : s)) : [...list, station]));
       if (station.artist) qc.setQueryData<ArtistPage>(keys.artist(station.artist.id), (page) => page && { ...page, station });
       void qc.invalidateQueries({ queryKey: keys.queue(station.id) });
       invalidate();
@@ -253,6 +256,14 @@ export function usePlaylistItemActions() {
     }),
   };
 }
+
+/** One song, as a list has it. */
+export const useTrack = (id: string | undefined) =>
+  useQuery({
+    queryKey: keys.track(id ?? ''),
+    queryFn: () => call(api.GET('/api/tracks/{id}', { params: { path: { id: id! } } })),
+    enabled: !!id,
+  });
 
 /** Library tracks matching a query, for picking a playlist track's file by hand. */
 export const useTrackPicker = (q: string) =>

@@ -11,6 +11,9 @@ import { interleaved, shuffled } from './source';
  * The source is a station, which never ends, or a list, which stops after its
  * last song. The songs the user queued are kept apart from it: they play
  * before the source goes on, and are gone once they have (ADR 0010).
+ *
+ * After a list similar songs can follow. They stand behind it in the source,
+ * and are no part of it: shuffle and repeat leave them alone.
  */
 
 export type EngineTrack = { id: string; duration_seconds?: number };
@@ -43,6 +46,13 @@ export type EngineEvents<T> = {
   onTime?: (position: number, duration: number) => void;
   /** LOOKAHEAD tracks or fewer are left: append more, or add more of a list. */
   onNeedMore?: () => void;
+  /**
+   * Similar songs are wanted after the list: `answer` takes them, none, or null
+   * when that failed. An answer that is no longer wanted changes nothing.
+   */
+  onNeedSimilar?: (answer: (tracks: T[] | null) => void) => void;
+  /** Similar songs played, and there are no more, or getting them failed. The list is over. */
+  onNoMoreSimilar?: (failed: boolean) => void;
   onError?: (track: T, error: unknown) => void;
   /** The current track or what comes after it changed. */
   onChange?: () => void;
@@ -55,7 +65,9 @@ export type EngineState<T> = {
   /** The source's tracks as they play, and in the order of the list when that is another one. */
   source: readonly T[];
   order: readonly T[] | null;
-  /** The source's track that plays, or that played before the queued one that does. */
+  /** The similar songs behind the list. */
+  similar?: readonly T[];
+  /** The place in the source, and on into the similar songs, of the track that plays, or that played before the queued one that does. */
   at: number;
   /** The queued track that plays. */
   detour: T | null;
@@ -81,10 +93,27 @@ const RESTART_AFTER = 3;
 const PRELOAD_AFTER = 3;
 /** A list stops when this many tracks in a row cannot be played. */
 const GIVE_UP_AFTER = 3;
+/** A list that is over waits this long for similar songs, in seconds. */
+const WAIT_FOR_SIMILAR = 10;
+
+/** A play counts (history, "recently played last", what similar songs go by) after this many seconds or half the track. */
+const PLAY_COUNTS_AFTER = 30;
+export const playCounts = (position: number, duration: number) => position >= Math.min(PLAY_COUNTS_AFTER, duration / 2 || PLAY_COUNTS_AFTER);
 
 export class PlayerEngine<T extends EngineTrack> {
-  /** The songs of the station or list, as they play. */
+  /** The songs of the station or list, as they play, and the similar songs that follow the list. */
   private source: T[] = [];
+  /** How many at the end of it are similar songs. */
+  private similar = 0;
+  /** Similar songs may follow a list. */
+  private playOn = false;
+  /** The request for similar songs that is on its way. */
+  private asking: object | null = null;
+  /** They were asked for during the current track, and there were none. */
+  private asked = false;
+  private none = false;
+  /** Ends the wait for them. */
+  private patience: ReturnType<typeof setTimeout> | null = null;
   /** The source's track that plays or played last; its length when it ran out of tracks. */
   private at = -1;
   /** The queued tracks that are still to come. */
@@ -155,7 +184,7 @@ export class PlayerEngine<T extends EngineTrack> {
   get currentIndex(): number {
     return this.at;
   }
-  /** The source's tracks. */
+  /** The source's tracks, and the similar songs behind them. */
   get tracks(): readonly T[] {
     return this.source;
   }
@@ -165,9 +194,11 @@ export class PlayerEngine<T extends EngineTrack> {
   }
   /** What the source plays from here on, into its next round if there is one. */
   get following(): readonly T[] {
-    const rest = this.source.slice(this.at + 1);
+    const { own } = this;
+    if (this.playsOn) return this.source.slice(this.at + 1);
+    const rest = this.source.slice(this.at + 1, own);
     // Of a shuffled list's next round only the first is known.
-    return this.loops ? [...rest, ...(this.order ? this.source.slice(0, 1) : this.source.slice(0, this.at + 1))] : rest;
+    return this.loops ? [...rest, ...this.source.slice(0, this.order ? 1 : Math.min(this.at + 1, own))] : rest;
   }
   get upcoming(): readonly T[] {
     return [...this.ahead, ...this.following];
@@ -176,8 +207,8 @@ export class PlayerEngine<T extends EngineTrack> {
     return this.order !== null;
   }
   get state(): EngineState<T> {
-    const { source, order, at, detour, position } = this;
-    return { source, order, at: Math.min(at, source.length - 1), detour, queued: this.ahead, position, list: this.list, over: this.over };
+    const { source, order, own, at, detour, position } = this;
+    return { source: source.slice(0, own), order, similar: source.slice(own), at: Math.min(at, source.length - 1), detour, queued: this.ahead, position, list: this.list, over: this.over };
   }
   get position(): number {
     return this.unloaded?.at ?? (this.active.currentTime || 0);
@@ -194,9 +225,25 @@ export class PlayerEngine<T extends EngineTrack> {
     return this.sound && !this.active.paused;
   }
 
-  /** Whether a list has played all that is here, and more of it is to come. */
+  /** Whether a list has played all that is here, and more of it or similar songs are to come. */
   get waiting(): boolean {
-    return !!this.list?.more && this.ranOut;
+    return this.ranOut && (!!this.list?.more || this.playsOn);
+  }
+  /** Whether the list is behind it, and similar songs play. */
+  get beyond(): boolean {
+    return this.similar > 0 && this.at >= this.own;
+  }
+  /** Whether similar songs were asked for in this track, and there are none. */
+  get dry(): boolean {
+    return this.none;
+  }
+  /** How many tracks of the source are the station's or the list's own. */
+  private get own(): number {
+    return this.source.length - this.similar;
+  }
+  /** Whether similar songs follow. "Repeat one" keeps to those that play already. */
+  private get playsOn(): boolean {
+    return this.playOn && !!this.list && !this.list.more && this.source.length > 0 && (this.repeat === 'off' || (this.repeat === 'one' && this.at >= this.own));
   }
   /** Whether a list has ended and waits at its first track, to start again. */
   get over(): boolean {
@@ -207,7 +254,7 @@ export class PlayerEngine<T extends EngineTrack> {
   }
   /** Whether the first track of the list follows on its last. */
   private get loops(): boolean {
-    return this.repeat === 'all' && !!this.list && !this.list.more && this.source.length > 0;
+    return this.repeat === 'all' && !!this.list && !this.list.more && this.own > 0;
   }
   /** The track after the current one, as far as it is known. */
   private get upNext(): T | undefined {
@@ -215,7 +262,14 @@ export class PlayerEngine<T extends EngineTrack> {
   }
   /** The place in the source after this one. */
   private get after(): number {
-    return this.loops && this.at + 1 >= this.source.length ? 0 : this.at + 1;
+    if (this.at + 1 < this.own) return this.at + 1;
+    if (this.loops) return 0;
+    return this.list && !this.playsOn ? this.source.length : this.at + 1;
+  }
+  /** Whether the list ends after the current track. */
+  private get ends(): boolean {
+    if (!this.list || this.list.more || this.loops || this.ahead.length || this.at + 1 < this.own) return false;
+    return !this.playsOn || (this.none && this.at + 1 >= this.source.length);
   }
 
   /**
@@ -226,6 +280,8 @@ export class PlayerEngine<T extends EngineTrack> {
   load(tracks: T[], index = 0, autoplay = true, list: { more: boolean; shuffled?: boolean } | null = null) {
     this.stopFade();
     this.leave('replaced');
+    this.dropRequest();
+    this.similar = 0;
     this.finished = false;
     // It was queued into an empty player and never had its turn.
     if (this.detour && this.untouched) this.ahead.unshift(this.detour);
@@ -248,7 +304,9 @@ export class PlayerEngine<T extends EngineTrack> {
   /** Shows a stored queue, paused. Nothing is asked of the server until play(). */
   restore(state: EngineState<T>) {
     this.stopFade();
-    this.source = [...state.source];
+    this.dropRequest();
+    this.source = [...state.source, ...(state.similar ?? [])];
+    this.similar = state.similar?.length ?? 0;
     this.order = state.order && [...state.order];
     this.list = state.list && { more: state.list.more };
     this.at = state.at;
@@ -256,6 +314,7 @@ export class PlayerEngine<T extends EngineTrack> {
     this.ahead = [...state.queued];
     this.past = [];
     this.finished = !!state.over;
+    if (!this.playOn) this.dropSimilar();
     this.show(state.position);
   }
 
@@ -356,18 +415,105 @@ export class PlayerEngine<T extends EngineTrack> {
     this.changed();
   }
 
+  /**
+   * Goes on with a station from the current track, which plays on without a
+   * break and is the first of it. Queued tracks stay.
+   */
+  continueWith(tracks: T[]) {
+    const track = this.current;
+    if (!track) return;
+    this.dropRequest();
+    this.similar = 0;
+    this.source = [track, ...tracks];
+    this.at = 0;
+    this.detour = null;
+    this.past = [];
+    this.order = null;
+    this.list = null;
+    this.askedMore = false;
+    this.play();
+    this.checkMore();
+    this.changed();
+  }
+
+  /** Whether similar songs follow a list. Switched off, one that plays is the last. */
+  setPlayOn(on: boolean) {
+    if (on === this.playOn) return;
+    const waiting = this.waiting && !this.list?.more;
+    this.playOn = on;
+    this.asked = this.none = false;
+    if (!on) {
+      this.dropRequest();
+      this.dropSimilar();
+    }
+    if (waiting) this.finish();
+    else if (this.source.length) this.changed();
+  }
+
+  /** Takes away the similar songs that are still to come. */
+  private dropSimilar() {
+    const { own } = this;
+    this.source = this.source.slice(0, Math.max(own, this.at + 1));
+    this.similar = this.source.length - own;
+  }
+
+  /** Asks for similar songs, in time so that the first one can be loaded and fade in. */
+  private askInTime() {
+    // A song that goes on from a stored position tells it before it makes a sound.
+    if (!this.playsOn || this.asked || !this.sounding) return;
+    const left = this.source.length - this.at - 1;
+    const last = !left && !this.ahead.length && playCounts(this.position, this.duration);
+    if (this.at >= this.own ? left <= LOOKAHEAD : last) this.ask();
+  }
+
+  private ask() {
+    if (this.asking) return;
+    const request = (this.asking = {});
+    this.asked = true;
+    this.events.onNeedSimilar?.((tracks) => this.asking === request && this.answer(tracks));
+  }
+
+  private answer(tracks: T[] | null) {
+    this.dropRequest();
+    const { waiting } = this;
+    const known = new Set([...this.source, ...this.ahead, ...(this.detour ? [this.detour] : [])].map((t) => t.id));
+    const fresh = (tracks ?? []).filter((t) => !known.has(t.id) && known.add(t.id));
+    this.none = !!tracks && !fresh.length;
+    this.source.push(...fresh);
+    this.similar += fresh.length;
+    const next = waiting && this.source[this.at];
+    if (next) this.begin(next, this.wantPlaying);
+    else if (waiting) this.finish(!tracks);
+    else this.grown();
+  }
+
+  /** The list is over and nothing is here yet. It does not wait for long: music that starts by itself much later is a surprise. */
+  private waitForSimilar() {
+    if (this.patience) clearTimeout(this.patience);
+    this.patience = setTimeout(() => this.waiting && this.answer(null), WAIT_FOR_SIMILAR * 1000);
+    this.ask();
+  }
+
+  /** An answer to it is no longer wanted. */
+  private dropRequest() {
+    this.asking = null;
+    if (this.patience) clearTimeout(this.patience);
+    this.patience = null;
+  }
+
   /** Mixes what is to come of a list, or puts it back in the list's order after the current track. */
   shuffle(on: boolean) {
     if (!this.list || on === this.shuffled) return;
+    const { own } = this;
+    const similar = this.source.slice(own);
     if (on) {
-      this.order = [...this.source];
-      this.source = [...this.source.slice(0, this.at + 1), ...shuffled(this.source.slice(this.at + 1))];
+      this.order = this.source.slice(0, own);
+      this.source = [...this.source.slice(0, Math.min(this.at + 1, own)), ...shuffled(this.source.slice(this.at + 1, own)), ...similar];
     } else {
-      const track = this.source[this.at];
-      const at = track ? this.order!.indexOf(track) : this.at;
+      const at = this.at < own ? this.order!.indexOf(this.source[this.at]) : this.at;
       // Going back leads through the list, and to the queued tracks since its last one.
       this.past = this.past.filter((p) => p.at === this.at).map((p) => ({ ...p, at }));
-      this.source = this.order!;
+      this.source = [...this.order!, ...similar];
       this.order = null;
       this.at = at;
     }
@@ -376,8 +522,11 @@ export class PlayerEngine<T extends EngineTrack> {
 
   /** `all` is for lists only; a station goes on by itself. */
   setRepeat(repeat: Repeat) {
+    const waiting = this.waiting && !this.list?.more;
     this.repeat = repeat;
-    this.changed();
+    // The list starts again instead of the similar songs.
+    if (waiting && this.loops) this.go(this.wantPlaying);
+    else this.changed();
   }
 
   /**
@@ -415,15 +564,24 @@ export class PlayerEngine<T extends EngineTrack> {
     if (current) this.leave('removed');
     const place = (at: number) => this.source.slice(0, at + 1).filter(stays).length - 1;
     this.past = this.past.filter((p) => !gone(p.track)).map((p) => ({ ...p, at: place(p.at) }));
+    const own = this.source.slice(0, this.own).filter(stays).length;
+    const { waiting, beyond } = this;
     this.at = this.ranOut ? keep.length : place(this.at);
     this.source = keep;
+    this.similar = keep.length - own;
     this.order = this.order && this.order.filter((t) => !gone(t));
     this.ahead = queued;
     if (!current) {
-      this.changed();
+      if (waiting && !this.waiting) this.finish(); // nothing is left to go on from
+      else this.changed();
       return;
     }
     this.detour = null;
+    if (beyond && !this.ahead.length && !this.loops && this.at + 1 < keep.length) {
+      this.at++; // also with "repeat one", which would not go there from the list
+      this.begin(keep[this.at], this.wantPlaying);
+      return;
+    }
     this.go(this.wantPlaying);
   }
 
@@ -431,7 +589,8 @@ export class PlayerEngine<T extends EngineTrack> {
     if (this.waiting) {
       this.wantPlaying = true;
       this.events.onPlaying?.(true);
-      this.events.onNeedMore?.();
+      if (this.list?.more) this.events.onNeedMore?.();
+      else this.waitForSimilar();
       return;
     }
     if (!this.current) return;
@@ -508,6 +667,7 @@ export class PlayerEngine<T extends EngineTrack> {
 
   dispose() {
     this.stopFade();
+    this.dropRequest();
     if (this.settling) clearTimeout(this.settling);
     this.leave('stopped');
     this.active.pause();
@@ -525,6 +685,10 @@ export class PlayerEngine<T extends EngineTrack> {
 
   /** Goes on with what comes next. */
   private go(autoplay: boolean) {
+    if (this.ends) {
+      this.finish();
+      return;
+    }
     const next = this.step();
     if (next) this.begin(next, autoplay);
     else this.runOut(autoplay);
@@ -538,8 +702,11 @@ export class PlayerEngine<T extends EngineTrack> {
       const { id } = this.detour;
       this.ahead = this.ahead.slice(1);
       this.at = Math.min(this.at, this.source.length - 1);
-      // A station brings its songs back by itself, so this one has had its turn.
-      if (!this.list) this.source = this.source.filter((t, i) => i <= this.at || t.id !== id);
+      // A station brings its songs back by itself, so this one has had its turn. Similar songs are like a station.
+      const own = this.list ? this.own : 0;
+      const had = this.source.length;
+      this.source = this.source.filter((t, i) => i <= this.at || i < own || t.id !== id);
+      if (this.list) this.similar -= had - this.source.length;
       return this.detour;
     }
     const n = this.after;
@@ -548,9 +715,12 @@ export class PlayerEngine<T extends EngineTrack> {
     return this.source[n];
   }
 
-  /** The list starts again: without the queued tracks, and in a new order when it is shuffled. */
+  /** The list starts again: without the queued tracks and the similar songs, and in a new order when it is shuffled. */
   private newRound() {
     this.past = [];
+    this.dropRequest();
+    this.source = this.source.slice(0, this.own);
+    this.similar = 0;
     if (this.order) this.source = [...this.source.slice(0, 1), ...shuffled(this.source.slice(1))];
   }
 
@@ -569,6 +739,7 @@ export class PlayerEngine<T extends EngineTrack> {
       this.put(track, 0);
     }
     this.standbyFor = null;
+    this.asked = this.none = false;
     this.untouched = !autoplay;
     this.events.onTrack?.(track, this.at);
     if (autoplay) this.play();
@@ -582,6 +753,7 @@ export class PlayerEngine<T extends EngineTrack> {
     this.unloaded = { at: position };
     this.untouched = position === 0;
     this.standbyFor = null;
+    this.asked = this.none = false;
     if (this.current) this.events.onTrack?.(this.current, this.at);
     this.events.onTime?.(position, this.duration);
     this.events.onChange?.();
@@ -611,7 +783,7 @@ export class PlayerEngine<T extends EngineTrack> {
 
   /** The source has no track to go on with now. */
   private runOut(autoplay: boolean) {
-    if (this.list && !this.list.more) {
+    if (this.list && !this.list.more && !this.playsOn) {
       this.finish();
       return;
     }
@@ -621,12 +793,14 @@ export class PlayerEngine<T extends EngineTrack> {
       this.active.pause();
       this.events.onPlaying?.(autoplay);
     }
-    this.events.onNeedMore?.();
+    if (this.list && !this.list.more) this.waitForSimilar();
+    else this.events.onNeedMore?.();
     this.events.onChange?.();
   }
 
-  /** The list is over: back to its first track, which waits for play(). */
-  private finish() {
+  /** The list is over: back to its first track, which waits for play(). `failed`: similar songs could not be had. */
+  private finish(failed = false) {
+    const similarEnded = this.beyond && this.playsOn;
     this.wantPlaying = false;
     this.standbyFor = null;
     this.detour = null;
@@ -643,6 +817,7 @@ export class PlayerEngine<T extends EngineTrack> {
       if (this.failures) this.events.onGiveUp?.();
     }
     this.events.onPlaying?.(false);
+    if (similarEnded) this.events.onNoMoreSimilar?.(failed);
   }
 
   private swap() {
@@ -737,6 +912,7 @@ export class PlayerEngine<T extends EngineTrack> {
     }
     this.events.onTime?.(pos, dur);
     if (!this.settling) this.preloadNext();
+    this.askInTime();
     if (this.crossfade > 0 && this.repeat !== 'one' && !this.fading && dur > 0 && this.wantPlaying) {
       if (dur - pos <= this.crossfade && this.upNext && dur > this.crossfade * 2) this.startFade();
     }
@@ -756,6 +932,7 @@ export class PlayerEngine<T extends EngineTrack> {
     [this.active, this.standby] = [to, from];
     this.standbyFor = null;
     this.startAt = null;
+    this.asked = this.none = false;
     this.events.onTrack?.(track, this.at);
     this.fading = setInterval(() => {
       step++;

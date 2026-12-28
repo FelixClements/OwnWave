@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ListReader, playingRow, shuffled, type ListSong, type SongList, type Source } from './source';
+import { ListReader, leftOut, playingRow, sameSource, shuffled, similarSource, type ListSong, type SongList, type Source } from './source';
 
 const LIBRARY: Source = { type: 'library', name: 'All tracks', href: '/library' };
 const song = (id: string, extra: Partial<ListSong> = {}): ListSong => ({ id, key: id, title: `Title ${id}`, ...extra });
@@ -105,6 +105,40 @@ describe('ListReader', () => {
       const reader = new ListReader({ ...list, once: true }, nothingBanned);
       expect(ids(await reader.next())).toEqual(['e']);
     });
+  });
+});
+
+describe('similar songs after a list', () => {
+  it('are called after the list, or after the song when it was found by search', () => {
+    const release: Source = { type: 'release', id: 'r1', name: 'First', href: '/release/r1' };
+    expect(similarSource({ source: release, songs: songs(0, 3) })).toEqual({ type: 'similar', name: 'Similar to First', href: '/release/r1' });
+    const search: Source = { type: 'search', name: 'Search: deep', href: '/search?q=deep' };
+    expect(similarSource({ source: search, songs: songs(4, 5) }).name).toBe('Similar to Title t4');
+    expect(similarSource({ source: LIBRARY, songs: songs(0, 1) }).name).toBe('Similar to All tracks');
+  });
+
+  it('link to the page of the list, but are not the list', () => {
+    const similar = similarSource({ source: LIBRARY, songs: [] });
+    expect(sameSource(LIBRARY, { ...LIBRARY, name: 'Renamed' })).toBe(true);
+    expect(sameSource(similar, LIBRARY)).toBe(false);
+    expect(sameSource(similar, similar)).toBe(true);
+    expect(sameSource(null, LIBRARY)).toBe(false);
+  });
+
+  it('leave out every song of the list, also banned ones and those of pages that came later', async () => {
+    const { list } = paged(songs(0, 3), { rows: songs(3, 5), more: false });
+    const reader = new ListReader(list, (s) => s.id === 't1' || s.id === 't4', 't1');
+    await reader.next();
+    expect([...reader.ids].sort()).toEqual(['t0', 't1', 't2', 't3', 't4']);
+    expect(leftOut([song('q')], [song('t2'), song('t3'), song('z')], reader.ids)).toEqual(['q', 'z', 't3', 't2', 't1', 't0', 't4']);
+  });
+
+  it('leave out 11,000 songs of a longer list: those that are to come and played last', () => {
+    const list = songs(0, 12_000);
+    const out = leftOut([song('q')], [...list, song('z')], ids(list));
+    expect(out).toHaveLength(11_000);
+    expect(out.slice(0, 3)).toEqual(['q', 'z', 't11999']);
+    expect(out.at(-1)).toBe('t1002');
   });
 });
 

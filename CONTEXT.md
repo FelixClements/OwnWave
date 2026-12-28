@@ -73,11 +73,11 @@ The songs a device plays one after another: first the queued songs, then the res
 _Avoid_: up next (that is the part still to come), playlist
 
 **Source** (of the queue):
-What the user started: a station, or a list. The player shows its name.
+What the user started: a station, or a list. The player shows its name, and while similar songs play after a list, what they are similar to.
 _Avoid_: context, origin, outside source (that gives genres)
 
 **List**:
-Songs in a fixed order with an end, such as a playlist, an artist's songs or the liked songs. It stops after its last song, unlike a station.
+Songs in a fixed order with an end, such as a playlist, an artist's songs or the liked songs. It ends after its last song, unlike a station. Similar songs can follow it, but are not part of it.
 _Avoid_: collection, playlist (that is one kind of list)
 
 **Queued song**:

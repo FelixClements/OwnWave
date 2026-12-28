@@ -9,6 +9,8 @@ export type Settings = {
   mobileQuality: Quality;
   /** Crossfade between tracks, in seconds (0 = off). */
   crossfade: number;
+  /** Similar songs follow when a list or a single song ends. */
+  playOn: boolean;
   normalize: boolean;
   volume: number;
   /** How a tab of the library is sorted. Without one: as the server gives it, the newest first. */
@@ -17,7 +19,7 @@ export type Settings = {
 /** The tabs of the library that can be sorted. */
 export type SortedTab = 'playlists' | 'releases' | 'artists';
 
-export const defaultSettings: Settings = { quality: 'original', mobileQuality: 'low', crossfade: 0, normalize: true, volume: 0.8, librarySort: {} };
+export const defaultSettings: Settings = { quality: 'original', mobileQuality: 'low', crossfade: 0, playOn: true, normalize: true, volume: 0.8, librarySort: {} };
 
 const KEY = 'ownwave.settings';
 const listeners = new Set<() => void>();

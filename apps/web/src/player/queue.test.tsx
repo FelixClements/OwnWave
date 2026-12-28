@@ -126,7 +126,7 @@ describe('the queue', () => {
       server();
       renderAt('/library?tab=tracks');
       await more('Title t1');
-      const all = ['Play next', 'Add to queue', 'Add to playlist', 'Go to artist', 'Like', 'Never play'];
+      const all = ['Play next', 'Add to queue', 'Add to playlist', 'Start station', 'Go to artist', 'Like', 'Never play'];
       expect(entries()).toEqual(all); // no "Go to release" until there is a page for it: #182
       await user.keyboard('{Escape}');
       expect(screen.queryByRole('menu')).not.toBeInTheDocument();
@@ -203,7 +203,7 @@ describe('the queue', () => {
       await user.keyboard('{Enter}');
       const focused = () => document.activeElement?.textContent;
       expect(focused()).toBe('Play next');
-      await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+      await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}');
       expect(focused()).toBe('Go to artist');
       await user.keyboard('{End}{ArrowDown}');
       expect(focused()).toBe('Play next');
@@ -243,7 +243,7 @@ describe('the queue', () => {
       server({ 'GET /api/tracks': () => ({ tracks: [song('t0', { artists: [oxia, akraa] }), song('t1', { artists: undefined })] }) });
       renderAt('/library?tab=tracks');
       await more('Title t1');
-      expect(entries()).toEqual(['Play next', 'Add to queue', 'Add to playlist', 'Like', 'Never play']);
+      expect(entries()).toEqual(['Play next', 'Add to queue', 'Add to playlist', 'Start station', 'Like', 'Never play']);
       await user.keyboard('{Escape}');
       await play('Title t0');
       const dialog = await full();
@@ -252,7 +252,7 @@ describe('the queue', () => {
       await user.keyboard('{Escape}');
       expect(screen.getByRole('dialog', { name: 'Now playing' })).toBeInTheDocument();
       await user.click(within(dialog).getByRole('button', { name: 'More for Title t0' }));
-      expect(entries()).toEqual(['Play next', 'Add to queue', 'Add to playlist', 'Go to Oxia', 'Go to Akraa', 'Like', 'Never play']);
+      expect(entries()).toEqual(['Play next', 'Add to queue', 'Add to playlist', 'Start station', 'Go to Oxia', 'Go to Akraa', 'Like', 'Never play']);
       await choose('Go to Akraa');
       expect(screen.queryByRole('dialog', { name: 'Now playing' })).not.toBeInTheDocument();
       expect(await screen.findByRole('button', { name: 'Start station' })).toBeInTheDocument();
@@ -1113,7 +1113,7 @@ describe('the queue', () => {
       });
       renderAt('/playlist/p1');
       await more('Spotify i1');
-      expect(entries()).toEqual(['Play next', 'Add to queue', 'Add to playlist', 'Go to artist', 'Like', 'Never play', 'Change the file', 'Wrong match: not in your library', "Hide from this playlist's stations"]);
+      expect(entries()).toEqual(['Play next', 'Add to queue', 'Add to playlist', 'Start station', 'Go to artist', 'Like', 'Never play', 'Change the file', 'Wrong match: not in your library', "Hide from this playlist's stations"]);
       await choose('Wrong match: not in your library');
       await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toMatchObject({ path: '/api/admin/playlists/p1/items/i1/match', body: { track_id: null } }));
       await more('Spotify i3');
@@ -1135,7 +1135,7 @@ describe('the queue', () => {
       server({ 'GET /api/me': () => ({ ...admin, is_admin: false }) });
       renderAt('/playlist/p1');
       await more('Spotify i1');
-      expect(entries()).toEqual(['Play next', 'Add to queue', 'Add to playlist', 'Go to artist', 'Like', 'Never play']);
+      expect(entries()).toEqual(['Play next', 'Add to queue', 'Add to playlist', 'Start station', 'Go to artist', 'Like', 'Never play']);
       await user.keyboard('{Escape}');
       await user.click(screen.getByRole('tab', { name: /Missing/ }));
       await screen.findByText('Spotify i2');

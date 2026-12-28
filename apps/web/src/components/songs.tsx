@@ -5,7 +5,7 @@ import type { Track } from '@/api/types';
 import { formatDuration } from '@/lib/format';
 import type { useSongPages } from '@/lib/queries';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
-import { playingRow, type SongList } from '@/player/source';
+import { playingRow, sameSource, type SongList } from '@/player/source';
 import { ArtistLinks } from './media';
 import { HOLDABLE, MenuButton, useMenuPress, useSongMenu, type MenuAnchor } from './song-menu';
 import { Art, Button, Equalizer, ErrorText, PauseGlyph, PlayGlyph, Spinner } from './ui';
@@ -23,7 +23,7 @@ export function useSongList(list: SongList, { only = false }: { only?: boolean }
   const { href } = list.source;
   const row = playingRow(list.songs, href, player.track);
   /** The row itself plays, and not the same song from another list or from the queue. */
-  const active = player.track?.from.href === href && !player.track.queued;
+  const active = sameSource(player.track?.from, list.source) && !player.track?.queued;
   const mark: Mark = player.playing ? 'playing' : 'paused';
 
   // Rows keep the same function, so they are only drawn again when they change.
@@ -158,7 +158,7 @@ export const NumberedSong = memo(function NumberedSong({ song, n, banned, ...sta
 export function useListPlay(list: SongList) {
   const player = usePlayer();
   // Also while a queued song plays: this list goes on after it.
-  const active = !!player.track && player.current?.href === list.source.href;
+  const active = !!player.track && sameSource(player.current, list.source);
   return { active, playing: active && player.playing, onPlay: () => (active && !player.over() ? player.toggle() : void player.playList(list)) };
 }
 

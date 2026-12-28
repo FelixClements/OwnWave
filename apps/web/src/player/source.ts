@@ -17,6 +17,9 @@ export const artistSource = (a: Pick<Artist, 'id' | 'name'>): Source => ({ type:
 export const releaseSource = (r: Pick<ReleasePage, 'id' | 'title'>): Source => ({ type: 'release', id: r.id, name: r.title, href: `/release/${r.id}` });
 export const personalPlaylistSource = (p: Pick<PersonalPlaylist, 'id' | 'name'>): Source => ({ type: 'personal_playlist', id: p.id, name: p.name, href: `/personal-playlist/${p.id}` });
 
+/** Whether they are the same. Similar songs link to the page of their list, but are not that list. */
+export const sameSource = (a: Source | null | undefined, b: Source) => a?.href === b.href && (a.type === 'similar') === (b.type === 'similar');
+
 /** A song in the player, and what it is played from: queued songs come from anywhere. */
 export type PlayerSong = Track &
   Pick<QueueTrack, 'similar'> & {
@@ -43,6 +46,26 @@ export type SongList = {
   once?: boolean;
 };
 
+/** Where the songs are from that follow a list. A song that was found by search is a list of its own, and gives its title. */
+export const similarSource = ({ source, songs }: SongList): Source => ({
+  type: 'similar',
+  name: `Similar to ${(source.type === 'search' && songs[0]?.title) || source.name}`,
+  href: source.href,
+});
+
+/** The server takes at most this many songs to leave out. */
+const MAX_LEFT_OUT = 11_000;
+
+/**
+ * The songs that must not come back as similar ones: `tracks` as they played,
+ * and `ids` of the whole list, with those the user had banned. If there are too
+ * many, those that are to come or played last count most.
+ */
+export function leftOut(queued: readonly { id: string }[], tracks: readonly { id: string }[], ids: Iterable<string>): string[] {
+  const played = [...tracks].reverse();
+  return [...new Set([...[...queued, ...played].map((t) => t.id), ...ids])].slice(0, MAX_LEFT_OUT);
+}
+
 const listSong = (song: Track): ListSong => ({ ...song, key: song.id });
 
 /** Every song of an artist, release by release. */
@@ -64,7 +87,8 @@ export class ListReader {
   private offset: number;
   /** Every row read, and the place in the list it was at. */
   private readonly rows = new Map<string, number>();
-  private readonly ids = new Set<string>();
+  /** The songs of the list, as far as it was read. */
+  readonly ids = new Set<string>();
 
   /** `from`: the row to start at, which plays even if it is banned. */
   constructor(
@@ -109,9 +133,9 @@ export class ListReader {
     return rows.filter((s, i) => {
       if (this.rows.has(s.key)) return false;
       this.rows.set(s.key, at + i);
-      if ((this.list.once && this.ids.has(s.id)) || (s.key !== from && this.banned(s))) return false;
+      if (this.list.once && this.ids.has(s.id)) return false;
       this.ids.add(s.id);
-      return true;
+      return s.key === from || !this.banned(s);
     });
   }
 }

@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { Pencil, RefreshCw, Sparkle, Sparkles, Trash2 } from 'lucide-react';
-import type { CreditedArtist, Station } from '@/api/types';
+import type { CreditedArtist, Station, StationSong } from '@/api/types';
 import { useAuth } from '@/lib/auth';
-import { plural } from '@/lib/format';
-import { useArtist, useDeleteStation, useHiddenTracks, useHideTrack, usePlaylists, useQueue, useSaveStation, useStation } from '@/lib/queries';
+import { plural, quoted } from '@/lib/format';
+import { useArtist, useDeleteStation, useHiddenTracks, useHideTrack, usePlaylists, useQueue, useSaveStation, useStation, useTrack } from '@/lib/queries';
 import { usePlayer } from '@/player/PlayerProvider';
 import { stationSource, type PlayerSong } from '@/player/source';
 import { useSongMenu } from '@/components/song-menu';
@@ -16,6 +16,8 @@ import { Art, Button, Empty, ErrorText, IconButton, PlayButton, Spinner } from '
 
 /** The station page lists this many of the queue, not the whole pool. */
 const PREVIEW_TRACKS = 100;
+/** A song station with fewer songs than this repeats quickly. */
+const FEW_SONGS = 10;
 
 /** What the user took off this station, to bring back. */
 function HiddenTracks({ station }: { station: Station }) {
@@ -68,6 +70,47 @@ function EmptyArtistStation({ artist }: { artist: CreditedArtist }) {
   );
 }
 
+/** The song a station starts from, linked to its release if it has one. */
+function StartSong({ song }: { song: StationSong }) {
+  const { data } = useTrack(song.in_library ? song.id : undefined);
+  return (
+    <>
+      <span className="font-semibold">
+        {data?.release_id ? (
+          <Link to={`/release/${data.release_id}`} className="hover:underline">
+            {song.title}
+          </Link>
+        ) : (
+          song.title
+        )}
+      </span>
+      {(data?.artists || song.artist) && (
+        <>
+          {' by '}
+          <ArtistLinks artists={data?.artists} text={song.artist} />
+        </>
+      )}
+      {song.in_library && ' and songs that sound like it'}
+    </>
+  );
+}
+
+/** What is not as one would expect of a song station: it plays on without its song, or has few others. */
+function SongStationNotes({ song, tracks }: { song: StationSong; tracks: number }) {
+  return (
+    <>
+      {!song.in_library && tracks > 0 && (
+        <p className="mb-4 text-sm text-muted">{quoted(song.title)} is not in the library right now. The station plays on with songs that sound like it.</p>
+      )}
+      {tracks > 0 && tracks < FEW_SONGS && (
+        <p className="mb-4 text-sm text-amber-300">
+          Only {plural(tracks, 'song')}: few songs in your library sound like this one, so the station repeats quickly.
+        </p>
+      )}
+    </>
+  );
+}
+
 export function StationPage() {
   const { id = '' } = useParams();
   const { user } = useAuth();
@@ -102,7 +145,7 @@ export function StationPage() {
       <HeroHeader
         color={color}
         art={<Art src={stationCover(s.id)} name={s.name} className="aspect-square w-full" />}
-        kind={s.artist ? 'Your artist station' : s.parent_genre ? 'Style station' : genreStation ? 'Genre station' : s.shared ? 'Station' : 'Your station'}
+        kind={s.artist ? 'Your artist station' : s.song ? 'Your song station' : s.parent_genre ? 'Style station' : genreStation ? 'Genre station' : s.shared ? 'Station' : 'Your station'}
         title={s.name}
         meta={
           <>
@@ -110,6 +153,8 @@ export function StationPage() {
               <Link to={`/artist/${s.artist.id}`} className="font-semibold hover:underline">
                 {s.artist.name}
               </Link>
+            ) : s.song ? (
+              <StartSong song={s.song} />
             ) : genreStation ? (
               // The genre's page lists its style stations; a style links to its genre's.
               <Link to={`/genre/${s.parent_genre ?? s.genres[0]}`} className="font-semibold hover:underline">
@@ -157,7 +202,8 @@ export function StationPage() {
             label={active && player.playing ? 'Pause' : `Play ${s.name}`}
             onClick={() => (active ? player.toggle() : void player.playStation(s, preview.data))}
           />
-          {!active && (
+          {/* A song station starts with its song, and then those most like it. */}
+          {!active && !s.song && (
             <IconButton label="Shuffle the preview" onClick={() => void preview.refetch()}>
               <RefreshCw className="h-5 w-5" />
             </IconButton>
@@ -174,7 +220,7 @@ export function StationPage() {
               <Sparkle className="h-4 w-4" /> Similar songs
             </Button>
           )}
-          {canChange && !genreStation && !s.artist && (
+          {canChange && !genreStation && !s.artist && !s.song && (
             <Button
               size="sm"
               variant={s.enhance ? 'primary' : 'ghost'}
@@ -188,7 +234,7 @@ export function StationPage() {
           )}
           {canChange && (
             <>
-              <IconButton label={genreStation ? 'Rename station' : 'Edit station'} onClick={() => setEditing(true)}>
+              <IconButton label={genreStation || s.song ? 'Rename station' : 'Edit station'} onClick={() => setEditing(true)}>
                 <Pencil className="h-5 w-5" />
               </IconButton>
               {/* Genre stations are hidden in Admin, not deleted. */}
@@ -206,8 +252,9 @@ export function StationPage() {
           )}
         </div>
         <ErrorText error={del.error ?? save.error ?? (player.error?.href === stationSource(s).href ? player.error.message : null)} />
+        {s.song && <SongStationNotes song={s.song} tracks={s.track_count} />}
         <h2 className="mb-2 mt-2 text-sm font-semibold text-muted">
-          {active ? 'Now playing and up next' : 'Coming up when you press play (shuffled each time)'}
+          {active ? 'Now playing and up next' : s.song ? 'Coming up when you press play' : 'Coming up when you press play (shuffled each time)'}
           {shown > 0 && shown < s.track_count && (
             <span className="font-normal">
               {' '}
@@ -225,6 +272,12 @@ export function StationPage() {
             empty={
               s.artist ? (
                 <EmptyArtistStation artist={s.artist} />
+              ) : s.song ? (
+                <Empty title="No tracks right now">
+                  {s.song.in_library
+                    ? 'You hid or banned every song of this station.'
+                    : `Neither ${quoted(s.song.title)} nor a song that sounds like it is in the library right now. The station plays again when they are back.`}
+                </Empty>
               ) : (
                 <Empty title="No tracks yet">
                   {genreStation

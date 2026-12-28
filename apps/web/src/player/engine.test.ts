@@ -337,6 +337,583 @@ describe('PlayerEngine', () => {
     });
   });
 
+  describe('when similar songs follow a list', () => {
+    type Answer = (tracks: T[] | null) => void;
+    /** Makes a sound as soon as it plays, as a browser that has the song. */
+    class SoundingAudio extends FakeAudio {
+      constructor() {
+        super();
+        this.addEventListener('play', () => this.emit('playing'));
+      }
+    }
+    const active = (engine: PlayerEngine<T>) => (engine as unknown as { active: FakeAudio }).active;
+    const standby = (engine: PlayerEngine<T>) => (engine as unknown as { standby: FakeAudio }).standby;
+    const upcoming = (engine: PlayerEngine<T>) => engine.upcoming.map((t) => t.id);
+
+    function list(ids: string[], index = ids.length - 1, more = false) {
+      const answers: Answer[] = [];
+      const events = { onTrack: vi.fn(), onNeedMore: vi.fn(), onPlaying: vi.fn(), onGiveUp: vi.fn(), onNoMoreSimilar: vi.fn(), onNeedSimilar: vi.fn((answer: Answer) => void answers.push(answer)) };
+      const engine = new PlayerEngine<T>((t) => `/api/stream/${t.id}`, events, [new SoundingAudio(), new SoundingAudio()]);
+      engine.setPlayOn(true);
+      engine.load(tracks(...ids), index, true, { more });
+      return { engine, events, answers, asked: () => answers.length, end: () => active(engine).emit('ended') };
+    }
+    /** At the last song of the list, with similar songs loaded. */
+    function loaded(ids = ['1', '2'], similar = ['a', 'b', 'c', 'd']) {
+      const l = list(ids);
+      active(l.engine).at(40);
+      l.answers[0](tracks(...similar));
+      return l;
+    }
+
+    it('asks once the last song counts as played, and once only', () => {
+      const { engine, asked, end } = list(['1', '2'], 0);
+      active(engine).at(150);
+      end();
+      active(engine).at(29);
+      expect(asked()).toBe(0);
+      active(engine).at(30);
+      active(engine).at(31);
+      active(engine).at(150);
+      expect(asked()).toBe(1);
+    });
+
+    it('does not ask before the song makes a sound: a stored one tells its position first', () => {
+      const onNeedSimilar = vi.fn();
+      const engine = new PlayerEngine<T>((t) => t.id, { onNeedSimilar }, [new FakeAudio(), new FakeAudio()]);
+      engine.setPlayOn(true);
+      engine.restore({ source: tracks('1', '2'), order: null, at: 1, detour: null, queued: [], position: 150, list: { more: false } });
+      engine.play();
+      active(engine).at(150);
+      expect(onNeedSimilar).not.toHaveBeenCalled();
+      active(engine).emit('playing');
+      active(engine).at(151);
+      expect(onNeedSimilar).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks after half of a short song, before a crossfade could start', () => {
+      const { engine, asked } = list(['1']);
+      active(engine).at(9.9, 20);
+      expect(asked()).toBe(0);
+      active(engine).at(10, 20);
+      expect(asked()).toBe(1);
+    });
+
+    it('goes on without a gap: the first one is preloaded, and fades in', () => {
+      const { engine, events, end } = loaded();
+      expect(engine.beyond).toBe(false);
+      expect(upcoming(engine)).toEqual(['a', 'b', 'c', 'd']);
+      expect(standby(engine).src).toBe('/api/stream/a');
+      const next = standby(engine);
+      end();
+      expect(active(engine)).toBe(next);
+      expect(engine.current?.id).toBe('a');
+      expect(engine.beyond).toBe(true);
+      expect(engine.playing).toBe(true);
+      expect(events.onNeedMore).not.toHaveBeenCalled();
+
+      const fading = loaded();
+      fading.engine.setCrossfade(5);
+      active(fading.engine).at(196);
+      expect(fading.engine.current?.id).toBe('a');
+    });
+
+    it('waits for songs that come late, and plays them', () => {
+      const { engine, answers, asked, end } = list(['1']);
+      active(engine).at(40);
+      end();
+      expect(engine.waiting).toBe(true);
+      expect(engine.playing).toBe(true);
+      expect(asked()).toBe(1);
+      answers[0](tracks('a', 'b'));
+      expect(engine.current?.id).toBe('a');
+      expect(active(engine).paused).toBe(false);
+    });
+
+    it('asks at the end when next comes before that, also while paused', () => {
+      const { engine, answers, asked } = list(['1']);
+      active(engine).at(5);
+      engine.pause();
+      engine.next();
+      expect(asked()).toBe(1);
+      answers[0](tracks('a'));
+      expect(engine.current?.id).toBe('a');
+      expect(engine.playing).toBe(false);
+      expect(active(engine).paused).toBe(true);
+    });
+
+    it('stops waiting after ten seconds, and drops the answer that comes then', () => {
+      const { engine, answers, end } = list(['1', '2']);
+      active(engine).at(40);
+      vi.advanceTimersByTime(60_000); // the song plays on: that is no waiting
+      end();
+      vi.advanceTimersByTime(9_900);
+      expect(engine.waiting).toBe(true);
+      vi.advanceTimersByTime(200);
+      expect(engine.over).toBe(true);
+      expect(engine.playing).toBe(false);
+      answers[0](tracks('a'));
+      expect(engine.current?.id).toBe('1');
+      expect(upcoming(engine)).toEqual(['2']);
+    });
+
+    it('asks a second time at the end after an error, and then stops as a list does', () => {
+      const { engine, events, answers, asked, end } = list(['1', '2']);
+      active(engine).at(40);
+      answers[0](null);
+      active(engine).at(100);
+      active(engine).at(190);
+      expect(asked()).toBe(1);
+      end();
+      expect(asked()).toBe(2);
+      answers[1](null);
+      expect(engine.over).toBe(true);
+      expect(engine.current?.id).toBe('1');
+      expect(events.onNoMoreSimilar).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60_000);
+      expect(asked()).toBe(2);
+      // The next end of the list asks again.
+      engine.play();
+      engine.next();
+      active(engine).at(40);
+      expect(asked()).toBe(3);
+      answers[2](tracks('a'));
+      end();
+      expect(engine.current?.id).toBe('a');
+    });
+
+    it('does not ask again at the end when there are none', () => {
+      const { engine, answers, asked, end } = list(['1', '2']);
+      active(engine).at(40);
+      expect(engine.dry).toBe(false);
+      answers[0]([]);
+      expect(engine.dry).toBe(true);
+      end();
+      expect(asked()).toBe(1);
+      expect(engine.over).toBe(true);
+    });
+
+    it('refills when two are left, once per song, and never loops', () => {
+      const { engine, events, answers, asked, end } = loaded(['1'], ['a', 'b', 'c']);
+      end(); // a: two are left
+      active(engine).at(1);
+      expect(asked()).toBe(2);
+      answers[1](null);
+      active(engine).at(2);
+      expect(asked()).toBe(2);
+      end(); // b
+      active(engine).at(1);
+      expect(asked()).toBe(3);
+      answers[2](tracks('d', 'e', 'f'));
+      active(engine).at(40);
+      expect(upcoming(engine)).toEqual(['c', 'd', 'e', 'f']);
+      expect(asked()).toBe(3);
+      for (let i = 0; i < 4; i++) end();
+      active(engine).at(1);
+      answers[3](null);
+      end();
+      expect(asked()).toBe(5);
+      answers[4](null);
+      expect(engine.current?.id).toBe('1');
+      expect(engine.over).toBe(true);
+      expect(upcoming(engine)).toEqual([]);
+      expect(events.onNoMoreSimilar.mock.calls).toEqual([[true]]);
+    });
+
+    it('says that they have ended when there are no more', () => {
+      const { engine, events, answers, end } = loaded(['1'], ['a']);
+      end();
+      active(engine).at(1);
+      answers[1]([]);
+      end();
+      expect(engine.over).toBe(true);
+      expect(events.onNoMoreSimilar.mock.calls).toEqual([[false]]);
+    });
+
+    it('leaves out songs that are there already, and takes nothing twice', () => {
+      const { engine, answers } = list(['1', '2']);
+      active(engine).at(40);
+      engine.enqueue(tracks('q'));
+      answers[0](tracks('2', 'a', 'q', 'a', '1', 'b'));
+      expect(upcoming(engine)).toEqual(['q', 'a', 'b']);
+    });
+
+    it('plays queued songs first, also those that are queued while they are asked for or play', () => {
+      const { engine, answers, asked, end } = list(['1']);
+      engine.enqueue(tracks('q'));
+      active(engine).at(150);
+      expect(asked()).toBe(0); // there is a song to come
+      end();
+      expect(engine.current?.id).toBe('q');
+      active(engine).at(40);
+      expect(asked()).toBe(1);
+      end();
+      expect(engine.waiting).toBe(true);
+      engine.enqueue(tracks('r'));
+      expect(engine.current?.id).toBe('r');
+      answers[0](tracks('a', 'b', 'c', 'd'));
+      expect(engine.current?.id).toBe('r');
+      end();
+      expect(engine.current?.id).toBe('a');
+      engine.enqueue(tracks('c')); // it does not come again
+      end();
+      expect(engine.current?.id).toBe('c');
+      expect(upcoming(engine)).toEqual(['b', 'd']);
+    });
+
+    it('nothing follows songs that were queued into an empty player', () => {
+      const answers: Answer[] = [];
+      const engine = new PlayerEngine<T>((t) => t.id, { onNeedSimilar: (a) => void answers.push(a) }, [new SoundingAudio(), new SoundingAudio()]);
+      engine.setPlayOn(true);
+      engine.enqueue(tracks('q'));
+      engine.play();
+      active(engine).at(40);
+      active(engine).emit('ended');
+      expect(answers).toHaveLength(0);
+      expect(engine.current).toBeNull();
+      expect(engine.playing).toBe(false);
+    });
+
+    it('goes back to the last song of the list, and on again', () => {
+      const { engine, end } = loaded();
+      end();
+      engine.previous();
+      expect(engine.current?.id).toBe('2');
+      expect(engine.beyond).toBe(false);
+      engine.next();
+      expect(engine.current?.id).toBe('a');
+      engine.next();
+      engine.previous();
+      expect(engine.current?.id).toBe('a');
+    });
+
+    it('do not follow while the list still has songs to load', () => {
+      const { engine, asked, events } = list(['1'], 0, true);
+      active(engine).at(40);
+      expect(asked()).toBe(0);
+      engine.next();
+      expect(asked()).toBe(0);
+      engine.add([], false); // the last page was empty
+      expect(asked()).toBe(1);
+      expect(events.onNeedMore).toHaveBeenCalled();
+    });
+
+    it('do not follow a station', () => {
+      const { engine, asked } = list(['1', '2', '3']);
+      engine.load(tracks('s'), 0);
+      active(engine).at(40);
+      engine.next();
+      expect(asked()).toBe(0);
+    });
+
+    describe('with repeat', () => {
+      it.each(['all', 'one'] as const)('%s does not ask, and off asks again', (mode) => {
+        const { engine, asked, end } = list(['1', '2']);
+        engine.setRepeat(mode);
+        active(engine).at(40);
+        expect(asked()).toBe(0);
+        end();
+        expect(engine.current?.id).toBe(mode === 'all' ? '1' : '2');
+        engine.setRepeat('off');
+        if (mode === 'all') end();
+        active(engine).at(40);
+        expect(asked()).toBe(1);
+      });
+
+      it('one that is on ends the list when next is pressed on its last song', () => {
+        const { engine, asked } = loaded();
+        engine.setRepeat('one');
+        expect(upcoming(engine)).toEqual([]);
+        engine.next();
+        expect(engine.over).toBe(true);
+        expect(asked()).toBe(1);
+      });
+
+      it('all near the end starts the list again, and what was loaded is not played', () => {
+        const { engine, end } = loaded();
+        engine.setRepeat('all');
+        expect(upcoming(engine)).toEqual(['1', '2']);
+        engine.setRepeat('off');
+        expect(upcoming(engine)).toEqual(['a', 'b', 'c', 'd']);
+        engine.setRepeat('all');
+        end();
+        expect(engine.current?.id).toBe('1');
+        engine.setRepeat('off');
+        expect(upcoming(engine)).toEqual(['2']);
+      });
+
+      it('all while similar songs play starts the list again after this one', () => {
+        const { engine, end } = loaded();
+        end();
+        engine.setRepeat('all');
+        expect(upcoming(engine)).toEqual(['1', '2']);
+        end();
+        expect(engine.current?.id).toBe('1');
+        expect(engine.beyond).toBe(false);
+      });
+
+      it('one while similar songs play repeats this one, and next goes on', () => {
+        const { engine, end } = loaded();
+        end();
+        engine.setRepeat('one');
+        end();
+        expect(engine.current?.id).toBe('a');
+        expect(upcoming(engine)).toEqual(['b', 'c', 'd']);
+        engine.next();
+        expect(engine.current?.id).toBe('b');
+      });
+
+      it('all while the player waits for them starts the list at once', () => {
+        const { engine, answers, end } = list(['1', '2']);
+        active(engine).at(40);
+        end();
+        engine.setRepeat('all');
+        expect(engine.current?.id).toBe('1');
+        expect(engine.playing).toBe(true);
+        answers[0](tracks('a'));
+        expect(upcoming(engine)).toEqual(['2', '1']);
+      });
+    });
+
+    describe('with shuffle', () => {
+      it('they stay behind the list, in their order', () => {
+        const { engine, end } = loaded(['1', '2', '3']);
+        engine.seek(0);
+        engine.previous();
+        engine.previous();
+        engine.shuffle(true);
+        expect(upcoming(engine).slice(0, 2).sort()).toEqual(['2', '3']);
+        expect(upcoming(engine).slice(2)).toEqual(['a', 'b', 'c', 'd']);
+        engine.shuffle(false);
+        expect(upcoming(engine)).toEqual(['2', '3', 'a', 'b', 'c', 'd']);
+        for (let i = 0; i < 4; i++) end();
+        expect(engine.current?.id).toBe('b');
+        for (const on of [true, false]) {
+          engine.shuffle(on);
+          expect(engine.current?.id).toBe('b');
+          expect(upcoming(engine)).toEqual(['c', 'd']);
+        }
+        engine.previous();
+        engine.previous();
+        expect(engine.current?.id).toBe('3');
+      });
+
+      it('a shuffled list that is over waits at one of its own songs', () => {
+        const { engine, answers, end } = list(['1', '2', '3'], 0);
+        engine.shuffle(true);
+        end();
+        end();
+        active(engine).at(40);
+        answers[0](tracks('a'));
+        end();
+        engine.setPlayOn(false);
+        end();
+        expect(['1', '2', '3']).toContain(engine.current?.id);
+        expect(engine.over).toBe(true);
+        expect(engine.tracks).toHaveLength(3);
+      });
+    });
+
+    describe('when it is switched off', () => {
+      it('takes away what was loaded, and on brings it back with a new request', () => {
+        const { engine, asked, end } = loaded();
+        engine.setPlayOn(false);
+        expect(upcoming(engine)).toEqual([]);
+        active(engine).at(60);
+        expect(asked()).toBe(1);
+        engine.setPlayOn(true);
+        active(engine).at(61);
+        expect(asked()).toBe(2);
+        engine.setPlayOn(false);
+        end();
+        expect(engine.over).toBe(true);
+      });
+
+      it('drops an answer that is on its way', () => {
+        const { engine, answers } = list(['1', '2']);
+        active(engine).at(40);
+        engine.setPlayOn(false);
+        answers[0](tracks('a'));
+        engine.setPlayOn(true);
+        expect(upcoming(engine)).toEqual([]);
+      });
+
+      it('lets the similar song that plays end, and then the list is over', () => {
+        const { engine, events, end } = loaded();
+        end();
+        engine.setPlayOn(false);
+        expect(engine.current?.id).toBe('a');
+        expect(engine.playing).toBe(true);
+        expect(upcoming(engine)).toEqual([]);
+        end();
+        expect(engine.over).toBe(true);
+        expect(engine.current?.id).toBe('1');
+        expect(events.onNoMoreSimilar).not.toHaveBeenCalled(); // the user did it
+      });
+
+      it('ends a list that waits for them', () => {
+        const { engine, end } = list(['1', '2']);
+        active(engine).at(40);
+        end();
+        engine.setPlayOn(false);
+        expect(engine.over).toBe(true);
+        expect(engine.playing).toBe(false);
+      });
+
+      it('leaves a list as it was before there were similar songs', () => {
+        const { engine, asked } = list(['1', '2']);
+        engine.setPlayOn(false);
+        active(engine).at(150);
+        engine.next();
+        expect(engine.over).toBe(true);
+        expect(asked()).toBe(0);
+      });
+    });
+
+    describe('when a song is banned', () => {
+      it('goes on to the next similar one', () => {
+        const { engine, end } = loaded();
+        end();
+        engine.remove('b');
+        expect(upcoming(engine)).toEqual(['c', 'd']);
+        engine.remove('a');
+        expect(engine.current?.id).toBe('c');
+        expect(engine.beyond).toBe(true);
+        engine.remove('1');
+        expect(engine.current?.id).toBe('c');
+        engine.previous();
+        expect(engine.current?.id).toBe('2');
+      });
+
+      it('goes on to the next similar one with "repeat one" too', () => {
+        const { engine, end } = loaded();
+        end();
+        engine.setRepeat('one');
+        engine.remove('a');
+        expect(engine.current?.id).toBe('b');
+      });
+
+      it('goes on when it was the only song of the list, and then the player is empty', () => {
+        const { engine, end } = loaded(['1'], ['a', 'b']);
+        end();
+        engine.remove('1');
+        expect(engine.current?.id).toBe('a');
+        engine.previous();
+        expect(engine.current?.id).toBe('a');
+        engine.setPlayOn(false);
+        end();
+        expect(engine.current).toBeNull();
+        expect(engine.playing).toBe(false);
+        expect(engine.waiting).toBe(false);
+      });
+
+      it('leaves an empty player when it was the only song and nothing is loaded', () => {
+        const { engine, answers, end } = list(['1']);
+        active(engine).at(40);
+        end(); // it waits
+        engine.remove('1');
+        expect(engine.current).toBeNull();
+        expect(engine.waiting).toBe(false);
+        expect(engine.playing).toBe(false);
+        answers[0](tracks('a'));
+        expect(engine.current).toBeNull();
+      });
+    });
+
+    it('stops after three in a row that cannot be played, and asks for no more', () => {
+      const { engine, events, asked, end } = loaded(['1'], ['a', 'b', 'c', 'd', 'e', 'f']);
+      end();
+      for (let i = 0; i < 3; i++) active(engine).emit('error');
+      expect(events.onGiveUp).toHaveBeenCalledTimes(1);
+      expect(engine.playing).toBe(false);
+      expect(asked()).toBe(1);
+    });
+
+    it('drops an answer for a list that was replaced, and after the player is gone', () => {
+      const { engine, answers, end } = list(['1']);
+      active(engine).at(40);
+      engine.load(tracks('1'), 0, true, { more: false }); // the same again
+      answers[0](tracks('old'));
+      expect(upcoming(engine)).toEqual([]);
+      active(engine).at(40);
+      end();
+      engine.dispose();
+      const sounding = active(engine).play.mock.calls.length;
+      answers[1](tracks('a'));
+      expect(active(engine).play.mock.calls.length).toBe(sounding);
+      expect(engine.current).toBeNull();
+    });
+
+    it('comes back after a reload, in the list and beyond it', () => {
+      const { engine, end } = loaded();
+      const again = () => {
+        const other = list(['x']);
+        other.engine.restore(engine.state);
+        return other;
+      };
+      expect(upcoming(again().engine)).toEqual(['a', 'b', 'c', 'd']);
+      end();
+      const { engine: later, asked } = again();
+      expect(later.current?.id).toBe('a');
+      expect(later.beyond).toBe(true);
+      expect(later.playing).toBe(false);
+      expect(asked()).toBe(0);
+      later.previous();
+      expect(later.current?.id).toBe('2');
+      // Switched off in the meantime: only the song that is shown stays.
+      const off = list(['x']).engine;
+      off.setPlayOn(false);
+      off.restore(engine.state);
+      expect(off.current?.id).toBe('a');
+      expect(upcoming(off)).toEqual([]);
+    });
+
+    describe('goes on with a station from the song that plays', () => {
+      it('without a request or a break', () => {
+        const { engine, events, end } = loaded();
+        end();
+        active(engine).at(50);
+        const element = active(engine);
+        const { calls } = element.play.mock;
+        const [plays, started] = [calls.length, events.onTrack.mock.calls.length];
+        engine.enqueue(tracks('q'));
+        engine.continueWith(tracks('s1', 's2', 's3', 's4'));
+        expect(active(engine)).toBe(element);
+        expect(element.currentTime).toBe(50);
+        expect(calls.length).toBeLessThanOrEqual(plays + 1);
+        expect(events.onTrack.mock.calls.length).toBe(started);
+        expect(engine.beyond).toBe(false);
+        expect(upcoming(engine)).toEqual(['q', 's1', 's2', 's3', 's4']);
+        end();
+        end();
+        expect(engine.current?.id).toBe('s1');
+        engine.previous();
+        engine.previous();
+        engine.previous();
+        expect(engine.current?.id).toBe('a'); // it is the station's first song
+      });
+
+      it('from its place when it was paused or only shown', () => {
+        const { engine } = loaded();
+        const { engine: later } = list(['x']);
+        active(engine).at(70);
+        later.restore(engine.state);
+        later.continueWith(tracks('s1', 's2', 's3'));
+        expect(later.playing).toBe(true);
+        expect(active(later).src).toBe('/api/stream/2');
+        expect(active(later).currentTime).toBe(70);
+      });
+
+      it('and asks for more when that has few songs', () => {
+        const { engine, events } = loaded();
+        engine.continueWith(tracks('s1'));
+        expect(events.onNeedMore).toHaveBeenCalledTimes(1);
+        engine.append(tracks('2', 's1'));
+        expect(upcoming(engine).slice(0, 3)).toEqual(['s1', '2', 's1']);
+      });
+    });
+  });
+
   describe('when a list plays', () => {
     const active = (engine: PlayerEngine<T>) => (engine as unknown as { active: FakeAudio }).active;
     const standby = (engine: PlayerEngine<T>) => (engine as unknown as { standby: FakeAudio }).standby;

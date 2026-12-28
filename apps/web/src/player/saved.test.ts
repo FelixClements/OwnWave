@@ -114,7 +114,50 @@ describe('a stored queue', () => {
     expect(savedQueue('a')).toBeNull();
   });
 
+  describe('with similar songs after the list', () => {
+    const similar = { songs: songs(4), at: 1, position: 50, counted: true };
+
+    it('comes back with them, and with the songs they go by', () => {
+      const q = queue({ at: 4, position: 0, similar, heard: [uuid(4), uuid(9)] });
+      saveQueue('a', q);
+      expect(savedQueue('a')).toMatchObject(q);
+      const before = queue({ at: 4, similar: { ...similar, at: -1 } });
+      saveQueue('a', before);
+      expect(savedQueue('a')).toMatchObject(before);
+    });
+
+    it('comes back when every song of the list is gone', () => {
+      const q = queue({ songs: [], at: -1, similar });
+      saveQueue('a', q);
+      expect(savedQueue('a')).toMatchObject(q);
+    });
+
+    it('comes back with a queued similar song', () => {
+      const q = queue({ queued: [{ ...song(9), from: { type: 'similar', name: 'Similar to First', href: '/release/r1' } }] });
+      saveQueue('a', q);
+      expect(savedQueue('a')).toMatchObject(q);
+    });
+
+    it('keeps the last hundred that played', () => {
+      saveQueue('a', queue({ at: 4, similar: { ...similar, songs: songs(500), at: 497 } }));
+      const kept = savedQueue('a')!.similar!;
+      expect(kept.songs.map((s) => s.id)).toEqual(songs(500).slice(397).map((s) => s.id));
+      expect(kept.songs[kept.at].id).toBe(uuid(497));
+    });
+
+    it('drops them when the end of the list is cut off, which they follow', () => {
+      saveQueue('a', queue({ songs: songs(5000), at: 0, similar: { ...similar, at: -1 } }));
+      expect(savedQueue('a')!.similar).toBeUndefined();
+      saveQueue('a', queue({ songs: songs(5000), at: 4999, similar }));
+      expect(savedQueue('a')!.similar).toEqual(similar);
+    });
+  });
+
   it.each<[string, object]>([
+    ['similar songs after a station', { list: false, source: { type: 'station', id: 's', name: 'x', href: '/station/s' }, similar: { songs: songs(1), at: 0, position: 0, counted: false } }],
+    ['a place outside its similar songs', { similar: { songs: songs(1), at: 1, position: 0, counted: false } }],
+    ['similar songs without a position', { similar: { songs: songs(1), at: 0 } }],
+    ['heard songs that are none', { heard: [7] }],
     ['a song without an id', { songs: [{ title: 'x' }] }],
     ['artists that are none', { songs: [{ ...song(1), artists: [null] }], at: 0 }],
     ['a queued song from nowhere', { queued: [song(1)] }],

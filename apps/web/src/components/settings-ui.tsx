@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import clsx from 'clsx';
+import { updateSettings, useSettings } from '@/lib/settings';
 
 /** A titled group of settings rows in one bordered card. */
 export function Section({ title, action, children, className }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
@@ -51,6 +52,12 @@ export function Switch({ label, checked, onChange, disabled }: { label: string; 
       <span className={clsx('absolute top-0.5 h-3.5 w-3.5 rounded-full transition-all', checked ? 'left-[18px] bg-white' : 'left-0.5 bg-faint')} />
     </button>
   );
+}
+
+/** The one switch for similar songs after a list. It is in the settings, and under "Up next" where they show. */
+export function PlayOnSwitch() {
+  const { playOn } = useSettings();
+  return <Switch label="Play similar songs after a list" checked={playOn} onChange={(on) => updateSettings({ playOn: on })} />;
 }
 
 export function SelectControl<T extends string>({

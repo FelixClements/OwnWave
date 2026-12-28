@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Sparkle, Sparkles } from 'lucide-react';
 import type { Artist, ArtistPage, Station, StationRequest } from '@/api/types';
 import { useDebounced } from '@/lib/debounce';
-import { plural } from '@/lib/format';
+import { plural, quoted } from '@/lib/format';
 import { useArtist, usePlaylists, usePoolGenres, useSaveStation, useSearch } from '@/lib/queries';
 import { artistCover } from './media';
 import { Switch } from './settings-ui';
@@ -119,6 +119,8 @@ function ArtistStationSize({ artist, similarSongs }: { artist: ArtistPage; simil
  * A new station can also be one artist's: the user has at most one of each,
  * so picking an artist they have opens that station. Afterwards only its name
  * and similar songs change.
+ *
+ * A song station starts from the menu of a song. Only its name changes here.
  */
 export function StationEditor({
   open,
@@ -148,10 +150,12 @@ export function StationEditor({
   const [similarSongs, setSimilarSongs] = useState(true);
   const navigate = useNavigate();
   const genreStation = station?.kind === 'genre';
+  /** Everything else about it is fixed. */
+  const nameOnly = genreStation || !!station?.song;
   const newArtistStation = !station && from === 'artist';
   const artistPage = useArtist(open && newArtistStation ? artist?.id : undefined);
   const existing = newArtistStation ? artistPage.data?.station : undefined;
-  const pool = usePoolGenres(genreStation || station?.artist || newArtistStation ? [] : allPlaylists ? 'all' : playlistIds);
+  const pool = usePoolGenres(nameOnly || station?.artist || newArtistStation ? [] : allPlaylists ? 'all' : playlistIds);
 
   useEffect(() => {
     if (!open) return;
@@ -178,13 +182,13 @@ export function StationEditor({
   // A new artist station is called after the artist until the user types a name.
   const shownName = newArtistStation && !nameEdited ? (artist?.name ?? '') : name;
   const named = !!shownName.trim();
-  const canSave = newArtistStation ? !!existing || (!!artist && !artistPage.isLoading && named) : named && (genreStation || !!station?.artist || hasPool);
+  const canSave = newArtistStation ? !!existing || (!!artist && !artistPage.isLoading && named) : named && (nameOnly || !!station?.artist || hasPool);
   const body: StationRequest = newArtistStation
     ? // Without a name the server takes the artist's, cut to the longest name it allows.
       { artist_id: artist?.id, similar_songs: similarSongs, ...(nameEdited && { name: name.trim() }) }
     : station?.artist
       ? { name: name.trim(), similar_songs: similarSongs }
-      : genreStation
+      : nameOnly
         ? { name: name.trim() }
         : allPlaylists
           ? { name: name.trim(), all_playlists: true, playlist_ids: [], genres, enhance }
@@ -274,6 +278,11 @@ export function StationEditor({
           ))
         ) : station?.artist ? (
           <SimilarSwitch name={station.artist.name} checked={similarSongs} onChange={setSimilarSongs} />
+        ) : station?.song ? (
+          <p className="text-sm text-muted">
+            This station plays {quoted(station.song.title)} and songs from your library that sound like it. Only its name changes. For another song, choose
+            “Start station” in the menu of that song.
+          </p>
         ) : genreStation ? (
           <p className="text-sm text-muted">
             A genre station plays every song in your library with this main genre and keeps itself up to date, so only its name changes. Admins can hide it

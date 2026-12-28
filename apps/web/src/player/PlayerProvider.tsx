@@ -3,21 +3,23 @@ import { ApiError, api, call } from '@/api/client';
 import type { Listen, QueueTrack, Station, Track } from '@/api/types';
 import { useQueryClient } from '@tanstack/react-query';
 import { setBeforeLogout, useAuth } from '@/lib/auth';
+import { quoted } from '@/lib/format';
 import { showMessage } from '@/lib/message';
-import { feedbackPages, fetchQueue, keys, songPages, useFeedback, useHideTrack } from '@/lib/queries';
+import { feedbackPages, fetchQueue, keys, songPages, useFeedback, useHideTrack, useSaveStation } from '@/lib/queries';
 import { getSettings, streamQuality, useSettings } from '@/lib/settings';
-import { PlayerEngine, type Repeat } from './engine';
+import { PlayerEngine, playCounts, type Repeat } from './engine';
 import { ListenTracker } from './listens';
 import { forgetQueue, onForgotten, saveQueue, savedQueue, savedSong, type SavedQueue } from './saved';
-import { ListReader, stationSource, type ListSong, type PlayerSong, type SongList, type Source } from './source';
-
-/** A play counts (history, "recently played last") after this many seconds or half the track. */
-const PLAY_COUNTS_AFTER = 30;
+import { ListReader, leftOut, similarSource, stationSource, type ListSong, type PlayerSong, type SongList, type Source } from './source';
 
 /** The queue is stored this long after a change. */
 const SAVE_AFTER_MS = 1000;
 /** Up next shows this many songs of the source. */
 const SHOWN = 50;
+/** Similar songs go by this many of the last songs that counted as played. */
+const GO_BY = 5;
+/** A station that takes longer to start says so. */
+const SLOW_MS = 700;
 
 type Song = Omit<PlayerSong, 'from'>;
 const songsFrom = (songs: readonly Song[], from: Source): PlayerSong[] => songs.map((s) => ({ ...s, from }));
@@ -26,7 +28,7 @@ let queuedCount = 0;
 const queuedSong = ({ key: _row, ...song }: Song, from: Source): PlayerSong => ({ ...song, from, queued: ++queuedCount });
 
 export type NowPlaying = {
-  /** What was started last: it plays, or is still loading. */
+  /** What was started last: it plays, or is still loading. While similar songs play, that is what they are similar to. */
   source: Source | null;
   /** What the player has the songs of. It goes on after the queued songs. */
   current: Source | null;
@@ -36,6 +38,10 @@ export type NowPlaying = {
   upcoming: readonly PlayerSong[];
   /** Whether songs come after `upcoming` that are not loaded yet. */
   more: boolean;
+  /** The name of the songs that can follow the list. */
+  similar: string | null;
+  /** The server knows none. */
+  nothingSimilar: boolean;
   playing: boolean;
   loading: boolean;
   /** Whether a list plays, which can be shuffled. A station has its own order. */
@@ -44,6 +50,8 @@ export type NowPlaying = {
   repeat: Repeat;
   /** What went wrong with the source that has this page. */
   error: { href: string; message: string } | null;
+  /** The song whose station is being started. */
+  starting: string | null;
 };
 
 /** The banned songs, to look them up: they are never played as this. */
@@ -60,6 +68,8 @@ type Run = {
   asking: boolean;
   /** The user shuffled the list and waits for the rest of it. */
   shuffling?: boolean;
+  /** What its similar songs are from. */
+  similar?: Source;
   start: () => void;
 };
 
@@ -70,6 +80,8 @@ type PlayerValue = NowPlaying & {
   playStation: (station: Pick<Station, 'id' | 'name'>, shown?: QueueTrack[]) => Promise<void>;
   /** Plays a list from its first song or from the row with this key, or all of it shuffled. */
   playList: (list: SongList, how?: { from?: string; shuffle?: boolean }) => Promise<void>;
+  /** Makes the station of a song, or takes the one there is, and plays it. A song that plays already plays on. */
+  startStation: (song: Pick<Track, 'id'>) => Promise<void>;
   toggle: () => void;
   /** Whether a list has ended and waits at its first song. A page then starts what it shows now, which may be more. */
   over: () => boolean;
@@ -141,6 +153,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const settings = useSettings();
   const feedback = useFeedback();
   const hideTrack = useHideTrack();
+  const { mutateAsync: saveStation } = useSaveStation();
   const qc = useQueryClient();
   // This is only drawn for a user, and drawn anew for the next one.
   const userId = useAuth().user?.id ?? '';
@@ -151,18 +164,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     queued: [],
     upcoming: [],
     more: false,
+    similar: null,
+    nothingSimilar: false,
     playing: false,
     loading: false,
     list: false,
     shuffled: false,
     repeat: 'off',
     error: null,
+    starting: null,
   });
   const [likes, setLikes] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState(false);
   /** The last start, which may still be loading, and the one whose songs the engine has. */
   const started = useRef<Run | null>(null);
   const loaded = useRef<Run | null>(null);
+  /** The station start that waits for the server, until something else is started. */
+  const starting = useRef<{ song: string } | null>(null);
+  /** The last songs of this source that counted as played, and the last one that made a sound. */
+  const heard = useRef<string[]>([]);
+  const sounded = useRef<string | null>(null);
   /** Bans since the lists were loaded, which may not have them yet. */
   const bans = useRef(new Map<string, boolean>());
   /** The playing song is in the history already. */
@@ -193,7 +214,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       },
       onChange: () => sync(),
       onEnd: (reason) => void report(listens.end(reason)),
-      onSound: (on) => listens.sound(on),
+      onSound: (on) => {
+        listens.sound(on);
+        if (on) sounded.current = engineRef.current?.current?.id ?? null;
+      },
       onPlaying: (playing) => {
         setState((s) => (s.playing === playing ? s : { ...s, playing }));
         if (!playing) changed();
@@ -204,30 +228,51 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         // A song that is only shown at a later position has not been heard.
         if (!track || !engineRef.current?.sounding) return;
         saving.current.changed = true; // stored when the page closes, not now
-        if (!counted.current && position >= Math.min(PLAY_COUNTS_AFTER, duration / 2 || PLAY_COUNTS_AFTER)) {
+        if (!counted.current && playCounts(position, duration)) {
           counted.current = true;
+          heard.current = [...heard.current.filter((id) => id !== track.id), track.id].slice(-GO_BY);
           const station_id = (track.from.type === 'station' && track.from.id) || '';
           void call(api.POST('/api/tracks/{id}/played', { params: { path: { id: track.id } }, body: { station_id } })).catch(() => {});
         }
       },
       onNeedMore: () => void loadMore(),
+      onNeedSimilar: (answer) => void findSimilar(answer),
+      // The music went on by itself for a while, so silence needs a reason. At the end of a list it does not.
+      onNoMoreSimilar: (failed) => showMessage(failed ? 'Playback stopped: could not load more similar songs' : 'Playback stopped: there are no more similar songs'),
       onGiveUp: () => showMessage('Playback stopped: these songs could not be played'),
     });
   }
   const engine = engineRef.current;
 
+  /** What plays of a run: a list, or the similar songs after it. */
+  function sourceOf(run: Run | null): Source | null {
+    if (!run?.list || run !== loaded.current || !engineRef.current?.beyond) return run?.source ?? null;
+    return similarTo(run);
+  }
+  const similarTo = (run: Run) => (run.similar ??= similarSource(run.list!.list));
+
   function sync() {
     const e = engineRef.current;
     if (!e) return;
+    if (loaded.current?.list && !e.tracks.length && !e.waiting) {
+      // Its only song was banned. A queued one may still play.
+      if (started.current === loaded.current) started.current = null;
+      loaded.current = null;
+    }
     const run = loaded.current;
+    const current = sourceOf(run);
+    const last = started.current === run;
     setState((s) => ({
       ...s,
-      current: run?.source ?? null,
+      source: last ? current : s.source,
+      current,
       // While the source waits for more songs, the last one stays.
       track: e.current ?? (e.waiting || run?.asking ? s.track : null),
       queued: e.queued,
       upcoming: e.following.slice(0, SHOWN),
       more: !!run && (run.list?.more ?? true),
+      similar: run?.list ? similarTo(run).name : null,
+      nothingSimilar: e.dry,
       playing: e.playing,
       list: !!run?.list,
       shuffled: e.shuffled,
@@ -251,13 +296,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!s.changed || s.ended || !engineRef.current) return;
     s.changed = false;
     const run = loaded.current;
-    const { source, order, at, detour, queued, position, over } = engineRef.current.state;
-    if (!source.length && !detour) {
+    const { source, order, similar = [], at, detour, queued, position, over } = engineRef.current.state;
+    if (!source.length && !similar.length && !detour) {
       saveQueue(userId, null);
       return;
     }
     const slim = (song: PlayerSong) => savedSong({ ...song, liked: latestLikes.current[song.id] ?? song.liked });
     const slimFrom = (song: PlayerSong) => ({ ...slim(song), from: song.from });
+    // The place of a similar song is kept with it.
+    const beyond = at - source.length;
+    const apart = beyond >= 0 && !detour;
     const places = order && new Map(order.map((song, i) => [song, i]));
     saveQueue(
       userId,
@@ -268,13 +316,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         rest: run?.list?.rest(),
         songs: source.map(slim),
         order: places ? source.map((song) => places.get(song)!) : undefined,
-        at,
+        at: Math.min(at, source.length - 1),
         detour: detour && slimFrom(detour),
         queued: queued.map(slimFrom),
-        position,
+        position: apart ? 0 : position,
         over: over || undefined,
-        counted: counted.current,
+        counted: !apart && counted.current,
         repeat: repeat.current,
+        similar: similar.length ? { songs: similar.map(slim), at: Math.max(-1, beyond), position: apart ? position : 0, counted: apart && counted.current } : undefined,
+        heard: run?.list && heard.current,
       },
       (song) => (song.key === undefined ? undefined : run?.list?.rest(song.key)),
     );
@@ -297,26 +347,30 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     started.current = loaded.current = run;
     const songs = source ? songsFrom(saved.songs, source) : [];
-    const { order } = saved;
+    const { order, similar } = saved;
+    const beyond = similar && similar.at >= 0 ? similar : null;
+    /** The song that plays: a similar one, unless the user had queued another. */
+    const playing = beyond && !saved.detour ? beyond : saved;
     const shown = {
       source: songs,
       order: order ? songs.map((song, i) => [order[i], song] as const).sort(([a], [b]) => a - b).map(([, song]) => song) : null,
-      at: saved.at,
+      similar: run?.list && similar && songsFrom(similar.songs, similarTo(run)),
+      at: beyond ? songs.length + beyond.at : saved.at,
       detour: saved.detour && queuedSong(saved.detour, saved.detour.from),
       queued: saved.queued.map((s) => queuedSong(s, s.from)),
-      position: saved.position,
+      position: playing.position,
       over: saved.over,
       list: !run || run.list ? { more: !!run?.list?.more } : null,
     };
     repeat.current = saved.repeat;
-    e.setRepeat(saved.repeat);
     e.restore(shown);
-    counted.current = saved.counted;
-    setState((s) => ({ ...s, source }));
+    e.setRepeat(saved.repeat);
+    counted.current = playing.counted;
+    heard.current = saved.heard ?? [];
     // Nothing has changed: another tab may be playing on.
     clearTimeout(saving.current.timer);
     saving.current = { changed: false, ended: false };
-    void dropGone(new Set([...songs, ...shown.queued, ...(shown.detour ? [shown.detour] : [])]), e.current);
+    void dropGone(new Set([...songs, ...(shown.similar ?? []), ...shown.queued, ...(shown.detour ? [shown.detour] : [])]), e.current);
   }
 
   /** Takes out what was deleted or banned since the queue was stored. Other songs that are gone are passed over when it is their turn. */
@@ -334,6 +388,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // One that was banned before was picked all the same.
       for (const { id } of songs) if (bans.current.get(id) !== false) e.remove(id, (t) => kept.has(t) && !t.banned);
     }
+  }
+
+  /** Finds songs to go on with after a list. The engine asks once, and drops an answer that comes too late. */
+  async function findSimilar(answer: (songs: PlayerSong[] | null) => void) {
+    const run = loaded.current;
+    const e = engineRef.current;
+    const allowed = (id: string | null) => id && !bans.current.get(id);
+    const last = heard.current.filter(allowed);
+    // Every song was skipped: the last one says at least what the user had chosen.
+    if (!last.length && allowed(sounded.current)) last.push(sounded.current!);
+    if (!run?.list || !e || !last.length) return answer([]); // no song made a sound
+    const body = { track_ids: last, exclude_track_ids: leftOut(e.queued, e.tracks, run.list.ids) };
+    const found = await call(api.POST('/api/similar-songs', { body })).catch(() => null);
+    answer(found && songsFrom(found.songs.filter((s) => allowed(s.id)), similarTo(run)));
   }
 
   async function loadMore() {
@@ -372,7 +440,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     engine?.setVolume(settings.volume);
     engine?.setCrossfade(settings.crossfade);
-  }, [engine, settings.volume, settings.crossfade]);
+    engine?.setPlayOn(settings.playOn);
+  }, [engine, settings.volume, settings.crossfade, settings.playOn]);
 
   useEffect(() => () => engine?.dispose(), [engine]);
 
@@ -419,6 +488,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const play = useCallback(
     async (run: Run, songs: () => Promise<{ songs: readonly Song[]; index: number }>, empty: string, shuffle?: boolean) => {
       if (!engine) return;
+      starting.current = null;
       started.current = run;
       setState((s) => ({ ...s, source: run.source, loading: true, error: null }));
       let message = empty;
@@ -429,13 +499,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (started.current !== run) return;
       if (found?.songs.length) {
         loaded.current = run;
+        heard.current = [];
+        sounded.current = null;
         setState((s) => ({ ...s, loading: false }));
         engine.load(songsFrom(found.songs, run.source), found.index, true, run.list ? { more: run.list.more, shuffled: shuffle } : null);
         return;
       }
       // What was playing goes on, so that is what the player shows. It can be a queued song alone.
       if (engine.current || engine.waiting) started.current = loaded.current;
-      const source = started.current?.source ?? null;
+      const source = sourceOf(started.current);
       setState((s) => ({ ...s, source, loading: false, error: { href: run.source.href, message } }));
     },
     [engine],
@@ -443,6 +515,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const playStation = useCallback(
     async (station: Pick<Station, 'id' | 'name'>, shown?: QueueTrack[]) => {
+      starting.current = null;
       const source = stationSource(station);
       if (started.current?.source.href === source.href && engine?.current) {
         engine.play();
@@ -476,6 +549,52 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [play],
   );
 
+  const startStation = useCallback(
+    async (song: Pick<Track, 'id'>) => {
+      if (!engine || starting.current?.song === song.id) return; // pressed twice
+      const start = { song: song.id };
+      starting.current = start;
+      setState((s) => ({ ...s, starting: song.id }));
+      const slow = setTimeout(() => showMessage('Starting the station…'), SLOW_MS);
+      const replaced = () => starting.current !== start || saving.current.ended;
+      try {
+        const station = await saveStation({ body: { song_id: song.id } });
+        if (replaced()) return;
+        const source = stationSource(station);
+        if (loaded.current?.source.href === source.href && engine.current) {
+          showMessage(`The station ${quoted(station.name)} plays already`);
+          await playStation(station);
+          return;
+        }
+        const queue = await fetchQueue(station.id);
+        if (replaced()) return;
+        qc.removeQueries({ queryKey: keys.queue(station.id) }); // used up, as in playStation
+        const run: Run = { source, asking: false, start: () => void playStation(station) };
+        const { current } = engine;
+        if (current && (current.id === song.id || current.id === station.song?.id)) {
+          // It opens its station anyway. What it was started from stays as it is, so it is one listen.
+          started.current = loaded.current = run;
+          setState((s) => ({ ...s, loading: false, error: null }));
+          engine.continueWith(songsFrom(queue.filter((t) => t.id !== current.id && t.id !== station.song?.id), source));
+          showMessage(`Started the station ${quoted(station.name)}. This song plays on.`);
+        } else if (queue.length) {
+          await play(run, async () => ({ songs: queue, index: 0 }), '');
+          showMessage(`Started the station ${quoted(station.name)}`);
+        } else {
+          showMessage(`The station ${quoted(station.name)} has nothing to play: you banned or hid all of its songs`);
+        }
+      } catch (e) {
+        // The server says why a song cannot have a station.
+        if (!replaced()) showMessage(e instanceof ApiError && [400, 409].includes(e.status) ? e.message : 'Could not start the station. Try again.');
+      } finally {
+        clearTimeout(slow);
+        if (starting.current === start) starting.current = null;
+        if (!starting.current) setState((s) => ({ ...s, starting: null }));
+      }
+    },
+    [engine, qc, saveStation, play, playStation],
+  );
+
   const like = useCallback(
     (track: Track) => {
       const remove = likes[track.id] ?? !!track.liked;
@@ -494,15 +613,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       bans.current.set(track.id, true);
       feedback.mutate({ id: track.id, feedback: 'ban' }, { onError: () => bans.current.delete(track.id) });
       engine?.remove(track.id);
-      if (engine && !engine.tracks.length && loaded.current?.list && !engine.waiting) {
-        // It was the only song of the list. A queued one may still play.
-        if (started.current === loaded.current) {
-          started.current = null;
-          setState((s) => ({ ...s, source: null }));
-        }
-        loaded.current = null;
-        sync();
-      }
     },
     [engine, feedback],
   );
@@ -599,6 +709,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       station,
       playStation,
       playList,
+      startStation,
       toggle: () => (engine?.current || engine?.waiting ? engine.toggle() : started.current?.start()),
       over: () => !!engine?.over,
       next: () => engine?.next(),
@@ -627,7 +738,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       expanded,
       setExpanded,
     }),
-    [state, station, playStation, playList, engine, enqueue, setShuffle, nextRepeat, like, ban, allow, hide, likes, expanded],
+    [state, station, playStation, playList, startStation, engine, enqueue, setShuffle, nextRepeat, like, ban, allow, hide, likes, expanded],
   );
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;

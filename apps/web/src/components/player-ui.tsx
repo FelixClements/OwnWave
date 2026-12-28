@@ -1,17 +1,17 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
-import { Ban, EyeOff, ChevronDown, Heart, ListMusic, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { Ban, EyeOff, ChevronDown, Heart, ListMusic, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { formatDuration } from '@/lib/format';
 import { QUALITY_LABELS, streamQuality, updateSettings, useSettings } from '@/lib/settings';
 import { rgb } from '@/lib/color';
 import { coverUrl, usePlaybackTime, usePlayer } from '@/player/PlayerProvider';
 import type { Repeat as RepeatMode } from '@/player/engine';
 import type { Source } from '@/player/source';
-import { ArtistLinks, ReleaseLink, useArtColor } from './media';
+import { ArtistLinks, ReleaseLink, SimilarMark, useArtColor } from './media';
 import { MenuButton, useSongMenu } from './song-menu';
 import { UpNext } from './up-next';
-import { Art, IconButton, PauseGlyph, PlayGlyph } from './ui';
+import { Art, Button, IconButton, PauseGlyph, PlayGlyph } from './ui';
 
 /** A range input styled as a thin bar that fills with the accent colour. */
 export function Slider({ value, max, onChange, label, className, step = 'any' }: { value: number; max: number; onChange: (v: number) => void; label: string; className?: string; step?: number | 'any' }) {
@@ -129,13 +129,33 @@ function SongMenuButton() {
   return <MenuButton title={track.title} onOpen={(anchor) => showMenu({ title: track.title, song: track, from: track.from }, anchor)} />;
 }
 
+/**
+ * Starts a station from the playing song, which plays on. It stays where it is
+ * and can be pressed again, so the focus is not lost.
+ */
+function StationButton() {
+  const { track, starting, startStation } = usePlayer();
+  if (!track) return null;
+  const label = track.from.type === 'similar' ? 'Make it a station' : 'Start station';
+  return (
+    <Button size="sm" aria-label={`${label}: ${track.title}`} title="Plays this song, then songs that sound like it" aria-busy={starting === track.id} onClick={() => void startStation(track)}>
+      <Radio className={clsx('h-4 w-4', starting === track.id && 'animate-pulse')} aria-hidden /> {label}
+    </Button>
+  );
+}
+
 /** Bottom bar: desktop player, or a mini player on phones. */
 export function PlayerBar() {
   const p = usePlayer();
   const s = useSettings();
   const t = p.track;
+  const similar = t?.from.type === 'similar';
   return (
     <>
+      {/* The list has ended, and something else plays. */}
+      <p aria-live="polite" className="sr-only">
+        {p.source?.type === 'similar' && `The list has ended. Now playing songs: ${p.source.name}`}
+      </p>
       {/* desktop */}
       <div className="hidden h-[76px] grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] items-center gap-4 px-2 md:grid" aria-label="Player">
         <div className="flex min-w-0 items-center gap-3">
@@ -163,7 +183,7 @@ export function PlayerBar() {
         </div>
         <div className="flex items-center justify-end gap-2">
           {p.source && (
-            <Link to={p.source.href} className="hidden max-w-[10rem] truncate text-[12px] text-muted hover:text-ink lg:block">
+            <Link to={p.source.href} title={p.source.name} className="hidden max-w-[10rem] truncate text-[12px] text-muted hover:text-ink lg:block">
               {p.source.name}
             </Link>
           )}
@@ -187,8 +207,11 @@ export function PlayerBar() {
               <Art src={coverUrl(t.id)} name={t.album || t.title} className="h-10 w-10" />
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold">{t.title}</div>
-                <div className="truncate text-[12px] text-muted [&>a]:pointer-events-auto">
-                  <ArtistLinks artists={t.artists} text={t.artist} />
+                <div className="flex items-center gap-1 text-[12px] text-muted">
+                  {similar && <SimilarMark />}
+                  <span className="truncate [&>a]:pointer-events-auto">
+                    <ArtistLinks artists={t.artists} text={t.artist} />
+                  </span>
                 </div>
               </div>
             </div>
@@ -222,6 +245,7 @@ const PLAYING_FROM: Record<Source['type'], string> = {
   liked: 'Playing from your library',
   library: 'Playing from your library',
   search: 'Playing from search',
+  similar: 'Playing similar songs',
 };
 
 /** Full-screen now playing with the up-next queue. */
@@ -257,7 +281,7 @@ export function NowPlaying() {
           {from && (
             <>
               <div className="text-[11px] uppercase tracking-widest text-ink/70">{t.queued ? 'You queued this from' : PLAYING_FROM[from.type]}</div>
-              <Link to={from.href} onClick={() => p.setExpanded(false)} className="block truncate text-sm font-bold hover:underline">
+              <Link to={from.href} title={from.name} onClick={() => p.setExpanded(false)} className="block truncate text-sm font-bold hover:underline">
                 {from.name}
               </Link>
             </>
@@ -297,6 +321,9 @@ export function NowPlaying() {
           </div>
           <div className="mt-4">
             <Controls big />
+          </div>
+          <div className="mt-5 flex justify-center">
+            <StationButton />
           </div>
         </div>
         <UpNext />

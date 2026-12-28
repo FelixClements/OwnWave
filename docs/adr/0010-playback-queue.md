@@ -1,6 +1,7 @@
 # 0010: The playback queue has a source: a station or a list
 
-Status: accepted, 2026-12-27. Built in the web player (issues #180 and #181) and, by the same rules, in the Android app (issues #183 and #184).
+Status: accepted, 2026-12-27. Built in the web player (issues #180 and #181) and, by the same rules, in the Android app (issues #183 and #184). Similar songs after a list, 2026-12-28:
+built in the web player (issue #193), the Android app follows.
 
 ## Context
 
@@ -20,13 +21,14 @@ and an end.
 2. **Songs you queue yourself** play before the source goes on. "Add to queue"
    puts a song after the ones queued before, "Play next" puts it first.
 3. **Starting another source keeps the songs you queued.** "Clear" removes them.
-4. **A station refills itself and never ends. A list ends after its last song.**
+4. **A station refills itself and never ends. A list ends after its last song**,
+   and similar songs can follow it (rules 22 to 32).
 5. **A station keeps its own order**, so shuffle and "repeat all" are for lists
    only. "Repeat one" works for both.
 6. **Taking a song out of the queue is not a ban, a hide or a skip.**
 7. **Each device has its own queue.** Nothing is shared between devices.
-8. **After its last song a list goes back to its first song and waits there,
-   paused.** Play starts the list again. A shuffled list goes back to the first
+8. **When nothing follows a list, it goes back to its first song after the last
+   one and waits there, paused.** Play starts the list again. A shuffled list goes back to the first
    song of its shuffled order, a search result to itself.
    That is for the play button of the player. **Play on a page starts what the
    page shows now**, because the list may have more songs than when it was
@@ -69,13 +71,80 @@ and an end.
 20. **After a reload the player is as it was, paused.** That is kept on the
     device for each user, and removed when the user signs out. Songs that were
     deleted or banned since are left out.
-21. **A player that stops by itself says so**, on whatever page the user is.
+21. **A player that stops by itself says so**, on whatever page the user is. A
+    list that is over is no such case.
+
+### Similar songs after a list
+
+22. **When a list or a single song ends, songs that sound like it follow.** One
+    setting switches that off. It is on by default and kept on the device, like
+    the other settings of the player, because each device has its own queue
+    (rule 7). It is in the settings, and next to the similar songs in Up next.
+23. **They come after everything the user chose**: first the queued songs, then
+    the list, then similar songs. Songs that were only queued, in an empty
+    player, have no list, and nothing follows them.
+24. **They are not part of the list.** Shuffle and "repeat all" leave them alone.
+    What plays then is called "Similar to" and the name of the list, or the
+    title of a song that was found by search. It links to the page of the list.
+    **Play on that page starts the list**, as when something else plays. The
+    play button of the player goes on with the similar song. Previous goes from
+    the first similar song back to the last song of the list, and Next on again.
+25. **With repeat on nothing follows and nothing is asked for.** Repeat can
+    change at any time. "Repeat all" switched on while similar songs play starts
+    the list again after the current song, without the queued songs and the
+    similar ones. "Repeat one" repeats the similar song, and Next goes on with
+    similar songs. On the last song of a list with "repeat one", Next ends the
+    list.
+26. **They are asked for once the last song of the list counts as played**
+    (after 30 seconds, or half of it) and no queued song waits. A list that
+    nobody hears to its end costs no request, and the next song can be loaded
+    and faded in. If the song ends before that, because the user pressed Next,
+    they are asked for then. While they play, more are asked for when 2 are
+    left.
+27. **They go by the last 5 songs that counted as played** since the list was
+    started, queued and similar ones too. If none did, by the last song that
+    made a sound. If none made a sound, nothing follows.
+28. **Left out are all songs of the list**, also those that were not played or are
+    banned, the queued songs, and the similar songs so far. The server takes
+    11,000. If there are more, those that are to come and those that played last
+    count. The server itself leaves out bans and what was heard in the last day.
+29. **An answer that is no longer wanted changes nothing** (rule 12). That is so
+    when something else was started, the list started again, the setting was
+    switched off, or the user signed out. Songs that were queued or banned
+    meanwhile are taken out of it.
+30. **When there is no answer, the list ends as in rule 8.** At the end the player
+    waits for an answer for at most 10 seconds. After an error it asks once more
+    at the end, and not again, so a list costs at most 2 requests. "No songs" is
+    an answer, and is not asked again. While similar songs play and 2 or fewer
+    are left, each song asks once, because each is a new song to go by. The next
+    list that ends asks as if nothing had happened.
+    The end of a list is silent, whatever the reason. **Once similar songs have
+    played, the player says why it stops** (rule 21): the music went on by
+    itself, so the user does not expect it to end.
+31. **Switching the setting off takes away the similar songs that are to come.**
+    One that plays is the last, and then the list ends as in rule 8. Switching it
+    on asks for new ones.
+32. **They are listens of their own type**, `similar`, without an id, and no plays
+    of a station. The songs of the list keep theirs.
+
+### A station from a song
+
+33. **Start station makes the station of a song, or takes the one there is, and
+    plays it** ([ADR 0013](0013-stations-from-a-song.md)). It is in the menu of
+    every song and in Now Playing. While similar songs play it is called "Make
+    it a station" there.
+34. **A song that plays already plays on without a break** and is the first of
+    its station. Its listen stays that of the source it was started from. A
+    paused song goes on from its place. Queued songs stay (rule 3).
+35. **What played goes on until the station can start**, and when it cannot. The
+    server says why a song has no station, and the player shows that text as it
+    is. If something else is started meanwhile, that plays (rule 12), and the
+    station is made all the same.
 
 ## Considered options
 
 - **Stop at the end and keep the last song.** Play would then replay one song,
   or do nothing.
-- **Go on with similar songs.** Wanted, and comes with issue #193.
 - **Start the list again by itself.** That is "repeat all", which the user
   should choose.
 - **Shuffle only what is loaded.** Fast, but shuffling 2000 liked songs would
@@ -90,6 +159,17 @@ and an end.
   and a refill each have to know which songs are not theirs.
 - **Move and take out the songs of the source too.** A station would refill what
   was taken out, and a list would no longer be what its page shows.
+- **Ask for similar songs when a list starts.** Up next would show them earlier,
+  but most lists are not heard to their end, and they would go by a song that
+  may not have been played.
+- **Play a station after the list.** It would be on the station lists without the
+  user having made it, and goes by one song only.
+- **Shuffle the similar songs too.** They come in an order that keeps artists
+  apart, and shuffle is about the list.
+- **Say so when no similar songs were found.** The user asked for nothing, and a
+  list that ends is not a fault. Up next says it to those who look.
+- **Keep the setting with the user, on the server.** A phone in a car and a
+  computer at work do not want the same, and the API would need a place for it.
 - **Keep the queue on the server**, so that devices share it. More to build and
   to keep in step, and nobody has asked for it.
 
@@ -133,6 +213,29 @@ and an end.
 - **After a reload** nothing is streamed or counted until Play. The current song
   and the bans are checked at once, other songs that are gone are passed over.
 - **The song menu** is one component for every row. A new entry goes in one place.
+- **Similar songs** stand behind the list in the engine's line of songs, with
+  their number kept apart. So preloading, crossfade, going back and songs that
+  cannot be played work as in a list, and the limit of 3 in a row counts for
+  both.
+- **The setting** is in the browser's storage with the others (`playOn` in
+  `ownwave.settings`), for all users of that browser.
+- **Stored with the queue** are the similar songs, at most 100 of them before the
+  current one, and the songs they go by. They are in a field of their own. An
+  older version, such as a tab that was not loaded again, does not know it and
+  shows the list at its last song. If a similar song was put in the queue, that
+  version starts with an empty player, as it does with other kinds of lists it
+  does not know.
+- **A list of more than 2000 songs** is not stored whole. After a reload the songs
+  that were cut off can come back as similar ones, unless the server leaves them
+  out.
+- **When the end is reached and the answer is not here**, the last song stays on
+  the screen, as while a list waits for its next page. In a tab in the background
+  the wait can take a little longer than 10 seconds, because browsers slow down
+  timers there.
+- **Start station** says "Starting the station…" after 0.7 seconds. The same song
+  pressed again meanwhile does nothing. The button in Now Playing stays where it
+  is and keeps the focus.
+- **A screen reader** hears when the similar songs begin.
 
 ## How the Android app does it
 
@@ -211,6 +314,10 @@ a screen and can be killed at any time.
 
 - Starting something else always replaces the source. There is no way back to
   where the old one was.
+- Music no longer stops by itself at the end of a list. Who wants that switches
+  the setting off once on each device.
+- An older app that finds a saved source of the type `similar` has nothing to
+  resume. The server takes that type since issue #192.
 - Shuffling a very long list takes a moment before the first song.
 - Songs that are added to a list while it plays are only heard if they come
   after the part that is loaded.
