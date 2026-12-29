@@ -69,6 +69,13 @@ class SettingsStore(private val dataStore: DataStore<Preferences>, scope: Corout
         dataStore.edit { it[DOWNLOAD_QUALITY] = quality.value }
     }
 
+    /** The user saves data: only what is downloaded is played and shown. Null until it was read, and until then nothing is asked for. */
+    val onlyDownloads: StateFlow<Boolean?> = dataStore.data.map { it[ONLY_DOWNLOADS] ?: false }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    suspend fun setOnlyDownloads(on: Boolean) {
+        dataStore.edit { it[ONLY_DOWNLOADS] = on }
+    }
+
     /** Whether the app has asked to show notifications of downloads. It asks once. Null until it was read. */
     val askedToNotify: StateFlow<Boolean?> = dataStore.data.map { it[ASKED_TO_NOTIFY] ?: false }.stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -98,7 +105,7 @@ class SettingsStore(private val dataStore: DataStore<Preferences>, scope: Corout
         val PLAY_ON = booleanPreferencesKey("play_on")
         val DOWNLOAD_WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
         val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
-
+        val ONLY_DOWNLOADS = booleanPreferencesKey("only_downloads")
         val ASKED_TO_NOTIFY = booleanPreferencesKey("asked_to_notify")
 
         /** The tabs of the Library that are sorted by name. */

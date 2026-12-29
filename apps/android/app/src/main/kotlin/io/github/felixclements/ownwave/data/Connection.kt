@@ -12,8 +12,10 @@ import kotlinx.coroutines.flow.StateFlow
  * it. It is another one after a change of Wi-Fi or VPN. That a server can be reached there is not said.
  */
 fun Context.currentNetwork(): StateFlow<Long?> {
-    val current = MutableStateFlow<Long?>(null)
-    getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
+    val manager = getSystemService(ConnectivityManager::class.java)
+    // The callback comes a moment later. Until then the app would seem to be offline.
+    val current = MutableStateFlow(manager.activeNetwork?.networkHandle)
+    manager.registerDefaultNetworkCallback(
         object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 current.value = network.networkHandle

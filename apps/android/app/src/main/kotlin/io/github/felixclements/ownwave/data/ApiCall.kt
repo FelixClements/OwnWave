@@ -1,6 +1,7 @@
 package io.github.felixclements.ownwave.data
 
 import io.github.felixclements.ownwave.api.infrastructure.Serializer
+import io.github.felixclements.ownwave.reach.NotAsked
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,7 +23,7 @@ suspend fun <T> apiCall(request: suspend () -> Response<T>): Result<T?> = try {
         Result.failure(ApiException(errorMessage(response), response.code()))
     }
 } catch (e: IOException) {
-    Result.failure(ApiException(e.message ?: "Could not reach the server."))
+    Result.failure(e.toTell())
 } catch (e: SerializationException) {
     Result.failure(ApiException("The server sent something unexpected."))
 } catch (e: IllegalArgumentException) {
@@ -33,6 +34,9 @@ suspend fun <T> apiCall(request: suspend () -> Response<T>): Result<T?> = try {
 /** Like [apiCall], but a missing body is an error. */
 suspend fun <T : Any> apiBody(request: suspend () -> Response<T>): Result<T> =
     apiCall(request).mapCatching { it ?: throw ApiException("The server sent an empty answer.") }
+
+/** What Java says is for nobody who listens to music, and has the address of the server in it. */
+internal fun IOException.toTell(): ApiException = this as? ApiException ?: ApiException(if (this is NotAsked) why.text else "The server did not answer. Try again.")
 
 private fun errorMessage(response: Response<*>): String {
     val body = response.errorBody()

@@ -66,4 +66,13 @@ class SettingsStoreTest {
             assertEquals(LibrarySort.ADDED, it.sorts.filterNotNull().first { s -> s.of(LibraryTab.Releases) == LibrarySort.ADDED }.of(LibraryTab.Releases))
         }
     }
+
+    @Test fun `only downloads is off until the user switches it on, also after the app was ended`() = runBlocking {
+        val file = File(folder.root, "settings.preferences_pb")
+        app(file) {
+            assertEquals(false, it.onlyDownloads.filterNotNull().first())
+            it.setOnlyDownloads(true)
+        }
+        app(file) { assertEquals(true, it.onlyDownloads.filterNotNull().first()) }
+    }
 }

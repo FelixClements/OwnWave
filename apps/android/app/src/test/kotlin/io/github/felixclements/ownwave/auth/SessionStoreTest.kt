@@ -126,4 +126,80 @@ class SessionStoreTest {
         assertEquals(SessionState.SignedOut, store(file).state.value)
         assertNull(file.data.first { it[token] == null }[token])
     }
+
+    @Test fun `a session that the server ended keeps the user and what they have, without the token, also after a restart`() = runTest {
+        val file = file()
+        val store = store(file)
+        store.save(anna)
+        belongings += "anna"
+        store.expire(anna)
+        assertEquals(true, store.isExpired.value)
+        assertEquals(anna, store.current)
+        assertNull(file.data.first { it[token] == null }[token])
+        val again = store(file)
+        assertEquals("anna" to "", again.current?.userId to again.current?.token)
+        assertEquals(true, again.isExpired.value)
+        assertEquals(listOf("anna"), belongings)
+        // An answer that comes late, for one that is over already.
+        store.expire(ben)
+        assertEquals(anna, store.current)
+    }
+
+    @Test fun `signing in again as the same user changes nothing but the token`() = runTest {
+        val file = file()
+        val store = store(file)
+        store.save(anna)
+        belongings += "anna"
+        store.expire(anna)
+        val seen = mutableListOf<SessionState>()
+        backgroundScope.launch { store.state.collect { seen += it } }
+        runCurrent()
+        val renewed = session("anna", "second")
+        store.save(renewed)
+        runCurrent()
+        assertEquals(listOf(SessionState.SignedIn(anna), SessionState.SignedIn(renewed)), seen)
+        assertEquals(false, store.isExpired.value)
+        assertEquals(listOf("anna"), belongings)
+        // A 401 to a request with the token before.
+        store.expire(anna)
+        assertEquals(false, store.isExpired.value)
+        assertEquals(renewed, store(file).current)
+    }
+
+    @Test fun `somebody else who signs in then finds nothing`() = runTest {
+        val file = file()
+        val store = store(file)
+        store.save(anna)
+        belongings += "anna"
+        store.expire(anna)
+        val seen = mutableListOf<SessionState>()
+        backgroundScope.launch { store.state.collect { seen += it } }
+        runCurrent()
+        file.gate = CompletableDeferred()
+        val signIn = launch { store.save(ben) }
+        runCurrent()
+        assertEquals(SessionState.SignedOut, seen.last())
+        assertEquals(emptyList<String>(), belongings)
+        file.gate!!.complete(Unit)
+        file.gate = null
+        signIn.join()
+        assertEquals(ben, store.current)
+        assertEquals(false, store.isExpired.value)
+        assertEquals(ben, store(file).current)
+    }
+
+    @Test fun `signing out by hand works after the server ended the session`() = runTest {
+        val file = file()
+        store(file).save(anna)
+        val first = store(file)
+        first.expire(anna)
+        file.data.first { it[token] == null }
+        val store = store(file)
+        belongings += "anna"
+        store.clear(store.current!!)
+        assertEquals(SessionState.SignedOut, store.state.value)
+        assertEquals(false, store.isExpired.value)
+        assertEquals(emptyList<String>(), belongings)
+        assertEquals(SessionState.SignedOut, store(file).state.value)
+    }
 }

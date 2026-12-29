@@ -15,6 +15,7 @@ import org.junit.Test
 class AccountRepositoryTest {
     private val server = MockWebServer()
     private var session: Session? = null
+    private var isExpired = false
     private val unauthorized = mutableListOf<Session>()
     private lateinit var repo: AccountRepository
 
@@ -24,7 +25,7 @@ class AccountRepositoryTest {
         val client = OkHttpClient.Builder()
             .followRedirects(false)
             .followSslRedirects(false)
-            .addInterceptor(AuthInterceptor({ session }) { unauthorized += it })
+            .addInterceptor(AuthInterceptor({ session }, { isExpired }) { unauthorized += it })
             .build()
         repo = AccountRepository(ApiFactory(client), allowHttp = true)
     }
@@ -95,5 +96,19 @@ class AccountRepositoryTest {
         val request = server.takeRequest()
         assertEquals("Bearer tok-9", request.headers["Authorization"])
         assertEquals(listOf(s), unauthorized)
+    }
+
+    @Test fun `the token of an ended session is not sent again, and signing in works without it`() = runTest {
+        val s = Session(server.url("/"), "tok-9", "u1", "felix", false)
+        session = s
+        isExpired = true
+        repo.logout(s)
+        assertEquals(0, server.requestCount)
+        assertEquals(emptyList<Session>(), unauthorized)
+        // A wrong password is not the end of a session.
+        enqueue(401, "invalid credentials", "text/plain")
+        assertEquals(LoginResult.BadCredentials, repo.login(base(), "felix", "bad", "Pixel"))
+        assertNull(server.takeRequest().headers["Authorization"])
+        assertEquals(emptyList<Session>(), unauthorized)
     }
 }

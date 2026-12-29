@@ -68,7 +68,7 @@ class StationRepository(private val apis: ApiFactory) {
             Result.failure(IOException("HTTP ${response.code()}"))
         }
     } catch (e: IOException) {
-        Result.failure(e)
+        Result.failure(e.toTell())
     } catch (e: kotlinx.serialization.SerializationException) {
         Result.failure(e)
     }
