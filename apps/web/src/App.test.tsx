@@ -66,7 +66,7 @@ describe('App', () => {
         return { user: admin };
       },
       'GET /api/stations': () => ({ stations: [] }),
-      'GET /api/browse': () => ({ id: 'recent', title: '', items: [] }),
+      'GET /api/home': () => ({ new_user: true, sections: [] }),
       'GET /api/admin/station-suggestions': () => ({ suggestions: [], min_tracks: 25 }),
       'GET /api/playlists': () => ({ playlists: [] }),
       'GET /api/genres': () => genres,
@@ -76,7 +76,7 @@ describe('App', () => {
     await user.type(await screen.findByLabelText('Username'), 'felix');
     await user.type(screen.getByLabelText('Password'), 'secret-password');
     await user.click(screen.getByRole('button', { name: 'Log in' }));
-    expect(await screen.findByText('No stations yet')).toBeInTheDocument();
+    expect(await screen.findByText('No stations to show')).toBeInTheDocument();
     expect(calls.find((c) => c.path === '/api/login')?.body).toEqual({ username: 'felix', password: 'secret-password' });
   });
 

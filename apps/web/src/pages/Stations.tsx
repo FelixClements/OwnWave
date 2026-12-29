@@ -1,15 +1,18 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Plus, Radio } from 'lucide-react';
 import { useStations } from '@/lib/queries';
 import { CardGrid, StationCard } from '@/components/media';
 import { StationEditor } from '@/components/StationEditor';
 import { Button, Empty, Spinner, Tabs } from '@/components/ui';
 
-type Filter = 'all' | 'genre' | 'style' | 'shared' | 'mine';
+const FILTERS = ['all', 'genre', 'style', 'shared', 'mine'] as const;
+type Filter = (typeof FILTERS)[number];
 
 export function StationsPage() {
   const { data, isLoading } = useStations();
-  const [filter, setFilter] = useState<Filter>('all');
+  const [params, setParams] = useSearchParams();
+  const filter = FILTERS.find((f) => f === params.get('show')) ?? 'all';
   const [creating, setCreating] = useState(false);
   if (isLoading) return <Spinner />;
   const all = data ?? [];
@@ -33,7 +36,7 @@ export function StationsPage() {
         <Tabs
           label="Filter stations"
           value={filter}
-          onChange={setFilter}
+          onChange={(show) => setParams(show === 'all' ? {} : { show }, { replace: true })}
           tabs={[
             { id: 'all', label: 'All', count: all.length },
             { id: 'genre', label: 'Genres', count: all.filter(matches.genre).length },

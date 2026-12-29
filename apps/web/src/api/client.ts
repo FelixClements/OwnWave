@@ -11,6 +11,9 @@ export class ApiError extends Error {
   }
 }
 
+/** What went wrong, to tell the user. Without an answer the browser only has a message of its own. */
+export const reasonOf = (e: unknown) => (e instanceof ApiError ? e.message : 'The server cannot be reached.');
+
 /** Called on 401 so the app can drop back to the login page. */
 let onUnauthorized: () => void = () => {};
 export function setUnauthorizedHandler(fn: () => void) {

@@ -71,7 +71,7 @@ The first page of the web player and the Android app, for one user. The server d
 _Avoid_: dashboard, feed, start page
 
 **Section**:
-A row of cards on Home with a type and a title, such as Made for you. One without anything to show is left out.
+A group of cards on Home with a type and a title, such as Made for you. One without anything to show is left out.
 _Avoid_: shelf, carousel, row
 
 **Jump back in**:

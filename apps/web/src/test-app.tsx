@@ -75,11 +75,17 @@ export const genres = {
   ],
 };
 
-export const signedIn = (extra: Record<string, Handler> = {}) =>
-  fakeApi({
+export const signedIn = (extra: Record<string, Handler> = {}) => {
+  const listed = extra['GET /api/stations'] ?? (() => ({ stations: [station] }));
+  return fakeApi({
     'GET /api/setup/status': () => ({ setup_completed: true, has_users: true }),
     'GET /api/me': () => admin,
-    'GET /api/stations': () => ({ stations: [station] }),
+    // All stations are on Home, unless a test says what is.
+    'GET /api/home': async (body, url) => {
+      const { stations } = (await listed(body, url)) as { stations: Station[] };
+      return { new_user: false, sections: [{ type: 'your_stations', title: 'Your stations', items: stations.map((s) => ({ type: 'station', id: s.id, title: s.name, station: s })) }] };
+    },
+    'GET /api/stations': listed,
     'GET /api/playlists': () => ({ playlists: [playlist] }),
     'GET /api/personal-playlists': () => ({ playlists: [] }),
     'GET /api/genres': () => genres,
@@ -87,6 +93,7 @@ export const signedIn = (extra: Record<string, Handler> = {}) =>
     'GET /api/admin/station-suggestions': () => ({ suggestions: [], min_tracks: 25 }),
     ...extra,
   });
+};
 
 /** An audio element whose sound the tests turn on. */
 export class TestAudio extends EventTarget {

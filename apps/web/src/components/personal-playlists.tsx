@@ -6,7 +6,7 @@ import type { PersonalPlaylist, Station, Track } from '@/api/types';
 import { plural, quoted } from '@/lib/format';
 import { hideMessage, showMessage } from '@/lib/message';
 import { ChangeError, PlaylistChanges, type AddResult, type PlaylistSong } from '@/lib/playlist-changes';
-import { createPersonalPlaylist, keys, playlistRequests, useInvalidateStations, usePersonalPlaylists } from '@/lib/queries';
+import { createPersonalPlaylist, dropFromHome, keys, playlistRequests, refreshHome, useInvalidateStations, usePersonalPlaylists } from '@/lib/queries';
 import { searchable, textFilter } from '@/lib/names';
 import { personalPlaylistCover } from './media';
 import { Art, Button, Empty, ErrorText, Input, Modal, Spinner } from './ui';
@@ -98,9 +98,18 @@ export function PersonalPlaylistsProvider({ children }: { children: ReactNode })
     (id: string, now: PersonalPlaylist | null) => {
       const before = qc.getQueryData<PersonalPlaylist[]>(keys.personalPlaylists);
       const old = before?.find((p) => p.id === id);
-      if (old?.name !== now?.name) void qc.invalidateQueries({ queryKey: ['search'] });
+      if (old?.name !== now?.name) {
+        void qc.invalidateQueries({ queryKey: ['search'] });
+        refreshHome(qc);
+      } else {
+        void qc.invalidateQueries({ queryKey: keys.home });
+      }
       const station = qc.getQueryData<Station[]>(keys.stations)?.find((s) => s.personal_playlist?.id === id);
-      if (!now) qc.setQueryData<Station[]>(keys.stations, (list) => list?.filter((s) => s !== station));
+      if (!now) {
+        qc.setQueryData<Station[]>(keys.stations, (list) => list?.filter((s) => s !== station));
+        dropFromHome(qc, 'personal_playlist', id);
+        if (station) dropFromHome(qc, 'station', station.id);
+      }
       if (!now || (station && (old?.name !== now.name || old.version !== now.version))) {
         if (station) void qc.invalidateQueries({ queryKey: keys.queue(station.id) });
         invalidateStations.current();

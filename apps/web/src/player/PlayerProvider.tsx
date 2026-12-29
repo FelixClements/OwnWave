@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ApiError, api, call } from '@/api/client';
-import type { Listen, QueueTrack, Station, Track } from '@/api/types';
+import { ApiError, api, call, reasonOf } from '@/api/client';
+import type { Artist, Listen, QueueTrack, Station, Track } from '@/api/types';
 import { useQueryClient } from '@tanstack/react-query';
 import { setBeforeLogout, useAuth } from '@/lib/auth';
 import { quoted } from '@/lib/format';
 import { showMessage } from '@/lib/message';
-import { feedbackPages, fetchQueue, keys, songPages, useFeedback, useHideTrack, useSaveStation } from '@/lib/queries';
+import { feedbackPages, fetchQueue, keys, refreshHome, songPages, useFeedback, useHideTrack, useSaveStation } from '@/lib/queries';
 import { getSettings, streamQuality, useSettings } from '@/lib/settings';
 import { PlayerEngine, playCounts, type Repeat, type Trouble } from './engine';
 import { ListenTracker } from './listens';
@@ -50,7 +50,7 @@ export type NowPlaying = {
   repeat: Repeat;
   /** What went wrong with the source that has this page. */
   error: { href: string; message: string } | null;
-  /** The song whose station is being started. */
+  /** The song or artist whose station is being started. */
   starting: string | null;
 };
 
@@ -82,6 +82,8 @@ type PlayerValue = NowPlaying & {
   playList: (list: SongList, how?: { from?: string; shuffle?: boolean }) => Promise<void>;
   /** Makes the station of a song, or takes the one there is, and plays it. A song that plays already plays on. */
   startStation: (song: Pick<Track, 'id'>) => Promise<void>;
+  /** The same for an artist, from the start of the station. Fails with the reason when it cannot be made. */
+  startArtistStation: (artist: Pick<Artist, 'id'>) => Promise<void>;
   toggle: () => void;
   /** Whether a list has ended and waits at its first song. A page then starts what it shows now, which may be more. */
   over: () => boolean;
@@ -203,7 +205,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const started = useRef<Run | null>(null);
   const loaded = useRef<Run | null>(null);
   /** The station start that waits for the server, until something else is started. */
-  const starting = useRef<{ song: string } | null>(null);
+  const starting = useRef<{ id: string } | null>(null);
   /** The last songs of this source that counted as played, and the last one that made a sound. */
   const heard = useRef<string[]>([]);
   const sounded = useRef<string | null>(null);
@@ -218,12 +220,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   latestLikes.current = likes;
 
   const [listens] = useState(() => new ListenTracker());
-  /** Reports a listen, at most once: a failed report is dropped (issue #201 may send it later). */
-  async function report(listen: Listen | null) {
+  /** Reports a listen, at most once: a failed report is dropped (issue #201 may send it later). `played`: it counts as a play. */
+  async function report(listen: Listen | null, played = false) {
     // Signed out: the server would only refuse it.
     if (!listen || !qc.getQueryData(keys.me)) return;
     // keepalive: the page may be closing.
-    await call(api.POST('/api/listens', { body: { listens: [listen] }, keepalive: true })).catch(() => {});
+    const sent = await call(api.POST('/api/listens', { body: { listens: [listen] }, keepalive: true })).then(
+      () => true,
+      () => false,
+    );
+    // What was played last comes first there.
+    if (sent && played && !saving.current.ended) refreshHome(qc);
   }
 
   const engineRef = useRef<PlayerEngine<PlayerSong> | null>(null);
@@ -236,7 +243,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setLikes((l) => (track.id in l ? l : { ...l, [track.id]: !!track.liked }));
       },
       onChange: () => sync(),
-      onEnd: (reason) => void report(listens.end(reason)),
+      onEnd: (reason) => void report(listens.end(reason), counted.current),
       onSound: (on) => {
         listens.sound(on);
         if (on) sounded.current = engineRef.current?.current?.id ?? null;
@@ -528,7 +535,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setState((s) => ({ ...s, source: run.source, loading: true, error: null }));
       let message = empty;
       const found = await songs().catch((e: unknown) => {
-        message = e instanceof Error ? e.message : 'Could not load the songs';
+        message = reasonOf(e);
         return null;
       });
       if (started.current !== run) return;
@@ -563,7 +570,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         qc.removeQueries({ queryKey: keys.queue(station.id) });
         return { songs: queue, index: 0 };
       };
-      await play({ source, asking: false, start: () => void playStation(station) }, songs, 'This station has no tracks yet.');
+      await play({ source, asking: false, start: () => void playStation(station) }, songs, 'This station has no songs right now');
     },
     [engine, qc, play],
   );
@@ -586,8 +593,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const startStation = useCallback(
     async (song: Pick<Track, 'id'>) => {
-      if (!engine || starting.current?.song === song.id) return; // pressed twice
-      const start = { song: song.id };
+      if (!engine || starting.current?.id === song.id) return; // pressed twice
+      const start = { id: song.id };
       starting.current = start;
       setState((s) => ({ ...s, starting: song.id }));
       const slow = setTimeout(() => showMessage('Starting the station…'), SLOW_MS);
@@ -628,6 +635,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
     },
     [engine, qc, saveStation, play, playStation],
+  );
+
+  const startArtistStation = useCallback(
+    async (artist: Pick<Artist, 'id'>) => {
+      if (starting.current?.id === artist.id) return; // pressed twice
+      const start = { id: artist.id };
+      starting.current = start;
+      setState((s) => ({ ...s, starting: artist.id }));
+      try {
+        const station = await saveStation({ body: { artist_id: artist.id } });
+        if (starting.current === start && !saving.current.ended) await playStation(station);
+      } finally {
+        if (starting.current === start) starting.current = null;
+        if (!starting.current) setState((s) => ({ ...s, starting: null }));
+      }
+    },
+    [saveStation, playStation],
   );
 
   const like = useCallback(
@@ -760,6 +784,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playStation,
       playList,
       startStation,
+      startArtistStation,
       toggle: () => (engine?.current || engine?.waiting ? engine.toggle() : started.current?.start()),
       over: () => !!engine?.over,
       next: () => engine?.next(),
@@ -788,7 +813,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       expanded,
       setExpanded,
     }),
-    [state, station, playStation, playList, startStation, engine, enqueue, setShuffle, nextRepeat, like, ban, allow, hide, likes, expanded],
+    [state, station, playStation, playList, startStation, startArtistStation, engine, enqueue, setShuffle, nextRepeat, like, ban, allow, hide, likes, expanded],
   );
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;

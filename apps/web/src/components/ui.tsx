@@ -57,7 +57,7 @@ export const IconButton = forwardRef<
 });
 
 /** The round accent play button. */
-export function PlayButton({ playing, onClick, size = 'lg', label, className }: { playing: boolean; onClick: () => void; size?: 'md' | 'lg'; label: string; className?: string }) {
+export function PlayButton({ playing, onClick, size = 'lg', label, className }: { playing: boolean; onClick: () => void; size?: 'sm' | 'md' | 'lg'; label: string; className?: string }) {
   return (
     <button
       type="button"
@@ -70,7 +70,7 @@ export function PlayButton({ playing, onClick, size = 'lg', label, className }: 
       }}
       className={clsx(
         'inline-flex shrink-0 items-center justify-center rounded-full bg-accent text-black shadow-lift transition hover:scale-105 hover:bg-accent-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-white',
-        size === 'lg' ? 'h-14 w-14' : 'h-11 w-11',
+        size === 'lg' ? 'h-14 w-14' : size === 'md' ? 'h-11 w-11' : 'h-9 w-9',
         className,
       )}
     >

@@ -10,7 +10,7 @@ import { useCardWindow } from '@/lib/row-window';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
 import type { PlayerSong, Source } from '@/player/source';
 import { HOLDABLE, MenuButton, useMenuPress, useSongMenu, type MenuAnchor } from './song-menu';
-import { Art, Equalizer, IconButton, PlayButton } from './ui';
+import { Art, Equalizer, ErrorText, IconButton, PlayButton } from './ui';
 
 export const stationCover = (id: string) => `/api/stations/${encodeURIComponent(id)}/cover`;
 
@@ -24,7 +24,7 @@ export const playlistCover = (p: Pick<Playlist, 'id' | 'has_cover'>) =>
  * The cover of a personal playlist: that of its first song that has one. A
  * browser keeps it, also that there is none, so each version has its own.
  */
-export const personalPlaylistCover = (p: Pick<PersonalPlaylist, 'id' | 'song_count'> & { version?: string }) =>
+export const personalPlaylistCover = (p: Pick<PersonalPlaylist, 'id'> & { song_count?: number; version?: string }) =>
   p.song_count && p.version ? `/api/personal-playlists/${encodeURIComponent(p.id)}/cover?v=${encodeURIComponent(p.version)}` : undefined;
 
 export const releaseCover = (id: string) => `/api/releases/${encodeURIComponent(id)}/cover`;
@@ -70,31 +70,18 @@ export const SimilarMark = () => (
   </span>
 );
 
-/** What a station started from is, or null for one that did not start from one thing. */
-export const startedFrom = (s: Pick<Station, 'artist' | 'song' | 'personal_playlist'>) =>
-  s.artist ? 'Artist station' : s.song ? 'Song station' : s.personal_playlist ? 'Playlist station' : null;
+type Origin = Pick<Station, 'artist' | 'song' | 'personal_playlist' | 'made_for_you'>;
+/** What a station that OwnWave made for the user or that started from one thing is, or null for another one. */
+export const startedFrom = (s: Origin) =>
+  s.made_for_you ? 'Made for you' : s.artist ? 'Artist station' : s.song ? 'Song station' : s.personal_playlist ? 'Playlist station' : null;
 
 /** "Techno, House", "All genres", or what it started from, as in "Artist station". */
 export function useStationGenreLabel() {
   const name = useGenreNames();
-  return (s: Pick<Station, 'genres' | 'artist' | 'song' | 'personal_playlist'>) => startedFrom(s) ?? (s.genres.length ? s.genres.map(name).join(', ') : 'All genres');
+  return (s: Pick<Station, 'genres'> & Origin) => startedFrom(s) ?? (s.genres.length ? s.genres.map(name).join(', ') : 'All genres');
 }
 
-/**
- * Square card that opens its page wherever it is pressed, with a play button
- * of its own: under the pointer, or always on a touch screen. Without
- * `onPlay` there is nothing to play, and no button.
- */
-export function Card({
-  to,
-  art,
-  title,
-  subtitle,
-  active,
-  playing,
-  playLabel,
-  onPlay,
-}: {
+export type CardProps = {
   to: string;
   art: ReactNode;
   title: string;
@@ -105,7 +92,18 @@ export function Card({
   /** What the button plays, as in "Play Techno". */
   playLabel: string;
   onPlay?: () => void;
-}) {
+  /** Why it does not play. It takes the place of the subtitle. */
+  error?: unknown;
+};
+
+export const pauseLabel = (playLabel: string) => playLabel.replace(/^Play/, 'Pause');
+
+/**
+ * Square card that opens its page wherever it is pressed, with a play button
+ * of its own: under the pointer, or always on a touch screen. Without
+ * `onPlay` there is nothing to play, and no button.
+ */
+export function Card({ to, art, title, subtitle, active, playing, playLabel, onPlay, error }: CardProps) {
   return (
     <div className="group relative flex flex-col gap-3 rounded-lg bg-card/0 p-3 transition focus-within:bg-card hover:bg-card">
       {art}
@@ -120,8 +118,8 @@ export function Card({
         >
           {title}
         </Link>
-        <div data-about className="line-clamp-2 text-[13px] text-muted">
-          {subtitle}
+        <div data-about className={clsx('text-[13px] text-muted', !error && 'line-clamp-2')}>
+          {error ? <ErrorText error={error} /> : subtitle}
         </div>
       </div>
       {/* As high as the artwork, which is square. */}
@@ -130,7 +128,7 @@ export function Card({
           <PlayButton
             size="md"
             playing={playing}
-            label={playing ? playLabel.replace(/^Play/, 'Pause') : playLabel}
+            label={playing ? pauseLabel(playLabel) : playLabel}
             onClick={onPlay}
             className={clsx(
               'pointer-events-auto absolute bottom-2 right-2 duration-200',
@@ -145,29 +143,33 @@ export function Card({
   );
 }
 
-export function StationCard({ station, subtitle }: { station: Station; subtitle?: string }) {
+/** Whether a station plays, and a button's press on it. */
+export function useStationPlay({ id, name }: Pick<Station, 'id' | 'name'>) {
   const player = usePlayer();
+  const active = player.station?.id === id;
+  return { active, playing: active && player.playing, onPlay: () => (active ? player.toggle() : void player.playStation({ id, name })) };
+}
+
+export function StationCard({ station, subtitle }: { station: Station; subtitle?: string }) {
   const label = useStationGenreLabel();
-  const active = player.station?.id === station.id;
   return (
     <Card
       to={`/station/${station.id}`}
       art={<Art src={stationCover(station.id)} name={station.name} className="aspect-square w-full shadow-lift" />}
       title={station.name}
       subtitle={subtitle ?? `${label(station)} · ${plural(station.track_count, 'track')}`}
-      active={active}
-      playing={active && player.playing}
       playLabel={`Play ${station.name}`}
-      onPlay={() => (active ? player.toggle() : void player.playStation(station))}
+      {...useStationPlay(station)}
     />
   );
 }
 
-const CARD_GRID = '-mx-3 grid grid-cols-2 gap-1 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6';
+// The sidebar comes with md and takes more room than the window has gained.
+const CARD_GRID = '-mx-3 grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6';
 
 /** Responsive grid of cards. */
-export function CardGrid({ children }: { children: ReactNode }) {
-  return <div className={CARD_GRID}>{children}</div>;
+export function CardGrid({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={clsx(CARD_GRID, className)}>{children}</div>;
 }
 
 /** The same for a list that can have thousands. Only the cards near the screen are drawn, and so only their covers are loaded. */

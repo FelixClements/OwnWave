@@ -8,7 +8,7 @@ import { formatDuration, plural, timeAgo } from '@/lib/format';
 import { showMessage } from '@/lib/message';
 import { usePlaylist, usePlaylistActions, usePlaylistItemActions, usePlaylistPicks, useRemovePick, useTrackPicker } from '@/lib/queries';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
-import type { ListSong, SongList, Source } from '@/player/source';
+import { itemSong, playlistList, type Source } from '@/player/source';
 import { ArtistLinks, HeroBody, HeroHeader, playlistCover, useArtColor } from '@/components/media';
 import { useSongMenu, type MenuAnchor, type MenuItem } from '@/components/song-menu';
 import { ListButtons, ListError, SongNumber, SongRow, useSongList, type RowState } from '@/components/songs';
@@ -17,19 +17,6 @@ import { Art, Button, Empty, ErrorText, IconButton, Input, Modal, Spinner, Tabs 
 import { matchPct } from './Playlists';
 
 const NEW_DAYS = 7;
-
-/** The local song of a playlist track that has one. */
-const itemSong = (i: PlaylistItem): ListSong => ({
-  id: i.track_id!,
-  key: i.spotify_track_id,
-  title: i.local_title ?? i.title,
-  artist: i.local_artist ?? i.artists.join(', '),
-  artists: i.local_artists,
-  duration_seconds: i.duration_seconds,
-  release_id: i.release_id,
-  liked: i.liked,
-  banned: i.banned,
-});
 
 type ItemTab = 'matched' | 'picks' | 'missing' | 'hidden';
 
@@ -295,13 +282,7 @@ export function PlaylistPage() {
   const color = useArtColor(loaded && playlistCover(loaded), loaded?.name ?? id);
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
-  const list = useMemo<SongList>(
-    () => ({
-      source: { type: 'playlist', id, name: all.data?.playlist.name ?? '', href: `/playlist/${id}` },
-      songs: (all.data?.items ?? []).filter((i) => i.track_id && !i.hidden).map(itemSong),
-    }),
-    [id, all.data],
-  );
+  const list = useMemo(() => playlistList(all.data ?? { playlist: { id, name: '' }, items: [] }), [id, all.data]);
   const { markOf, pauses, onPlay } = useSongList(list);
   const isAdmin = !!user?.is_admin;
   const showMenu = useSongMenu();
