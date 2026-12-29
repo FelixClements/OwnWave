@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -56,10 +57,12 @@ import io.github.felixclements.ownwave.api.models.PlaylistPick
 import io.github.felixclements.ownwave.api.models.SetPlaylistItemHiddenRequest
 import io.github.felixclements.ownwave.api.models.SetPlaylistMatchRequest
 import io.github.felixclements.ownwave.auth.Session
+import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.data.apiBody
 import io.github.felixclements.ownwave.data.apiCall
 import io.github.felixclements.ownwave.data.toSong
 import io.github.felixclements.ownwave.data.toSongs
+import io.github.felixclements.ownwave.downloads.mark
 import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.SongList
 import io.github.felixclements.ownwave.playback.Source
@@ -98,6 +101,8 @@ import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberQuery
 import io.github.felixclements.ownwave.ui.common.rememberSongMenu
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
+import io.github.felixclements.ownwave.ui.downloads.DownloadSwitch
+import io.github.felixclements.ownwave.ui.downloads.PageNotLoaded
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.stations.StationDraft
@@ -137,7 +142,11 @@ fun PlaylistScreen(id: String, session: Session) {
     if (data == null) {
         Column(Modifier.fillMaxSize()) {
             TopSpacer()
-            if (all.loading) Spinner() else Empty("Playlist not found", body = all.error)
+            when {
+                all.loading -> Spinner()
+                uuid == null || all.errorCode == 404 -> Empty("Playlist not found", body = all.error)
+                else -> PageNotLoaded(Source.playlist(id, ""), "Could not load this playlist", all.error, all.refresh)
+            }
         }
         return
     }
@@ -154,6 +163,8 @@ fun PlaylistScreen(id: String, session: Session) {
     // The songs that are in the library. The rest stays visible in its own tab, and is passed over.
     val list = remember(data) { SongList.whole(Source.playlist(p.id, p.name), data.items.toSongs()) }
     val rows = rememberSongRows(list)
+    val downloads = LocalContext.current.container.downloads
+    LaunchedEffect(data) { downloads.saw(session, list.source, list.songs, p.mark()) }
 
     LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
         item(key = "hero") {
@@ -189,7 +200,10 @@ fun PlaylistScreen(id: String, session: Session) {
                         OwIconButton(Icons.Default.Delete, "Delete playlist", { deleting = true })
                     }
                 }
-                if (list.songs.isNotEmpty()) ListButtons(list, p.name, Modifier.padding(bottom = 16.dp))
+                if (list.songs.isNotEmpty()) {
+                    ListButtons(list, p.name)
+                    DownloadSwitch(list.source, Modifier.padding(vertical = 8.dp))
+                }
                 p.lastSyncError?.let { Text("Last sync failed: $it", fontSize = 14.sp, color = Ow.Danger, modifier = Modifier.padding(bottom = 16.dp)) }
                 ErrorText(sync.error ?: remove.error)
                 Tabs(
@@ -293,6 +307,7 @@ private fun ItemRow(item: PlaylistItem, index: Int, lastSync: OffsetDateTime?, r
         current = current,
         playing = current && rows.isPlaying,
         banned = song != null && LocalPlayer.current.banned(song.id, song.banned),
+        trackId = song?.id,
         onClick = if (rows != null && song != null) ({ rows.press(song.row) }) else null,
         clickLabel = song?.let { rows?.label(it) }.orEmpty(),
         menu = SongMenuTarget(item.title, song, from, extra = extra),

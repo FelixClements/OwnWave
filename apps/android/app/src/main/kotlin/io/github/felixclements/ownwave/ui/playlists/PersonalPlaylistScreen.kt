@@ -74,6 +74,8 @@ import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.common.aspectSquare
 import io.github.felixclements.ownwave.ui.common.rememberArtColor
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
+import io.github.felixclements.ownwave.ui.downloads.DownloadSwitch
+import io.github.felixclements.ownwave.ui.downloads.PageNotLoaded
 import io.github.felixclements.ownwave.ui.player.Announcement
 import io.github.felixclements.ownwave.ui.player.moved
 import io.github.felixclements.ownwave.ui.rememberPageListState
@@ -108,7 +110,7 @@ fun PersonalPlaylistScreen(id: String) {
         }
         playlist != null -> PlaylistPage(changes, view, playlist, deleting) { deleting = it }
         view.error != null -> Instead {
-            Empty("Could not load this playlist", body = view.error) { OwButton("Try again", changes::open) }
+            PageNotLoaded(Source.personalPlaylist(id, ""), "Could not load this playlist", view.error, changes::open)
         }
         else -> Instead { Spinner() }
     }
@@ -166,6 +168,7 @@ private fun PlaylistPage(changes: PlaylistChanges, view: PlaylistView, playlist:
                 Column {
                     Hero(playlist)
                     Actions(playlist, list, onRename = { renaming = true }, onDelete = { onDelete(true) })
+                    if (playlist.songCount > 0) DownloadSwitch(list.source, Modifier.padding(horizontal = PagePad).padding(bottom = 8.dp))
                 }
             }
             itemsIndexed(order, key = { _, song -> song.row }, contentType = { _, _ -> RowDrag.ROW }) { i, song ->

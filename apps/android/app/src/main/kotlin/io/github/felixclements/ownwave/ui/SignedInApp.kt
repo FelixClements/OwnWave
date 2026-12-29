@@ -88,11 +88,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.container
+import io.github.felixclements.ownwave.outbox.owner
+import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.admin.AdminScreen
 import io.github.felixclements.ownwave.ui.artists.ArtistScreen
 import io.github.felixclements.ownwave.ui.common.AppData
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.LocalTopInset
+import io.github.felixclements.ownwave.ui.downloads.DownloadDialogs
+import io.github.felixclements.ownwave.ui.downloads.DownloadMarks
+import io.github.felixclements.ownwave.ui.downloads.DownloadsScreen
+import io.github.felixclements.ownwave.ui.downloads.LocalDownloadMarks
+import io.github.felixclements.ownwave.ui.downloads.LocalDownloadSwitches
 import io.github.felixclements.ownwave.ui.home.HomeScreen
 import io.github.felixclements.ownwave.ui.library.LibraryScreen
 import io.github.felixclements.ownwave.ui.library.LocalYourMusic
@@ -154,7 +161,7 @@ private fun ReportScrolled(isPast: () -> Boolean) {
 fun SignedInApp(session: Session) {
     val context = LocalContext.current
     val app = context.container
-    val appData = remember(session) { AppData(session, app.apiFactory.forServer(session.server), app.stationRepository) }
+    val appData = remember(session) { AppData(session, app.apiFactory.forServer(session.server), app.stationRepository) { app.downloads.touch(session.owner, Source.station(it)) } }
     val vm: PlayerViewModel = viewModel()
     val playerState = vm.state.collectAsStateWithLifecycle()
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
@@ -175,6 +182,9 @@ fun SignedInApp(session: Session) {
     }
     val playlists = remember(session) { app.personalPlaylists.of(session) }
     val yourMusic = remember(session) { app.yourMusic.of(session) }
+    val downloadSwitches = remember(session) { app.downloadSwitches.of(session) }
+    val downloadMarks = remember(session) { DownloadMarks(app.downloads.state.value.shelf) }
+    LaunchedEffect(downloadMarks) { app.downloads.state.collect { downloadMarks.update(it.shelf) } }
     LaunchedEffect(playlists) { playlists.renamed.collect { appData.invalidate() } }
     LaunchedEffect(appData) {
         app.songStations.collect { (of, station) ->
@@ -206,6 +216,8 @@ fun SignedInApp(session: Session) {
         LocalNavigator provides nav,
         LocalPersonalPlaylists provides playlists,
         LocalYourMusic provides yourMusic,
+        LocalDownloadSwitches provides downloadSwitches,
+        LocalDownloadMarks provides downloadMarks,
         LocalKeyboard provides remember(ime, barsHeight) { ime.exclude(WindowInsets(bottom = barsHeight)) },
         LocalScrolled provides scrolled,
         LocalTopInset provides statusBar + 64.dp,
@@ -235,6 +247,7 @@ fun SignedInApp(session: Session) {
         val bars = if (playerOnTop) WindowInsets.navigationBars else WindowInsets(bottom = barsHeight)
         Box(Modifier.fillMaxSize().windowInsetsPadding(bars.union(ime)), contentAlignment = Alignment.BottomCenter) { PlaylistMessages() }
         AddToPlaylistDialog()
+        DownloadDialogs()
         // The list has ended, and something else plays. In a box of its own: as large as the page it would hide that from TalkBack.
         Box { Announcement(playerState.value.playing?.takeIf { it.isSimilar }?.let { "The list has ended. Now playing songs: ${it.name}" }.orEmpty()) }
     }
@@ -250,6 +263,7 @@ private fun Page(route: Route, session: Session) {
         Route.Admin -> if (session.isAdmin) AdminScreen(session) else HomeScreen(session)
         Route.Stations -> StationsScreen()
         Route.Settings -> SettingsScreen(session)
+        Route.Downloads -> DownloadsScreen()
         is Route.Station -> StationScreen(route.id, session)
         is Route.Playlist -> PlaylistScreen(route.id, session)
         is Route.PersonalPlaylist -> PersonalPlaylistScreen(route.id)

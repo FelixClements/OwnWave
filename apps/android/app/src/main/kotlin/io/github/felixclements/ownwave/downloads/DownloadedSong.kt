@@ -54,7 +54,16 @@ data class DownloadedSong(
 }
 
 /** A station or a list whose songs are kept, in its order. A song can be in many, and is one file. */
-data class DownloadList(val source: Source, val songs: List<String>) {
+data class DownloadList(
+    val source: Source,
+    val songs: List<String>,
+    /** When it was last as the server has it. */
+    val read: Long = 0,
+    /** What the server said then that tells, without its songs, whether it is another now ([ListRefresh]). */
+    val mark: String = "",
+    /** Something changed since: it is read again as soon as that is possible, and not only the next day. */
+    val again: Boolean = false,
+) {
     val key get() = keyOf(source)
 
     companion object {
@@ -72,8 +81,10 @@ data class DownloadChange(
     /** The size of a cover, or 0 where there is none. Null: it was removed. */
     val covers: Map<String, Long?> = emptyMap(),
     val notes: Map<String, String?> = emptyMap(),
+    /** What was heard of the downloaded stations, by the key of the list and the song. A song that leaves the list takes its turn with it. */
+    val turns: Map<String, Map<String, Turn>> = emptyMap(),
 ) {
-    val isEmpty get() = songs.isEmpty() && goneSongs.isEmpty() && lists.isEmpty() && goneLists.isEmpty() && covers.isEmpty() && notes.isEmpty()
+    val isEmpty get() = songs.isEmpty() && goneSongs.isEmpty() && lists.isEmpty() && goneLists.isEmpty() && covers.isEmpty() && notes.isEmpty() && turns.isEmpty()
 }
 
 /** Changes as text. What cannot be read, such as a field of a later app, is left out. */
@@ -85,6 +96,7 @@ object DownloadJson {
         if (change.goneLists.isNotEmpty()) put("off", texts(change.goneLists))
         if (change.covers.isNotEmpty()) put("covers", JsonObject(change.covers.mapValues { JsonPrimitive(it.value) }))
         if (change.notes.isNotEmpty()) put("notes", JsonObject(change.notes.mapValues { JsonPrimitive(it.value) }))
+        if (change.turns.isNotEmpty()) put("turns", JsonObject(change.turns.mapValues { (_, turns) -> JsonObject(turns.mapValues { (_, it) -> turn(it) }) }))
     }.toString()
 
     fun decode(json: JsonObject) = DownloadChange(
@@ -94,7 +106,15 @@ object DownloadJson {
         goneLists = json.array("off").mapNotNull { it.text() },
         covers = (json["covers"] as? JsonObject)?.mapValues { (it.value as? JsonPrimitive)?.longOrNull }.orEmpty(),
         notes = (json["notes"] as? JsonObject)?.mapValues { it.value.text() }.orEmpty(),
+        turns = (json["turns"] as? JsonObject)?.mapValues { (_, turns) -> (turns as? JsonObject).orEmpty().mapNotNull { (id, it) -> turnOf(it)?.let { id to it } }.toMap() }.orEmpty(),
     )
+
+    private fun turn(turn: Turn) = JsonArray(listOf(JsonPrimitive(turn.at), JsonPrimitive(turn.played)))
+
+    private fun turnOf(json: JsonElement): Turn? {
+        val (at, played) = (json as? JsonArray)?.takeIf { it.size >= 2 } ?: return null
+        return Turn((at as? JsonPrimitive)?.longOrNull ?: return null, (played as? JsonPrimitive)?.booleanOrNull ?: return null)
+    }
 
     private fun song(song: DownloadedSong) = buildJsonObject {
         put("song", QueueJson.song(song.song))
@@ -164,6 +184,9 @@ object DownloadJson {
         if (list.source.query.isNotEmpty()) put("query", list.source.query)
         if (list.source.recent) put("recent", true)
         put("songs", texts(list.songs))
+        if (list.read > 0) put("read", list.read)
+        if (list.mark.isNotEmpty()) put("mark", list.mark)
+        if (list.again) put("again", true)
     }
 
     /** Also of a type that this app does not know: its songs stay. */
@@ -176,7 +199,7 @@ object DownloadJson {
             query = json["query"].text().orEmpty(),
             recent = json.flag("recent"),
         )
-        return DownloadList(source, json.array("songs").mapNotNull { it.text() })
+        return DownloadList(source, json.array("songs").mapNotNull { it.text() }, json.number("read") ?: 0, json["mark"].text().orEmpty(), json.flag("again"))
     }
 
     private fun texts(all: Collection<String>) = JsonArray(all.map(::JsonPrimitive))

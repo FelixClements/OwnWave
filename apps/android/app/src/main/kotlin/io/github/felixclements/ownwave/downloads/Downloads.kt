@@ -9,6 +9,7 @@ import io.github.felixclements.ownwave.data.FileAnswer
 import io.github.felixclements.ownwave.data.MOST_RETRY_AFTER_MS
 import io.github.felixclements.ownwave.data.Net
 import io.github.felixclements.ownwave.data.Pauses
+import io.github.felixclements.ownwave.outbox.Choices
 import io.github.felixclements.ownwave.outbox.Owner
 import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.playback.Song
@@ -59,6 +60,9 @@ interface OutboxKnows {
     /** The bans, and those that were taken back, that the server does not know yet. */
     suspend fun bansOf(session: Session): Map<String, Boolean>
 
+    /** All that the server does not know yet and that changes a station or a list. */
+    suspend fun chosenOf(session: Session): Chosen = Chosen()
+
     /** Whether the server has downloads, which came together with late plays. Null: it has to be asked. */
     fun hasDownloads(server: String): Boolean?
     fun learned(session: Session, answer: Answer)
@@ -107,7 +111,8 @@ enum class DownloadNotice {
 /**
  * The songs on the phone (ADR 0014). Pages say which stations and lists are wanted ([change]), and this
  * keeps one file for each of their songs: it downloads what is missing, removes what no list wants, and
- * asks once a day what changed. The player asks for a file ([fileOf]).
+ * asks once a day what changed, also of the stations and lists themselves ([ListRefresh]). The player asks
+ * for a file ([fileOf]), and for the songs of a station when the server does not answer ([stationSongs]).
  *
  * - All of it is in a [Shelf] in memory, and each change is a line on the disk ([DownloadsFile]). A file
  *   counts only when the line that names it is there, and files that no line names are removed.
@@ -133,6 +138,10 @@ class Downloads(
     private val now: () -> Long = System::currentTimeMillis,
     private val pauses: Pauses = Pauses(firstMs = 2_000, mostMs = 60_000),
     private val free: (File) -> Long = File::getUsableSpace,
+    /** Without it the lists stay as the pages gave them. */
+    private val refresh: ListRefresh? = null,
+    /** The song that plays first when playback goes on after the app was ended. */
+    private val resumes: suspend () -> Set<String> = { emptySet() },
 ) {
     /** The downloads of [session], while it is signed in. */
     private class Opened(val session: Session, val dir: File) {
@@ -151,6 +160,9 @@ class Downloads(
 
     private val lock = Any()
     private var opened: Opened? = null
+
+    /** The app was opened before the list was read. */
+    private var hurriesLater = false
     private val _state = MutableStateFlow(DownloadsState())
     val state: StateFlow<DownloadsState> = _state.asStateFlow()
     private val _progress = MutableStateFlow(DownloadProgress())
@@ -195,6 +207,18 @@ class Downloads(
     private var holds = 0
     private var movedAt = 0L
 
+    // --- For the lists, under the lock ---
+
+    /** How often a list was changed from outside, and when the last of them was. */
+    private val touches = HashMap<String, Int>()
+    private var touchedAt = 0L
+
+    /** What the outbox had last. */
+    private var chosen = Choices()
+
+    /** The songs that the player has, from the current one on. */
+    private var line = emptySet<String>()
+
     /** Counts what can give a worker something to do. */
     private val news = MutableStateFlow(0)
 
@@ -217,7 +241,12 @@ class Downloads(
                 synchronized(lock) { plan() }
             }
         }
-        scope.launch { outbox.changes.collect { chosenBans() } }
+        scope.launch {
+            outbox.changes.collect {
+                chosenBans()
+                chosenLists()
+            }
+        }
         scope.launch { network.collect { synchronized(lock) { showStatus() } } }
         scope.launch {
             var before: DownloadSettings? = null
@@ -241,6 +270,7 @@ class Downloads(
 
     private fun close() = synchronized(lock) {
         opened = null
+        chosen = Choices()
         transfers.values.forEach { it.cancel() }
         _state.update { DownloadsState() }
         notifyNews()
@@ -267,9 +297,12 @@ class Downloads(
             commit(mended)
             o.unused += unknown
             showStatus()
+            if (hurriesLater) hurry()
+            hurriesLater = false
         }
         saved(o)
         chosenBans()
+        chosenLists()
         if (lost) tell(DownloadNotice.LOST)
         scope.launch(io) { countOthers(o) }
     }
@@ -325,9 +358,9 @@ class Downloads(
         internal val lists = LinkedHashMap<String, Pair<DownloadList, List<Song>>>()
         internal val gone = HashSet<String>()
 
-        /** Keeps [songs], in this order, for a station or a list. They take the place of those it had. */
-        fun put(source: Source, songs: List<Song>) {
-            val list = DownloadList(source, songs.map { it.id }.distinct())
+        /** Keeps [songs], in this order, for a station or a list. They take the place of those it had. [mark]: see [DownloadList.mark]. */
+        fun put(source: Source, songs: List<Song>, mark: String = "") {
+            val list = DownloadList(source, songs.map { it.id }.distinct(), mark = mark)
             gone -= list.key
             lists[list.key] = list to songs
         }
@@ -351,15 +384,8 @@ class Downloads(
         val o = withContext(disk) {
             synchronized(lock) {
                 val o = opened?.takeIf { it.session == session } ?: return@synchronized null
-                val songs = LinkedHashMap<String, DownloadedSong>()
-                for ((_, all) in asked.lists.values) for (song in all) {
-                    // Only what tells about the song, and nothing of its place in a queue.
-                    val told = song.copy(row = song.id, round = 0, key = null, similar = false)
-                    val known = shelf.songs[song.id]
-                    val next = (known ?: DownloadedSong(told)).copy(song = told).banned(bans[song.id] ?: song.banned)
-                    if (next != known) songs[song.id] = next
-                }
-                commit(without(asked.gone, DownloadChange(songs = songs.values, lists = asked.lists.values.map { it.first })), plans = false)
+                val lists = asked.lists.values.map { (list) -> list.copy(read = now(), mark = if (list.source.type == Source.LIKED) "${now()}" else list.mark) }
+                commit(without(asked.gone, DownloadChange(songs = told(asked.lists.values.flatMap { it.second }, bans), lists = lists)), plans = false)
                 // With the same lock: the job can start at once, and would take this for news.
                 hurry()
                 o
@@ -367,6 +393,19 @@ class Downloads(
         } ?: return false
         saved(o)
         return true
+    }
+
+    /** What is new about [songs]. */
+    private fun told(songs: List<Song>, bans: Map<String, Boolean>): Collection<DownloadedSong> {
+        val changed = LinkedHashMap<String, DownloadedSong>()
+        for (song in songs) {
+            // Only what tells about the song, and nothing of its place in a queue.
+            val told = song.copy(row = song.id, round = 0, key = null, similar = false)
+            val known = shelf.songs[song.id]
+            val next = (known ?: DownloadedSong(told)).copy(song = told).banned(bans[song.id] ?: song.banned)
+            if (next != known) changed[song.id] = next
+        }
+        return changed.values
     }
 
     /** [change] without these lists, and without the songs and covers that nothing wants after it. */
@@ -397,8 +436,188 @@ class Downloads(
         hurry()
     }
 
+    /** How much can be downloaded. */
+    suspend fun room(): Long = withContext(io) { (free(root.also { it.mkdirs() }) - MIN_FREE).coerceAtLeast(0) }
+
+    /** Whether the server has downloads: [Answer.Done], or [Answer.Refused] by one from before them. Asked once, and again after a no. */
+    suspend fun isSupported(session: Session): Answer {
+        if (outbox.hasDownloads(session.owner.server) == true) return Answer.Done
+        val answer = server.check(session, emptyList()).answer
+        if (answer == Answer.Done || answer is Answer.Refused) outbox.learned(session, answer)
+        return answer
+    }
+
+    // --- Stations and lists ----------------------------------------------------------------------
+
+    /** How many songs a station keeps. One number for all stations of the user. */
+    val stationSize: Int get() = shelf.stationSize
+
+    /** A smaller number takes songs away at once, the played ones first. For a larger one the server is asked. */
+    fun setStationSize(size: Int): Unit = synchronized(lock) {
+        if (opened == null || size == stationSize) return
+        val stations = shelf.lists.values.filter { it.source.isStation }
+        val lists = stations.map { list ->
+            if (list.songs.size > size) list.copy(songs = StationOrder.fresh(list.songs, shelf.turns[list.key].orEmpty(), emptyList(), size)) else list.copy(again = true)
+        }
+        lists.forEach { if (it.again) touches.merge(it.key, 1, Int::plus) }
+        commit(spared(DownloadChange(lists = lists, notes = mapOf(STATION_SIZE to "$size"))), plans = false)
+        hurry()
+    }
+
+    /**
+     * Something about this list is another now, here or on the server: it is read again, once for all that
+     * comes in a row. With the [mark] that it has now, only when that is another one.
+     */
+    fun touch(owner: Owner, source: Source, mark: String? = null): Unit = synchronized(lock) {
+        if (opened?.session?.owner == owner && (mark == null || shelf.lists[DownloadList.keyOf(source)]?.mark != mark)) touched(source)
+    }
+
+    /** A page shows the [first] songs of a list. */
+    fun sawFirst(owner: Owner, source: Source, first: List<String>): Unit = synchronized(lock) {
+        val songs = shelf.lists[DownloadList.keyOf(source)]?.songs ?: return
+        if (opened?.session?.owner == owner && songs.take(first.size) != first) touched(source)
+    }
+
+    private fun touched(source: Source) {
+        val list = shelf.lists[DownloadList.keyOf(source)]?.takeIf { refresh != null && source.canDownload } ?: return
+        touches.merge(list.key, 1, Int::plus)
+        touchedAt = now()
+        if (!list.again) commit(DownloadChange(lists = listOf(list.copy(again = true))), plans = false)
+        hurry()
+    }
+
+    /** A page has just read all [songs] of a list. */
+    suspend fun saw(session: Session, source: Source, songs: List<Song>, mark: String) {
+        ready()
+        val key = DownloadList.keyOf(source)
+        val o = synchronized(lock) { opened?.takeIf { it.session == session && key in shelf.lists } } ?: return
+        val keeper = Keeper(o)
+        keeper.update(key, keeper.touches(key)) { list ->
+            val isSame = !list.again && list.mark == mark && list.source == source && list.songs == songs.map { it.id }.distinct()
+            if (isSame && now() - list.read in 0 until JUST_READ_MS) null else ListUpdate(source, songs, mark)
+        }
+        synchronized(lock) { if (opened === o && dueIn() == 0L) hurry() }
+    }
+
+    /** What the user likes and hides counts here before the server knows it. When it does, it is asked for the rest. */
+    private suspend fun chosenLists() {
+        val o = synchronized(lock) { opened } ?: return
+        val now = outbox.chosenOf(o.session).choices
+        synchronized(lock) {
+            if (opened !== o) return
+            val before = chosen.also { chosen = now }
+            val lists = ArrayList<DownloadList>()
+            shelf.lists[DownloadList.keyOf(Source.Liked)]?.let { list ->
+                val likes = now.likes
+                val new = likes.filterValues { it }.keys.filter { it !in list.songs && it in shelf.songs }
+                val songs = new + list.songs.filter { likes[it] != false }
+                if (songs != list.songs) lists += list.copy(songs = songs)
+            }
+            for ((station, hides) in now.hides.filterValues { it }.keys.groupBy({ it.first }, { it.second })) {
+                val list = shelf.lists[DownloadList.keyOf(Source.station(station))] ?: continue
+                if (hides.any { it in list.songs }) lists += list.copy(songs = list.songs - hides.toSet())
+            }
+            if (lists.isNotEmpty()) commit(spared(DownloadChange(lists = lists)))
+            if (before.likes.keys.any { now.liked(it) == null }) touched(Source.Liked)
+            before.hides.keys.filter { (station, song) -> now.hidden(station, song) == null }.map { it.first }.distinct().forEach { touched(Source.station(it)) }
+        }
+    }
+
+    /** A song of a downloaded station has its turn, or counts as [played] there. */
+    fun heard(owner: Owner, stationId: String, trackId: String, played: Boolean): Unit = synchronized(lock) {
+        if (opened?.session?.owner != owner) return
+        val key = DownloadList.keyOf(Source.station(stationId))
+        if (shelf.lists[key]?.songs?.contains(trackId) != true) return
+        val turns = shelf.turns[key].orEmpty()
+        val before = turns[trackId]
+        val last = turns.values.maxOfOrNull { it.at } ?: 0
+        // In the order in which they were heard, also when the clock was changed.
+        val at = if (before?.at == last) last else maxOf(now(), last + 1)
+        val turn = Turn(at, played || before?.played == true)
+        if (turn != before) commit(DownloadChange(turns = mapOf(key to mapOf(trackId to turn))), plans = false)
+    }
+
+    /**
+     * The songs of a downloaded station that are here, in the order in which it plays them without the
+     * server. Null when the station is not downloaded.
+     */
+    suspend fun stationSongs(stationId: String): List<Song>? {
+        ready()
+        return synchronized(lock) {
+            val list = shelf.lists[DownloadList.keyOf(Source.station(stationId))] ?: return null
+            val songs = list.songs.mapNotNull { shelf.songs[it]?.takeIf { song -> song.file != null }?.song }
+            StationOrder.offline(songs, shelf.turns[list.key].orEmpty())
+        }
+    }
+
+    /** The songs of a download that are here, in its order. Null when it is none. */
+    suspend fun songsOf(source: Source): List<Song>? {
+        ready()
+        return shelf.let { shelf -> shelf.lists[DownloadList.keyOf(source)]?.let(shelf::songsHere) }
+    }
+
+    /** The songs that the player has, from the current one on. They keep their file when a list has others now. */
+    fun playerHas(trackIds: Set<String>): Unit = synchronized(lock) { line = trackIds }
+
+    /** [change] without what nothing wants any more, but for what the player has. */
+    private fun spared(change: DownloadChange, goneLists: Set<String> = emptySet()): DownloadChange {
+        val key = DownloadList.keyOf(InPlayer)
+        val before = shelf.lists[key]?.songs.orEmpty()
+        val songs = (before + without(goneLists + key, change).goneSongs).distinct().filter { it in line && shelf.songs[it]?.file != null }
+        return when {
+            songs.isEmpty() && before.isEmpty() -> without(goneLists, change)
+            songs.isEmpty() -> without(goneLists + key, change)
+            else -> without(goneLists, change.copy(lists = change.lists + DownloadList(InPlayer, songs)))
+        }
+    }
+
+    private inner class Keeper(private val o: Opened) : ListKeeper {
+        override val session get() = o.session
+        override val shelf get() = o.shelf
+        override val stationSongs get() = shelf.stationSize
+        override val isAllowed get() = opened === o && isAllowed()
+        override suspend fun chosen() = outbox.chosenOf(session)
+        override fun touches(key: String) = synchronized(lock) { touches[key] ?: 0 }
+
+        override suspend fun update(key: String, touches: Int, how: (DownloadList) -> ListUpdate?) {
+            val bans = outbox.bansOf(session)
+            withContext(disk) {
+                synchronized(lock) {
+                    if (opened !== o) return@synchronized
+                    val list = shelf.lists[key] ?: return@synchronized
+                    val next = how(list) ?: return@synchronized
+                    val changed = DownloadList(next.source, next.songs.map { it.id }.distinct(), next.read ?: now(), next.mark, again = list.again && touches != touches(key))
+                    val turns = if (next.turns.isEmpty()) emptyMap() else mapOf(changed.key to next.turns)
+                    commit(spared(DownloadChange(songs = told(next.songs, bans), lists = listOf(changed), turns = turns), setOf(key) - changed.key), plans = false)
+                }
+            }
+            saved(o)
+        }
+
+        override suspend fun remove(key: String) {
+            synchronized(lock) { if (opened === o) commit(spared(DownloadChange(), setOf(key)), plans = false) }
+            saved(o)
+        }
+    }
+
+    /** With the lock. Whether a list waits to be read again. */
+    private fun isTouched() = refresh != null && shelf.lists.values.any { it.again }
+
+    /** Brings the lists up to date: all of them, or those that wait for it. False: not now. */
+    private suspend fun lists(o: Opened, daily: Boolean): Boolean {
+        if (refresh == null || !(daily || synchronized(lock) { isTouched() })) return true
+        // The user may not be done: many likes in a row are one request.
+        while (true) delay(synchronized(lock) { touchedAt + SETTLE_MS - now() }.takeIf { it in 1..SETTLE_MS } ?: break)
+        val answer = refresh.run(Keeper(o), daily)
+        showProgress()
+        return answer == Answer.Done || failed(o.session, answer)
+    }
+
+    // --- Removing all ----------------------------------------------------------------------------
+
     /** All downloads of who is signed in, and what they were for. */
     suspend fun removeAll() {
+        val size = stationSize
         val session = synchronized(lock) { opened?.session } ?: return
         remove(session.owner)
         synchronized(lock) {
@@ -407,6 +626,7 @@ class Downloads(
         }
         _state.update { DownloadsState() }
         open(session)
+        setStationSize(size)
     }
 
     /** The downloads of other users: they are not here to do it. */
@@ -553,10 +773,10 @@ class Downloads(
 
     /** How long until there is something to do, or null for never. */
     private fun dueIn(): Long? {
-        if (shelf.songs.isEmpty() || shelf.notes[PAUSED] != null || opened?.session == dead) return null
+        if (shelf.lists.isEmpty() || shelf.notes[PAUSED] != null || opened?.session == dead) return null
         val missing = shelf.songs.values.filter { it.isMissing && !it.refused }
         val first = when {
-            isCheckDue() || missing.any { left(it.later) == 0L } -> 0
+            isCheckDue() || isTouched() || missing.any { left(it.later) == 0L } -> 0
             else -> minOf(note(CHECKED)!! + CHECK_EVERY_MS - now(), missing.minOfOrNull { left(it.later) } ?: Long.MAX_VALUE)
         }
         return maxOf(first, held())
@@ -596,7 +816,7 @@ class Downloads(
 
     /** The user opened the app, or changed something: a pause of our own is over. */
     fun hurry(): Unit = synchronized(lock) {
-        val o = opened ?: return
+        val o = opened ?: return run { hurriesLater = true }
         if (note(FULL) != null && free(o.dir) >= MIN_FREE) commit(DownloadChange(notes = mapOf(FULL to null, TOLD to "0")), plans = false)
         if (note(OLD) != null && outbox.hasDownloads(o.session.owner.server) == true) commit(DownloadChange(notes = mapOf(OLD to null)), plans = false)
         if (isRunning) {
@@ -639,19 +859,31 @@ class Downloads(
             opened
         }
         if (o == null || synchronized(lock) { dueIn() } != 0L) return false
+        val resumed = resumes()
+        // The player may be done with these.
+        synchronized(lock) {
+            if (line.isEmpty()) line = resumed
+            if (opened === o) commit(spared(DownloadChange()), plans = false)
+        }
         showProgress()
         if (!ask(o)) return stop == Stop.AGAIN
         do {
             // What came before this is on the shelf.
             synchronized(lock) { hurried = false }
+            if (!lists(o, daily = false)) break
             coroutineScope {
                 val watch = launch { combine(network, settings, ::isAllowed).collect { if (!it) synchronized(lock) { transfers.values.forEach { transfer -> transfer.cancel() } } } }
+                // A list that changes meanwhile does not wait for thousands of songs.
+                val follow = launch {
+                    do news.first { synchronized(lock) { isTouched() } } while (lists(o, daily = false))
+                }
                 coroutineScope { repeat(MOST_AT_ONCE) { launch { work(o) } } }
                 watch.cancel()
+                follow.cancel()
             }
             if (stop != Stop.AGAIN) askGone(o)
             if (stop == null) covers(o)
-        } while (stop == null && synchronized(lock) { hurried && opened === o })
+        } while (stop == null && synchronized(lock) { (hurried || isTouched()) && opened === o })
         saved(o)
         return stop == Stop.AGAIN
     }
@@ -691,6 +923,7 @@ class Downloads(
         for (some in files.chunked(DownloadServer.MOST_CHECKED).ifEmpty { listOf(emptyList()) }) {
             if (!check(o, some.toMap(), told = true)) return false
         }
+        if (!lists(o, daily = true)) return false
         val bans = server.bans(session)
         val banned = bans.value ?: return failed(session, bans.answer)
         val chosen = outbox.bansOf(session)
@@ -757,7 +990,10 @@ class Downloads(
                     else -> songs += song.copy(changed = false, file = song.file.copy(version = answer.version ?: song.file.version))
                 }
             }
-            val lists = if (gone.isEmpty()) emptyList() else shelf.lists.values.filter { list -> list.songs.any { it in gone } }.map { it.copy(songs = it.songs - gone) }
+            val lists = if (gone.isEmpty()) emptyList() else shelf.lists.values.filter { list -> list.songs.any { it in gone } }.map {
+                // Other songs may have come for them, unless the list was just read.
+                it.copy(songs = it.songs - gone, again = it.again || (it.source.canDownload && now() - it.read !in 0 until JUST_READ_MS))
+            }
             commit(without(emptySet(), DownloadChange(songs = songs.filter { it != shelf.songs[it.id] }, lists = lists), gone))
             maybeGone -= versions.keys
         }
@@ -820,9 +1056,9 @@ class Downloads(
 
     private suspend fun waitForNetwork(): Boolean = withTimeoutOrNull(SHORT_MS) { combine(network, settings, ::isAllowed).first { it } } != null
 
-    /** With the lock. In the order of the lists. */
+    /** With the lock. What the user asked for last comes first, and each list in its order: so a station can play soon. */
     private fun next(): DownloadedSong? {
-        for (list in shelf.lists.values) for (id in list.songs) {
+        for (list in shelf.lists.values.reversed()) for (id in list.songs) {
             val song = shelf.songs[id] ?: continue
             val waits = notBefore[id]?.let { it - now() in 1..SHORT_MS } == true || id in maybeGone
             if (song.isMissing && !song.refused && left(song.later) == 0L && !waits && id !in transfers) return song
@@ -1024,6 +1260,12 @@ class Downloads(
         /** Songs whose list could not be read any more. */
         val Recovered = Source("recovered", name = "Recovered downloads")
 
+        /** Songs that no list wants any more, until the player is done with them. No page shows this. */
+        val InPlayer = Source("in_player")
+
+        /** How many songs a station keeps when the user did not say. */
+        const val STATION_SONGS = 100
+
         /** What stays free for everything else on the phone. */
         const val MIN_FREE = 500L * 1024 * 1024
         const val MOST_AT_ONCE = 2
@@ -1046,6 +1288,10 @@ class Downloads(
         private const val FULL_MS = 3 * 3_600_000L
         private const val COVER_PAUSE_MS = 500L
 
+        /** So long after a change the user is done, probably. */
+        private const val SETTLE_MS = 5_000L
+        private const val JUST_READ_MS = 3_600_000L
+
         // Notes: until when, or since when. For TOLD it is how much room was missing.
         private const val WAIT = "wait"
         private const val OLD = "old"
@@ -1053,6 +1299,7 @@ class Downloads(
         private const val CHECKED = "checked"
         private const val TOLD = "told"
         private const val PAUSED = "paused"
+        internal const val STATION_SIZE = "station_songs"
 
         /** The key comes from the server. */
         private fun coverName(key: String) = "cover.${UUID.nameUUIDFromBytes(key.toByteArray())}"

@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -30,13 +32,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.felixclements.ownwave.R
 import io.github.felixclements.ownwave.ui.LibraryTab
 import io.github.felixclements.ownwave.ui.LocalKeyboard
+import io.github.felixclements.ownwave.ui.LocalNavigator
+import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.LocalTopInset
+import io.github.felixclements.ownwave.ui.common.OwIconButton
 import io.github.felixclements.ownwave.ui.common.PageTitle
 import io.github.felixclements.ownwave.ui.common.TabItem
 import io.github.felixclements.ownwave.ui.common.TabLine
@@ -155,6 +162,7 @@ private fun Modifier.overEdge(edge: Dp) = layout { measurable, constraints ->
 @Composable
 fun LibraryScreen(openTab: LibraryTab, openFilter: String = "") {
     val app = LocalAppData.current
+    val nav = LocalNavigator.current
     var tab by rememberSaveable(stateSaver = TabSaver) { mutableStateOf(openTab) }
     val grid = rememberPageGridState()
     val place = rememberSaveable(saver = PagePlace.saver(grid)) { PagePlace(grid) }
@@ -182,7 +190,9 @@ fun LibraryScreen(openTab: LibraryTab, openFilter: String = "") {
             wide("head") {
                 Column {
                     TopSpacer()
-                    PageTitle("Library", Modifier.padding(top = 8.dp))
+                    PageTitle("Library", Modifier.padding(top = 8.dp)) {
+                        OwIconButton(Icons.Default.Download, stringResource(R.string.downloads), { nav.push(Route.Downloads) }, size = 48.dp, iconSize = 24.dp)
+                    }
                     TabLine(
                         LibraryTab.entries.map { TabItem(it, it.label) },
                         tab,

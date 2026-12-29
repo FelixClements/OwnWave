@@ -1,6 +1,7 @@
 package io.github.felixclements.ownwave.outbox
 
 import io.github.felixclements.ownwave.data.Answer
+import io.github.felixclements.ownwave.downloads.chosenOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -716,6 +717,25 @@ class OutboxTest {
         assertNull(p.outbox.choices.value.liked("a"))
         assertNull(p.outbox.choicesOf(ben).liked("a"))
         assertEquals(true, p.outbox.choicesOf(anna).liked("a"))
+    }
+
+    @Test fun `knows for the downloads what the server may not know yet, by station and only of one user`() = phone { p ->
+        p.offline()
+        p.like("a")
+        p.play("a")
+        p.play("b")
+        p.outbox.add(anna, Report.Play("c", null))
+        p.play("d", by = ben)
+        p.pass(1)
+        p.restart()
+        p.pass(1)
+        val of = backgroundScope.async { p.outbox.chosenOf(anna) to p.outbox.chosenOf(ben) }
+        p.pass(1)
+        val (hers, his) = of.getCompleted()
+        assertEquals(mapOf("s" to setOf("a", "b")), hers.plays)
+        assertEquals(true, hers.choices.liked("a"))
+        assertEquals(mapOf("s" to setOf("d")), his.plays)
+        assertNull(his.choices.liked("a"))
     }
 
     @Test fun `tells what the server took and what it refused`() = phone { p ->

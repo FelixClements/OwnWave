@@ -53,6 +53,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +91,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -119,6 +122,8 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import io.github.felixclements.ownwave.R
+import io.github.felixclements.ownwave.ui.downloads.LocalDownloadMarks
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlin.math.roundToInt
 
@@ -277,6 +282,11 @@ fun OwIconButton(
     ) {
         Icon(icon, contentDescription = null, tint = tint ?: if (active) Ow.Accent else Ow.Muted, modifier = Modifier.size(iconSize))
     }
+}
+
+@Composable
+private fun DownloadMark(here: State<Boolean>, label: String?) {
+    if (here.value) Icon(Icons.Default.DownloadDone, label, tint = Ow.Accent, modifier = Modifier.size(14.dp))
 }
 
 /** The web's Sparkle: the star of a similar song. The three stars of `AutoAwesome` are Enhance's. */
@@ -791,6 +801,8 @@ fun TrackRow(
     playing: Boolean = false,
     /** Lists leave this song out. */
     banned: Boolean = false,
+    /** The song, for the mark of those that are on the phone. */
+    trackId: String? = null,
     onClick: (() -> Unit)? = null,
     clickLabel: String = "Play $title",
     menu: SongMenuTarget? = null,
@@ -803,6 +815,9 @@ fun TrackRow(
     val opened = rememberSongMenu()
     if (opened.open != null) LaunchedEffect(Unit) { onMenu() }
     val hold = menu?.takeUnless { it.isEmpty }
+    // Read only where it is drawn and said: the row is not drawn anew for it.
+    val here = trackId?.let(LocalDownloadMarks.current::of)
+    val downloaded = stringResource(R.string.download_mark)
     val pad = if (onClick != null) 12.dp else 8.dp
     Row(
         modifier
@@ -823,7 +838,7 @@ fun TrackRow(
                         onClick = onClick,
                     ).semantics {
                         contentDescription = clickLabel
-                        val state = listOfNotNull(if (!current) null else if (playing) "Playing" else "Paused", place)
+                        val state = listOfNotNull(if (!current) null else if (playing) "Playing" else "Paused", place, downloaded.takeIf { here?.value == true })
                         if (state.isNotEmpty()) stateDescription = state.joinToString()
                         if (actions.isNotEmpty()) customActions = actions
                     },
@@ -858,6 +873,8 @@ fun TrackRow(
                             modifier = Modifier.weight(1f, fill = false).alpha(if (banned) 0.5f else 1f).then(if (onClick != null) Modifier.clearAndSetSemantics {} else Modifier),
                         )
                         if (banned) Icon(Icons.Default.Block, "Never plays", tint = Ow.Muted, modifier = Modifier.size(14.dp))
+                        // The button says it already.
+                        if (here != null) DownloadMark(here, if (onClick == null) downloaded else null)
                     }
                     subtitle(PaddingValues(bottom = pad))
                 }

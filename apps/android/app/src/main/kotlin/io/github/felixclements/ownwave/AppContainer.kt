@@ -15,6 +15,7 @@ import io.github.felixclements.ownwave.auth.TokenCipher
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.data.Answer
 import io.github.felixclements.ownwave.data.ApiFactory
+import io.github.felixclements.ownwave.data.Net
 import io.github.felixclements.ownwave.data.PlaybackRepository
 import io.github.felixclements.ownwave.data.RecentSearches
 import io.github.felixclements.ownwave.data.ResumeStore
@@ -28,15 +29,23 @@ import io.github.felixclements.ownwave.data.yourMusicRequests
 import io.github.felixclements.ownwave.downloads.DownloadJobs
 import io.github.felixclements.ownwave.downloads.DownloadNotices
 import io.github.felixclements.ownwave.downloads.DownloadRequests
+import io.github.felixclements.ownwave.downloads.DownloadSettings
+import io.github.felixclements.ownwave.downloads.DownloadSwitches
 import io.github.felixclements.ownwave.downloads.Downloads
+import io.github.felixclements.ownwave.downloads.ListRefresh
+import io.github.felixclements.ownwave.downloads.ListRequests
+import io.github.felixclements.ownwave.downloads.ListServer
 import io.github.felixclements.ownwave.downloads.OutboxKnows
 import io.github.felixclements.ownwave.downloads.SavedCovers
+import io.github.felixclements.ownwave.downloads.chosenOf
 import io.github.felixclements.ownwave.outbox.Answered
 import io.github.felixclements.ownwave.outbox.ChosenAnswers
 import io.github.felixclements.ownwave.outbox.JobWaker
 import io.github.felixclements.ownwave.outbox.Outbox
 import io.github.felixclements.ownwave.outbox.OutboxFile
 import io.github.felixclements.ownwave.outbox.Report
+import io.github.felixclements.ownwave.outbox.owner
+import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.library.YourMusic
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylists
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylistsOfUser
@@ -143,6 +152,12 @@ class AppContainer(context: Context) {
         if (it.report is Report.Switch) answered.tryEmit(it)
     }
 
+    /** What the phone is connected to. Null: nothing. */
+    val network: StateFlow<Net?> = context.currentNet()
+
+    /** Reads what the downloaded stations and lists have. */
+    val lists: ListServer = ListRequests(apis)
+
     /** The songs on the phone. They outlive a session that the server ended, as the outbox does. */
     val downloads: Downloads = Downloads(
         File(context.noBackupFilesDir, "downloads"),
@@ -151,10 +166,11 @@ class AppContainer(context: Context) {
         io = Dispatchers.IO,
         sessions = sessionStore.state,
         settings = settingsStore.downloads,
-        network = context.currentNet(),
+        network = network,
         server = DownloadRequests(httpClient, apis),
         outbox = object : OutboxKnows {
             override val changes get() = outbox.choices
+            override suspend fun chosenOf(session: Session) = outbox.chosenOf(session)
             override fun hasDownloads(server: String) = outbox.hasDownloads(server)
             override fun learned(session: Session, answer: Answer) = outbox.learned(session, answer)
 
@@ -165,11 +181,21 @@ class AppContainer(context: Context) {
         },
         waker = DownloadJobs(context),
         tell = { DownloadNotices(context).tell(it) },
+        refresh = ListRefresh(lists),
+        resumes = { setOfNotNull(resumeStore.load()?.song()?.id) },
     )
+
+    /** The download switches of the pages. */
+    val downloadSwitches = OfUser(sessionStore.state, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), { session, scope ->
+        DownloadSwitches(session, scope, downloads, lists, { (settingsStore.downloads.value ?: DownloadSettings()).quality }) { outbox.chosenOf(session) }
+    }, DownloadSwitches::end)
 
     /** What the user does with their own playlists outlives the screens, and ends with the session. */
     val personalPlaylists = PersonalPlaylistsOfUser(sessionStore.state, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)) { session, scope ->
-        PersonalPlaylists(apis.forServer(session.server).personalPlaylistRequests(), scope)
+        PersonalPlaylists(apis.forServer(session.server).personalPlaylistRequests(), scope) { id, now ->
+            // A deleted one goes when the server says twice that it is gone.
+            downloads.touch(session.owner, Source.personalPlaylist(id, now?.name.orEmpty()), now?.version)
+        }
     }
 
     /** The releases they saved and the artists they follow, for the pages and for Android Auto. */

@@ -137,8 +137,16 @@ class ApiFactory(private val client: OkHttpClient) {
         ).also { lastReports = it }
     }
 
-    /** What the downloads ask, each with the token of [session] or not at all. */
-    fun ofSession(session: Session): PlaybackApi = retrofit(SentBy(session)).create(PlaybackApi::class.java)
+    /** What the downloads ask, each with the token of one session or not at all. Nothing is sent twice. */
+    class OfSession internal constructor(retrofit: Retrofit) {
+        val playback: PlaybackApi = retrofit.create(PlaybackApi::class.java)
+        val stations: StationsApi = retrofit.create(StationsApi::class.java)
+        val library: LibraryApi = retrofit.create(LibraryApi::class.java)
+        val playlists: PlaylistsApi = retrofit.create(PlaylistsApi::class.java)
+        val personalPlaylists: PersonalPlaylistsApi = retrofit.create(PersonalPlaylistsApi::class.java)
+    }
+
+    fun ofSession(session: Session) = OfSession(retrofit(SentBy(session)))
 
     private fun retrofit(by: SentBy) = retrofit(by.session.server)
         .callFactory { reportsClient.newCall(it.newBuilder().tag(SentBy::class.java, by).build()) }.build()

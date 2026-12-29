@@ -36,7 +36,12 @@ class PlaylistMessage(val text: String, val action: String? = null, internal val
  * when the user leaves the page or turns the phone, and Undo works from everywhere. It ends with the
  * session ([end]), and [scope] with it. Used from the main thread, which [scope] runs on.
  */
-class PersonalPlaylists(private val requests: PersonalPlaylistsRequests, private val scope: CoroutineScope) {
+class PersonalPlaylists(
+    private val requests: PersonalPlaylistsRequests,
+    private val scope: CoroutineScope,
+    /** Hears each answer about one of them. Null: it is gone. */
+    private val changed: (id: String, now: PersonalPlaylist?) -> Unit = { _, _ -> },
+) {
     private val changes = HashMap<String, PlaylistChanges>()
     private var ended = false
 
@@ -82,6 +87,7 @@ class PersonalPlaylists(private val requests: PersonalPlaylistsRequests, private
     /** The list of playlists follows each answer about one of them. */
     private fun tell(id: String, now: PersonalPlaylist?) {
         told++
+        changed(id, now)
         val before = _all.value
         _all.update { list ->
             val others = list?.filter { it.id != id }

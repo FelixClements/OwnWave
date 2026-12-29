@@ -67,7 +67,9 @@ import io.github.felixclements.ownwave.data.QueueJson
 import io.github.felixclements.ownwave.data.ResumePoint
 import io.github.felixclements.ownwave.data.SavedQueue
 import io.github.felixclements.ownwave.data.StationPreviews
+import io.github.felixclements.ownwave.downloads.Chosen
 import io.github.felixclements.ownwave.downloads.Downloads
+import io.github.felixclements.ownwave.downloads.chosenOf
 import io.github.felixclements.ownwave.outbox.Answered
 import io.github.felixclements.ownwave.outbox.Report
 import io.github.felixclements.ownwave.outbox.owner
@@ -138,12 +140,12 @@ class PlaybackService : MediaLibraryService() {
     private var librarySession: MediaLibrarySession? = null
 
     private val queuedPlayer = QueuedPlayer()
-    private val queue = PlaybackQueue(
+    private val queue: PlaybackQueue = PlaybackQueue(
         queuedPlayer,
         scope,
-        loadStation = { id -> signedIn { s -> container.playbackRepository.queue(s, id).map { it.map(QueueTrack::toSong) } } },
+        loadStation = { stationSongs.of(it) },
         loadPage = { source, offset, limit ->
-            signedIn { s ->
+            downloadedPage(source, offset) ?: signedIn { s ->
                 container.apiFactory.forServer(s.server).songPage(source, offset, limit) { container.yourMusic.of(s).movedRelease(it).getOrNull() }
             }
         },
@@ -151,6 +153,13 @@ class PlaybackService : MediaLibraryService() {
         findSimilar = { like, leaveOut ->
             signedIn { s -> container.playbackRepository.similarSongs(s, like, leaveOut).map { it.map(QueueTrack::toSong) } }
         },
+    )
+    private val stationSongs: StationSongs = StationSongs(
+        hasNetwork = { container.network.value != null },
+        ask = { id -> signedIn { s -> container.playbackRepository.queue(s, id).map { it.map(QueueTrack::toSong) } } },
+        downloaded = { container.downloads.stationSongs(it) },
+        chosen = { session?.let { s -> container.outbox.chosenOf(s) } ?: Chosen() },
+        isUrgent = { queue.isStarting || !player.hasNextMediaItem() },
     )
     private val preloadDelay = PreloadDelay()
     private val playReporter = PlayReporter()
@@ -416,6 +425,7 @@ class PlaybackService : MediaLibraryService() {
         endListen(Listen.EndReason.STOPPED)
         container.beforeSignOut = {}
         container.downloads.playerNeedsNetwork(false)
+        container.downloads.playerHas(emptySet())
         scope.cancel()
         librarySession?.run {
             player.release()
@@ -432,6 +442,13 @@ class PlaybackService : MediaLibraryService() {
 
     private suspend fun <T> signedIn(call: suspend (Session) -> Result<T>): Result<T> =
         session?.let { call(it) } ?: Result.failure(IOException("Not signed in"))
+
+    /** The rest of a downloaded list, for one that goes on without a network. */
+    private suspend fun downloadedPage(source: Source, offset: Int): Result<SongPage>? {
+        if (container.network.value != null) return null
+        val songs = container.downloads.songsOf(source) ?: return null
+        return Result.success(SongPage(songs.drop(offset), offset, maxOf(offset, songs.size), more = false))
+    }
 
     /** On the player's loading thread, which Media3 interrupts when the song is no longer needed. */
     private fun waitForTurn(trackId: String?) {
@@ -805,7 +822,19 @@ class PlaybackService : MediaLibraryService() {
         if (!playReporter.shouldReport(currentPlay ?: return, player.currentPosition, durationMs())) return
         val s = session ?: return
         container.outbox.add(s, Report.Play(track.trackId, track.stationId))
+        heard(counts = true)
     }
+
+    /** A downloaded station remembers what had its turn, also without a connection. */
+    private fun heard(counts: Boolean = false) {
+        val track = currentTrack() ?: return
+        container.downloads.heard((session ?: return).owner, track.stationId ?: return, track.trackId, counts)
+    }
+
+    /** These keep their file, whatever a downloaded station exchanges meanwhile. */
+    private fun tellLine() = container.downloads.playerHas(
+        (player.currentMediaItemIndex until player.mediaItemCount).mapNotNullTo(HashSet()) { MediaIds.parseTrack(player.getMediaItemAt(it).mediaId)?.trackId },
+    )
 
     private fun durationMs() = player.duration.takeIf { it != C.TIME_UNSET } ?: player.currentMediaItem?.mediaMetadata?.durationMs ?: 0L
 
@@ -843,6 +872,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             if (!timeline.isEmpty) headsetStart?.complete()
+            tellLine()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -860,7 +890,9 @@ class PlaybackService : MediaLibraryService() {
             playReporter.sound(player.isPlaying) // a gapless change never stops playing
             // A file without sound would start over many times a second.
             if (again && (listen?.secondsHeard ?: 0.0) < MIN_REPEAT_S) queue.onUnplayable()
+            if (player.isPlaying) heard()
             if (player.isPlaying) queue.onHeard() else queue.fill()
+            tellLine()
             publishState()
             saveResumePoint()
         }
@@ -882,6 +914,7 @@ class PlaybackService : MediaLibraryService() {
             playReporter.sound(isPlaying)
             if (isPlaying) {
                 startProgressChecks()
+                heard()
                 queue.onHeard()
             } else {
                 progressJob?.cancel()
@@ -934,7 +967,7 @@ class PlaybackService : MediaLibraryService() {
             when {
                 session == null || code == 401 -> Unit
                 triesAgain(error) -> Unit
-                skippable || isLost -> queue.onUnplayable()
+                skippable || isLost -> queue.onUnplayable(isLost)
                 player.playWhenReady -> queuedPlayer.problem(if (code == 429) "Playback stopped: too many requests. Try again in a minute." else "Playback stopped: could not load the song.")
             }
         }
@@ -1125,8 +1158,9 @@ class PlaybackService : MediaLibraryService() {
                 ?: query?.let { stationForVoice(it) ?: throw IOException("No station matches \"$it\"") }
             if (station != null) {
                 val s = session ?: throw IOException("Not signed in")
-                // Play what the station page shows; the server reshuffles on every fetch.
+                // Play what the station page shows; the server reshuffles on every fetch. Without a network only the downloads play.
                 val shown = StationPreviews.take(s.server, station)?.map(QueueTrack::toSong)
+                    ?.takeUnless { container.network.value == null && !container.downloads.stationSongs(station).isNullOrEmpty() }
                 val source = Source.station(station)
                 MediaSession.MediaItemsWithStartPosition(queue.startStation(station, shown).map { it.toMediaItem(source) }, 0, C.TIME_UNSET)
             } else {

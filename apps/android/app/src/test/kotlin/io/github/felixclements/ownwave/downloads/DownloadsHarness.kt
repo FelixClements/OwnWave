@@ -10,6 +10,7 @@ import io.github.felixclements.ownwave.data.Pauses
 import io.github.felixclements.ownwave.outbox.DAY
 import io.github.felixclements.ownwave.outbox.MINUTE
 import io.github.felixclements.ownwave.outbox.Phone.Companion.START
+import io.github.felixclements.ownwave.outbox.Report
 import io.github.felixclements.ownwave.outbox.SECOND
 import io.github.felixclements.ownwave.outbox.anna
 import io.github.felixclements.ownwave.outbox.owner
@@ -24,6 +25,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -165,7 +167,7 @@ class FakeDownloads(private val now: () -> Long) : DownloadServer {
 
 /** A phone with a disk, a network and an Android that starts jobs, whose app can be killed and started again. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class DownloadPhone(private val test: TestScope, val root: File, signedIn: Session? = anna) {
+class DownloadPhone(private val test: TestScope, val root: File, signedIn: Session? = anna, lists: ((() -> Long) -> ListServer)? = null) {
     var clockOff = 0L
     val sessions = MutableStateFlow(state(signedIn))
     val settings = MutableStateFlow<DownloadSettings?>(DownloadSettings())
@@ -179,19 +181,30 @@ class DownloadPhone(private val test: TestScope, val root: File, signedIn: Sessi
     var room = 100 * GB
     val told = mutableListOf<DownloadNotice>()
 
+    private val listServer = lists?.invoke(::trueNow)
+
     // --- The outbox ---
 
+    /** The likes and hides that wait, and the plays, by station. */
+    val waiting = MutableStateFlow(Chosen())
     val chosen = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val known = HashMap<String, Boolean>()
     private val outbox = object : OutboxKnows {
-        override val changes get() = chosen
+        override val changes get() = merge(chosen, waiting)
         override suspend fun bansOf(session: Session) = chosen.value
+        override suspend fun chosenOf(session: Session) = Chosen(
+            chosen.value.entries.fold(waiting.value.choices) { all, (id, on) -> all.with(Report.Topic(Report.What.BAN, id, null), on) },
+            waiting.value.plays,
+        )
         override fun hasDownloads(server: String) = known[server]
         override fun learned(session: Session, answer: Answer) {
             if (answer == Answer.Done) known[session.owner.server] = true
             if (answer is Answer.Refused) known[session.owner.server] = false
         }
     }
+
+    /** What the player would go on with. */
+    var resumes = emptySet<String>()
 
     // --- Android ---
 
@@ -287,6 +300,8 @@ class DownloadPhone(private val test: TestScope, val root: File, signedIn: Sessi
             root, scope, disk = disk, io = dispatcher, sessions, settings, network, server, outbox, waker,
             tell = { told += it }, now = { trueNow() + clockOff }, pauses = Pauses(2_000, 60_000) { 1.0 },
             free = { if (room > 50 * GB) room else room - root.walkBottomUp().filter { it.isFile }.sumOf { it.length() } },
+            resumes = { resumes },
+            refresh = listServer?.let { ListRefresh(it) { trueNow() + clockOff } },
         )
     }
 
@@ -343,6 +358,18 @@ class DownloadPhone(private val test: TestScope, val root: File, signedIn: Sessi
         scope.launch { result = runCatching { downloads.block() } }
         pass(0)
         return result!!.getOrThrow()
+    }
+
+    /** The same for what takes some time. */
+    fun <T> takes(block: suspend () -> T): T {
+        var result: Result<T>? = null
+        scope.launch { result = runCatching { block() } }
+        while (true) result?.let { return it.getOrThrow() } ?: pass(100)
+    }
+
+    /** Something that happens while something else waits. */
+    fun sideways(block: suspend () -> Unit) {
+        scope.launch { block() }
     }
 
     fun put(source: Source, vararg ids: String, by: Session = anna) = wait { change(by) { put(source, songs(*ids)) } }

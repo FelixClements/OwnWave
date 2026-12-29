@@ -64,6 +64,19 @@ class PersonalPlaylistsTest {
 
     // Adding
 
+    @Test fun `the downloads hear of each change, with its new version`() = runTest {
+        val heard = mutableListOf<Pair<String, String?>>()
+        val user = PersonalPlaylists(server.requests, CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())) { id, now -> heard += id to now?.version }
+        ask(user, one("t1")).make("Night")
+        runCurrent()
+        assertEquals(listOf("n1"), heard.map { it.first }.distinct())
+        assertEquals(user.all.value!!.single().version, heard.last().second)
+        val before = heard.size
+        add(user, one("t2"), "Night")
+        assertTrue(heard.size > before)
+        assertEquals(user.all.value!!.single().version, heard.last().second)
+    }
+
     @Test fun `without a playlist it asks for a name, makes one and adds in one go`() = runTest {
         val user = user()
         val dialog = ask(user, one("t1"))

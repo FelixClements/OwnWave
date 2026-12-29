@@ -1334,13 +1334,14 @@ class PlaybackQueue(
     /**
      * The server cannot serve the current song (gone, or a file it cannot decode). A station drops
      * it. A list passes over it. Both stop when [MAX_FAILURES] in a row fail: then it is not the song.
+     * That does not count for a station whose downloaded file [isLost]: it has others, and they get fewer.
      */
-    fun onUnplayable() {
+    fun onUnplayable(isLost: Boolean = false) {
         // The song that waits after the end of the list, for one.
         if (!player.wantsToPlay) return
         val station = run?.source?.isStation == true
         player.endListen(Listen.EndReason.STOPPED)
-        if (++failures >= if (station) MAX_FAILURES + 1 else MAX_FAILURES) {
+        if (!(isLost && station) && ++failures >= if (station) MAX_FAILURES + 1 else MAX_FAILURES) {
             failures = 0
             player.pause()
             player.problem("Playback stopped: several songs in a row could not be played.")
