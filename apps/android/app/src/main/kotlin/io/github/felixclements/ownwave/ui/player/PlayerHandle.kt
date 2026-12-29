@@ -154,6 +154,9 @@ class PlayerHandle(
         hides += choices.hides
     }
 
+    /** The pages show songs that the server has banned or hidden since. */
+    private var isStale = false
+
     /** The server has the last word. The pages read again what it says about a ban, and after it refused something. */
     fun answered(answer: Answered) {
         val switch = answer.report as? Report.Switch ?: return
@@ -167,7 +170,13 @@ class PlayerHandle(
         // The user can have changed it again since.
         chosen(outbox.choices.value)
         if (!answer.accepted) vm.say("Your server did not take that. The song may be gone from the library.")
-        if (!answer.accepted || switch.what != What.LIKE) app.invalidate()
+        if (!answer.accepted || switch.what != What.LIKE) isStale = true
+        // Many can wait after a time without the server: the pages read again after the last one.
+        val more = outbox.entries.value.any { it.owner == answer.owner && (it.report as? Report.Switch)?.what in setOf(What.BAN, What.HIDE) }
+        if (isStale && !more) {
+            isStale = false
+            app.invalidate()
+        }
     }
 }
 

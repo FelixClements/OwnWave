@@ -123,6 +123,14 @@ class ReachTest {
         assertEquals(1, asked.size)
     }
 
+    @Test fun `a download that the server takes long to make asks nothing`() = runTest {
+        val reach = reach()
+        val download = reach.waiting(isWaitedFor = false) { error("It is on its way") }
+        pass(30_000)
+        assertEquals(0, asked.size)
+        download.close()
+    }
+
     @Test fun `it asks less and less often whether the server is back, and only while somebody uses the app`() = runTest {
         server = Server.REFUSES
         val reach = reach()

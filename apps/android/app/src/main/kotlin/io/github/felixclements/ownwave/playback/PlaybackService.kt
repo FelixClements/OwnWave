@@ -326,6 +326,16 @@ class PlaybackService : MediaLibraryService() {
                 publishState()
             }
         }
+        restored = scope.launch {
+            queue.setPlayOn(app.settingsStore.playOn.filterNotNull().first())
+            val state = app.sessionStore.state.first { it !is SessionState.Loading } as? SessionState.SignedIn ?: return@launch
+            // Without the server only these can play.
+            if (app.reach.current != null) app.downloads.loaded()
+            app.outbox.loaded()
+            app.outbox.choicesOf(state.session).bans.forEach { (id, on) -> queue.setBanned(id, on) }
+            savedQueue = app.resumeStore.loadQueue()
+            queue.restore(savedQueue.queued, savedQueue.repeat)
+        }
         scope.launch {
             var before = app.reach.current
             app.reach.why.collect { why ->
@@ -339,16 +349,6 @@ class PlaybackService : MediaLibraryService() {
                 }
                 before = why
             }
-        }
-        restored = scope.launch {
-            queue.setPlayOn(app.settingsStore.playOn.filterNotNull().first())
-            val state = app.sessionStore.state.first { it !is SessionState.Loading } as? SessionState.SignedIn ?: return@launch
-            // Without the server only these can play.
-            if (app.reach.current != null) app.downloads.loaded()
-            app.outbox.loaded()
-            app.outbox.choicesOf(state.session).bans.forEach { (id, on) -> queue.setBanned(id, on) }
-            savedQueue = app.resumeStore.loadQueue()
-            queue.restore(savedQueue.queued, savedQueue.repeat)
         }
         scope.launch {
             var last: SessionState = SessionState.Loading
@@ -1247,7 +1247,16 @@ class PlaybackService : MediaLibraryService() {
                 return@future startList(list)
             }
             val station = request?.mediaId?.let(MediaIds::parseStation)
-                ?: query?.let { stationForVoice(it) ?: throw IOException("No station matches \"$it\"") }
+                ?: query?.let {
+                    val found = try {
+                        stationForVoice(it)
+                    } catch (e: IOException) {
+                        // The server went away with this request.
+                        if (it.isBlank() || container.reach.current == null) throw e
+                        return@future playDownload(it, seesYourMusic(controller))
+                    }
+                    found ?: throw IOException("No station matches \"$it\"")
+                }
             if (station != null) {
                 startStationNow(station)
             } else {
@@ -1399,7 +1408,6 @@ class PlaybackService : MediaLibraryService() {
             }
             val sees = seesYourMusic(browser)
             if (!sees && CarTree.isYourMusic(parentId)) return@future error(SessionError(SessionError.ERROR_PERMISSION_DENIED, "Stations only"), params)
-            lookForServer()
             var entries = when {
                 container.reach.current != null -> downloaded(parentId, sees, page, pageSize)
                 sees -> carTree.children(parentId, browser, page, pageSize, server)
@@ -1477,6 +1485,7 @@ class PlaybackService : MediaLibraryService() {
 
     /** A page of what a car shows without the server. */
     private suspend fun downloaded(node: String, seesYourMusic: Boolean, page: Int, pageSize: Int): Result<List<BrowseEntry>> {
+        lookForServer()
         val shelf = container.downloads.loaded()
         return Result.success(BrowseTree.page(withContext(Dispatchers.Default) { carDownloads.children(shelf, node, seesYourMusic) }, page, pageSize))
     }

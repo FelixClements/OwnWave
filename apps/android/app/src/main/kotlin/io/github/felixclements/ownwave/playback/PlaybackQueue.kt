@@ -1209,7 +1209,7 @@ class PlaybackQueue(
             player.index + 1 < player.size -> next()
             run == null -> if (current?.key != null || leaving != null) {
                 returnPassed()
-                if (away.isNotEmpty()) player.problem("Playback stopped: the songs you queued are not on this phone. ${whyNot().orEmpty()}")
+                if (away.isNotEmpty()) player.problem("The songs you queued are not on this phone. ${whyNot().orEmpty()}")
                 empty()
             }
             failure != null || (list != null && run.isCut(list)) -> {
@@ -1217,7 +1217,7 @@ class PlaybackQueue(
                 player.pause()
                 player.stop()
                 val what = run.source.name.ifEmpty { "this station" }
-                player.problem(whyNot()?.let { "Playback stopped: nothing more of $what is on this phone. $it" } ?: "Could not load more songs of $what.")
+                player.problem(whyNot()?.let { "Nothing more of $what is on this phone. $it" } ?: "Could not load more songs of $what.")
             }
             follows -> waitForSimilar(run)
             run.source.isStation || list == null || (list.more && !run.similarEnds) || needsTop(run, list) -> {

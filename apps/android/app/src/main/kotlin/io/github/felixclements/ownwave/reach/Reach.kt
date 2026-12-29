@@ -191,13 +191,14 @@ class Reach(
 
     /** A request that waits for its answer, until it is closed. */
     inner class Waiting internal constructor(internal val cancel: (() -> Unit)?) : AutoCloseable {
-        private val slow = scope.launch {
+        /** What nobody waits for can take long: a server makes the file of a download first. */
+        private val slow = if (cancel == null) null else scope.launch {
             delay(SLOW_MS)
             if (isActive && now() - synchronized(lock) { checkedAt } > SURE_MS) check()
         }
 
         override fun close() {
-            slow.cancel()
+            slow?.cancel()
             synchronized(waiting) { waiting -= this }
         }
     }
