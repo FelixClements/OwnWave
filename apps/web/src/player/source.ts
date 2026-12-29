@@ -1,4 +1,4 @@
-import type { Artist, ArtistPage, PersonalPlaylist, QueueTrack, ReleasePage, Station, Track } from '@/api/types';
+import type { Artist, ArtistPage, PersonalPlaylist, Playlist, PlaylistItem, PlaylistPage, QueueTrack, ReleasePage, Station, Track } from '@/api/types';
 import { discsOf } from '@/lib/discs';
 import type { PlayedFrom } from './listens';
 
@@ -15,6 +15,7 @@ export type Source = PlayedFrom & {
 export const stationSource = (s: Pick<Station, 'id' | 'name'>): Source => ({ type: 'station', id: s.id, name: s.name, href: `/station/${s.id}` });
 export const artistSource = (a: Pick<Artist, 'id' | 'name'>): Source => ({ type: 'artist', id: a.id, name: a.name, href: `/artist/${a.id}` });
 export const releaseSource = (r: Pick<ReleasePage, 'id' | 'title'>): Source => ({ type: 'release', id: r.id, name: r.title, href: `/release/${r.id}` });
+export const playlistSource = (p: Pick<Playlist, 'id' | 'name'>): Source => ({ type: 'playlist', id: p.id, name: p.name, href: `/playlist/${p.id}` });
 export const personalPlaylistSource = (p: Pick<PersonalPlaylist, 'id' | 'name'>): Source => ({ type: 'personal_playlist', id: p.id, name: p.name, href: `/personal-playlist/${p.id}` });
 
 /** Whether they are the same. Similar songs link to the page of their list, but are not that list. */
@@ -73,6 +74,22 @@ export const artistList = (page: ArtistPage): SongList => ({ source: artistSourc
 
 /** The songs of a release in the order its page shows them. */
 export const releaseList = (page: ReleasePage): SongList => ({ source: releaseSource(page), songs: discsOf(page.songs).flatMap((d) => d.songs.map(({ song }) => listSong(song))) });
+
+/** The local song of a track of a Spotify playlist that has one. */
+export const itemSong = (i: PlaylistItem): ListSong => ({
+  id: i.track_id!,
+  key: i.spotify_track_id,
+  title: i.local_title ?? i.title,
+  artist: i.local_artist ?? i.artists.join(', '),
+  artists: i.local_artists,
+  duration_seconds: i.duration_seconds,
+  release_id: i.release_id,
+  liked: i.liked,
+  banned: i.banned,
+});
+
+/** The songs of a Spotify playlist that are in the library, without those an admin hid. */
+export const playlistList = ({ playlist, items }: PlaylistPage): SongList => ({ source: playlistSource(playlist), songs: items.filter((i) => i.track_id && !i.hidden).map(itemSong) });
 
 /** The server gives at most this many songs at a time. */
 const MAX_PAGE = 200;

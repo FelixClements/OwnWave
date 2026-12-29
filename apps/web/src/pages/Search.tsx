@@ -14,7 +14,7 @@ import { topResult, type TopResult } from '@/lib/search';
 import { coverUrl, usePlayer } from '@/player/PlayerProvider';
 import { personalPlaylistSource, stationSource, type ListSong, type SongList } from '@/player/source';
 import { ArtistCard, PersonalPlaylistCard, ReleaseCard, releaseSubtitle } from '@/components/cards';
-import { ArtistLinks, Card, CardGrid, ReleaseLink, Section, artistCover, personalPlaylistCover, releaseCover, stationCover } from '@/components/media';
+import { ArtistLinks, Card, CardGrid, ReleaseLink, Section, artistCover, personalPlaylistCover, releaseCover, stationCover, useStationPlay } from '@/components/media';
 import { BannedMark, SongArt, SongRow, useListPlay, useSongList, type RowState } from '@/components/songs';
 import { Art, Button, Chip, Empty, ErrorText, IconButton, PlayButton, Spinner } from '@/components/ui';
 
@@ -153,16 +153,11 @@ const Hit = memo(function Hit({ song, banned, ...state }: RowState & { song: Lis
   );
 });
 
-/** Plays a station that was found, or pauses it. */
-function useStationPlay({ station_id: id = '', title: name }: SearchHit) {
-  const player = usePlayer();
-  const active = player.station?.id === id;
-  return { active, playing: active && player.playing, onPlay: () => (active ? player.toggle() : void player.playStation({ id, name })) };
-}
+const stationOf = ({ station_id: id = '', title: name }: SearchHit) => ({ id, name });
 
 /** A station as a row with its button. All have the same height, so the songs below keep their place. */
 function StationTile({ hit }: { hit: SearchHit }) {
-  const { active, playing, onPlay } = useStationPlay(hit);
+  const { active, playing, onPlay } = useStationPlay(stationOf(hit));
   return (
     <li className="relative flex h-20 min-w-0 items-center gap-3 rounded-lg bg-card p-2.5 transition hover:bg-raised">
       <Art src={stationCover(hit.station_id ?? '')} name={hit.title} className="h-[60px] w-[60px]" />
@@ -191,7 +186,7 @@ function StationHitCard({ hit }: { hit: SearchHit }) {
       title={hit.title}
       subtitle={REASONS[hit.reason] ?? 'Station'}
       playLabel={`Play ${hit.title}`}
-      {...useStationPlay(hit)}
+      {...useStationPlay(stationOf(hit))}
     />
   );
 }
@@ -238,7 +233,7 @@ function TopStation({ hit }: { hit: SearchHit }) {
       kind="Station"
       about={hit.reason === 'station' ? undefined : REASONS[hit.reason]}
       playLabel={`Play ${hit.title}`}
-      {...useStationPlay(hit)}
+      {...useStationPlay(stationOf(hit))}
     />
   );
 }

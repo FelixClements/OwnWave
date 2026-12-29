@@ -8,8 +8,10 @@ import type {
   Feedback,
   GenreReport,
   GenreStationSettings,
+  Home,
   OutsideSource,
   PersonalPlaylist,
+  Playlist,
   QueueTrack,
   ReleaseHit,
   ReleasePage,
@@ -21,13 +23,15 @@ import type {
   StationRequest,
   StationSuggestion,
 } from '@/api/types';
-import { artistList, artistSource, personalPlaylistSource, releaseList, releaseSource, type LoadSongs, type SongList, type Source } from '@/player/source';
+import { artistList, artistSource, personalPlaylistSource, playlistList, playlistSource, releaseList, releaseSource, type LoadSongs, type SongList, type Source } from '@/player/source';
+import { without } from './home';
 import type { PlaylistRequests } from './playlist-changes';
 
 /** Query keys in one place so invalidations stay consistent. */
 export const keys = {
   me: ['me'] as const,
   setup: ['setup'] as const,
+  home: ['home'] as const,
   stations: ['stations'] as const,
   station: (id: string) => ['stations', id] as const,
   queue: (id: string) => ['queue', id] as const,
@@ -72,6 +76,31 @@ export const keys = {
 /** For what another tab or the phone may have changed: asked again whenever the user comes to the page, or back to the window. */
 const LIVE = { refetchOnMount: 'always', refetchOnWindowFocus: 'always' } as const;
 
+// --- home ----------------------------------------------------------------
+
+const HOUR = 3_600_000;
+
+/**
+ * What Home shows. The last answer stays for the next visit, however long ago
+ * that was. It is asked for again when the user comes to the page or back to
+ * the window, and every hour while it is open: the daily stations change at
+ * night.
+ */
+export const useHome = () =>
+  useQuery({ queryKey: keys.home, queryFn: () => call(api.GET('/api/home')), gcTime: Infinity, refetchOnWindowFocus: true, refetchInterval: HOUR });
+
+/**
+ * Home has other cards now, or another order. When the user has been there, it
+ * is asked for at once and not only when they come back, so that it does not
+ * change before their eyes then. What only changes a card, such as a ban, is
+ * left for the next visit: then `invalidateQueries` is enough.
+ */
+export const refreshHome = (qc: QueryClient) => void qc.invalidateQueries({ queryKey: keys.home, refetchType: 'all' });
+
+/** Something was deleted: it goes from Home now, without waiting for the server. */
+export const dropFromHome = (qc: QueryClient, type: 'station' | 'playlist' | 'personal_playlist', id: string) =>
+  qc.setQueryData<Home>(keys.home, (home) => home && without(home, type, id));
+
 // --- stations -----------------------------------------------------------
 
 export const useStations = () =>
@@ -82,6 +111,15 @@ export const useStation = (id: string) =>
     queryKey: keys.station(id),
     queryFn: () => call(api.GET('/api/stations/{id}', { params: { path: { id } } })),
   });
+
+/** The station of an artist, if the user has one. The sidebar keeps the list. */
+export const useArtistStation = (artistId: string) =>
+  useQuery({
+    queryKey: keys.stations,
+    queryFn: () => call(api.GET('/api/stations')).then((r) => r.stations),
+    refetchOnMount: false,
+    select: (list: Station[]) => list.find((s) => s.artist?.id === artistId),
+  }).data;
 
 /** The station of one of the user's own playlists, if it has one. Another device can have made or deleted it. */
 export const usePlaylistStation = (playlistId: string) =>
@@ -129,6 +167,7 @@ export const useSuggestions = (enabled: boolean) =>
 export function useInvalidateStations() {
   const qc = useQueryClient();
   return () => {
+    refreshHome(qc);
     void qc.invalidateQueries({ queryKey: keys.stations });
     void qc.invalidateQueries({ queryKey: keys.suggestions });
     void qc.invalidateQueries({ queryKey: ['browse'] });
@@ -165,6 +204,7 @@ export function useDeleteStation() {
     mutationFn: (id: string) => call(api.DELETE('/api/stations/{id}', { params: { path: { id } } })),
     onSuccess: (_d, id) => {
       qc.setQueriesData<ArtistPage>({ queryKey: ['artists'] }, (page) => (page?.station?.id === id ? { ...page, station: undefined } : page));
+      dropFromHome(qc, 'station', id);
       invalidate();
     },
   });
@@ -188,6 +228,7 @@ export function useHideTrack() {
       void qc.invalidateQueries({ queryKey: keys.hidden(stationId) });
       void qc.invalidateQueries({ queryKey: keys.queue(stationId) });
       void qc.invalidateQueries({ queryKey: keys.stations });
+      void qc.invalidateQueries({ queryKey: keys.home });
     },
   });
 }
@@ -230,6 +271,7 @@ export function useRemovePick() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.playlists });
       void qc.invalidateQueries({ queryKey: keys.stations });
+      void qc.invalidateQueries({ queryKey: keys.home });
     },
   });
 }
@@ -239,6 +281,7 @@ export function usePlaylistItemActions() {
   const qc = useQueryClient();
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: keys.playlists });
+    void qc.invalidateQueries({ queryKey: keys.home });
     // Matches are shared by every playlist with the track; stations follow.
     void qc.invalidateQueries({ queryKey: keys.suggestions });
     void qc.invalidateQueries({ queryKey: keys.stations });
@@ -287,6 +330,7 @@ export function usePlaylistActions() {
   const qc = useQueryClient();
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: keys.playlists });
+    refreshHome(qc);
     // A playlist change refreshes the genre stations on the server.
     void qc.invalidateQueries({ queryKey: keys.suggestions });
     void qc.invalidateQueries({ queryKey: keys.stations });
@@ -302,7 +346,10 @@ export function usePlaylistActions() {
     }),
     remove: useMutation({
       mutationFn: (id: string) => call(api.DELETE('/api/admin/playlists/{id}', { params: { path: { id } } })),
-      onSuccess: invalidate,
+      onSuccess: (_d, id) => {
+        dropFromHome(qc, 'playlist', id);
+        invalidate();
+      },
     }),
   };
 }
@@ -467,7 +514,7 @@ export const feedbackPages = (feedback: Feedback): SongPages => ({
     })),
 });
 
-/** A personal playlist for the player. One that was deleted meanwhile ends there. */
+/** A personal playlist for the player. One that was deleted while it plays ends there. */
 export const personalPages = (id: string): SongPages => ({
   queryKey: keys.personalPlaylist(id),
   load: (offset, limit) =>
@@ -478,7 +525,7 @@ export const personalPages = (id: string): SongPages => ({
         more: entries.length > 0 && offset + entries.length < playlist.song_count,
       }))
       .catch((e: unknown) => {
-        if (e instanceof ApiError && e.status === 404) return { rows: [], more: false };
+        if (e instanceof ApiError && e.status === 404 && offset > 0) return { rows: [], more: false };
         throw e;
       }),
 });
@@ -496,6 +543,11 @@ export function songPages(key: readonly unknown[]): SongPages | undefined {
 const artistQuery = (id: string) => ({
   queryKey: keys.artist(id),
   queryFn: () => call(api.GET('/api/artists/{id}', { params: { path: { id } } })),
+});
+/** The songs of a Spotify playlist that are in the library, and not the others. */
+const playlistQuery = (id: string) => ({
+  queryKey: keys.playlist(id, 'matched'),
+  queryFn: () => call(api.GET('/api/playlists/{id}', { params: { path: { id }, query: { items: 'matched' } } })),
 });
 const releaseQuery = (id: string) => ({
   queryKey: keys.release(id),
@@ -515,8 +567,8 @@ export function unreadPlaylist(p: Pick<PersonalPlaylist, 'id' | 'name'>): SongLi
 }
 
 /**
- * The songs of an artist or a release that was found, for the player. They
- * are read when the list is played: its page has none of them yet.
+ * The songs of an artist, a release or a Spotify playlist that a card shows,
+ * for the player. They are read when the list is played.
  */
 export function useUnreadLists() {
   const qc = useQueryClient();
@@ -527,6 +579,7 @@ export function useUnreadLists() {
   });
   return {
     artistSongs: (a: Pick<Artist, 'id' | 'name'>) => unread(artistSource(a), () => qc.fetchQuery(artistQuery(a.id)).then(artistList)),
+    playlistSongs: (p: Pick<Playlist, 'id' | 'name'>) => unread(playlistSource(p), () => qc.fetchQuery(playlistQuery(p.id)).then(playlistList)),
     releaseSongs: (r: Pick<ReleaseHit, 'id' | 'title'>) => unread(releaseSource(r), () => qc.fetchQuery(releaseQuery(r.id)).then(releaseList)),
   };
 }
@@ -554,7 +607,10 @@ export function useFeedback() {
       remove
         ? call(api.DELETE('/api/tracks/{id}/feedback', { params: { path: { id } }, body: { feedback } }))
         : call(api.POST('/api/tracks/{id}/feedback', { params: { path: { id } }, body: { feedback } })),
-    onSettled: (_d, _e, { feedback }) => void qc.invalidateQueries({ queryKey: keys.feedback(feedback) }),
+    onSettled: (_d, _e, { feedback }) => {
+      void qc.invalidateQueries({ queryKey: keys.feedback(feedback) });
+      void qc.invalidateQueries({ queryKey: keys.home });
+    },
   });
 }
 
@@ -662,6 +718,7 @@ function useGenreStationsSaved() {
   const qc = useQueryClient();
   return (settings: GenreStationSettings) => {
     qc.setQueryData(keys.genreStations, settings);
+    refreshHome(qc);
     void qc.invalidateQueries({ queryKey: keys.stations });
     void qc.invalidateQueries({ queryKey: keys.suggestions });
     void qc.invalidateQueries({ queryKey: ['browse'] });
@@ -729,7 +786,7 @@ export function useGenreCorrectionActions() {
   const done = () => {
     for (const key of [keys.genreCorrections, keys.genreReview, keys.genreOverview]) void qc.invalidateQueries({ queryKey: key });
     setTimeout(() => {
-      for (const key of [keys.genreReview, keys.genreOverview, ['genreDecision'], keys.genres, keys.genreStations, keys.stations])
+      for (const key of [keys.genreReview, keys.genreOverview, ['genreDecision'], keys.genres, keys.genreStations, keys.stations, keys.home])
         void qc.invalidateQueries({ queryKey: key });
     }, 5000);
   };
@@ -759,7 +816,7 @@ export function useRefreshPipeline() {
   return useMutation({
     mutationFn: () => call(api.POST('/api/admin/pipeline/refresh')),
     onSuccess: () => {
-      for (const key of [keys.pipeline, keys.genreStations, keys.stations, keys.suggestions, keys.playlists, ['browse']])
+      for (const key of [keys.pipeline, keys.genreStations, keys.stations, keys.suggestions, keys.playlists, keys.home, ['browse']])
         void qc.invalidateQueries({ queryKey: key });
     },
   });

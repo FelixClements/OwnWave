@@ -1,16 +1,20 @@
-import type { Artist, PersonalPlaylist, ReleaseHit, SavedRelease } from '@/api/types';
+import type { ReactNode } from 'react';
+import type { Artist, PersonalPlaylist, Playlist, ReleaseHit, SavedRelease } from '@/api/types';
 import { plural } from '@/lib/format';
 import { unreadPlaylist } from '@/lib/queries';
 import type { SongList } from '@/player/source';
-import { Card, artistCover, personalPlaylistCover, releaseCover } from './media';
+import { Card, artistCover, personalPlaylistCover, playlistCover, releaseCover, type CardProps } from './media';
 import { useListPlay } from './songs';
 import { Art } from './ui';
 
+/** How it looks, unless it is a card. */
+export type Look = { as?: (props: CardProps) => ReactNode };
+
 /** `songs`: what its play button plays (`useUnreadLists`). */
-export function ArtistCard({ artist, songs }: { artist: Artist; songs: SongList }) {
+export function ArtistCard({ artist, songs, as: As = Card }: Look & { artist: Artist; songs: SongList }) {
   const play = useListPlay(songs);
   return (
-    <Card
+    <As
       to={`/artist/${artist.id}`}
       art={<Art src={artistCover(artist.id)} name={artist.name} rounded="full" className="aspect-square w-full shadow-lift" />}
       title={artist.name}
@@ -22,11 +26,27 @@ export function ArtistCard({ artist, songs }: { artist: Artist; songs: SongList 
   );
 }
 
-type Release = Omit<ReleaseHit, 'match_rank'> & Pick<SavedRelease, 'year'>;
+const withSongs = (what: string, count?: number) => (count === undefined ? what : `${what} · ${plural(count, 'song')}`);
 
-export function ReleaseCard({ release, songs }: { release: Release; songs: SongList }) {
+/** A Spotify playlist to play. The Playlists page has another card, about its sync. */
+export function SpotifyPlaylistCard({ playlist, songs, as: As = Card }: Look & { playlist: Pick<Playlist, 'id' | 'name' | 'has_cover'> & { song_count?: number }; songs: SongList }) {
   return (
-    <Card
+    <As
+      to={`/playlist/${playlist.id}`}
+      art={<Art src={playlistCover(playlist)} name={playlist.name} className="aspect-square w-full shadow-lift" />}
+      title={playlist.name}
+      subtitle={withSongs('Spotify playlist', playlist.song_count)}
+      playLabel={`Play ${playlist.name}`}
+      {...useListPlay(songs)}
+    />
+  );
+}
+
+type Release = Pick<ReleaseHit, 'id' | 'title' | 'album_artist'> & Pick<SavedRelease, 'year'> & { song_count?: number };
+
+export function ReleaseCard({ release, songs, as: As = Card }: Look & { release: Release; songs: SongList }) {
+  return (
+    <As
       to={`/release/${release.id}`}
       art={<Art src={releaseCover(release.id)} name={release.title} className="aspect-square w-full shadow-lift" />}
       title={release.title}
@@ -38,17 +58,17 @@ export function ReleaseCard({ release, songs }: { release: Release; songs: SongL
 }
 
 /** One of the user's own playlists. Without a version, as search gives it, it has no cover yet. */
-export function PersonalPlaylistCard({ playlist }: { playlist: Pick<PersonalPlaylist, 'id' | 'name' | 'song_count'> & { version?: string } }) {
+export function PersonalPlaylistCard({ playlist, as: As = Card }: Look & { playlist: Pick<PersonalPlaylist, 'id' | 'name'> & { song_count?: number; version?: string } }) {
   return (
-    <Card
+    <As
       to={`/personal-playlist/${playlist.id}`}
       art={<Art src={personalPlaylistCover(playlist)} name={playlist.name} className="aspect-square w-full shadow-lift" />}
       title={playlist.name}
-      subtitle={`Your playlist · ${plural(playlist.song_count, 'song')}`}
+      subtitle={withSongs('Your playlist', playlist.song_count)}
       playLabel={`Play ${playlist.name}`}
       {...useListPlay(unreadPlaylist(playlist))}
     />
   );
 }
 
-export const releaseSubtitle = (r: Release) => [r.album_artist, r.year, plural(r.song_count, 'song')].filter(Boolean).join(' · ');
+export const releaseSubtitle = (r: Release) => [r.album_artist, r.year, r.song_count !== undefined && plural(r.song_count, 'song')].filter(Boolean).join(' · ');
