@@ -70,6 +70,8 @@ import io.github.felixclements.ownwave.ui.downloads.PageNotLoaded
 import io.github.felixclements.ownwave.ui.library.LocalYourMusic
 import io.github.felixclements.ownwave.ui.library.ReleaseTrace
 import io.github.felixclements.ownwave.ui.library.SaveButton
+import io.github.felixclements.ownwave.ui.offline.DownloadedPage
+import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
 import io.github.felixclements.ownwave.ui.playlists.ToAdd
 import io.github.felixclements.ownwave.ui.rememberPageListState
@@ -92,6 +94,8 @@ fun ReleaseScreen(id: String) {
     val yourMusic = LocalYourMusic.current
     LaunchedEffect(yourMusic, id) { yourMusic.releases.outdated.collect { if (it == id) refresh() } }
     val color = rememberArtColor(app.releaseCover(id), r?.title ?: id)
+    val listState = rememberPageListState()
+    if (showsDownloads(release)) return DownloadedPage(Source.release(id, ""), listState, release.refresh)
     if (gone || r == null) {
         Column(Modifier.fillMaxSize()) {
             TopSpacer()
@@ -113,7 +117,7 @@ fun ReleaseScreen(id: String) {
     val downloads = LocalContext.current.container.downloads
     LaunchedEffect(r) { downloads.saw(app.session, list.source, list.songs, mark = "") }
 
-    LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "hero") {
             HeroHeader(
                 color = color,

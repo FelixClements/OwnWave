@@ -51,11 +51,12 @@ import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
 import io.github.felixclements.ownwave.ui.downloads.DownloadSwitch
 import io.github.felixclements.ownwave.ui.downloads.PageNotLoaded
+import io.github.felixclements.ownwave.ui.offline.LocalWhy
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.theme.Ow
-import kotlinx.coroutines.delay
 import java.time.OffsetDateTime
 import java.util.UUID
+import kotlinx.coroutines.delay
 
 /** The most that the server gives at once. */
 private const val PAGE = 200
@@ -115,8 +116,10 @@ internal fun songsTab(tab: LibraryTab, openFilter: String, place: PagePlace): Ta
         snapshotFlow { place.grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index to place.grid.layoutInfo.totalItemsCount }
             .collect { (last, total) -> if (last != null && last >= total - 10) songs.loadMore() }
     }
-    LifecycleStartEffect(songs) {
-        songs.readAgain()
+    val why = LocalWhy.current.value
+    LifecycleStartEffect(songs, why == null) {
+        // Back online after a page was missing: that one, and what is there stays.
+        if (why == null) if (songs.error != null) songs.retry() else songs.readAgain()
         onStopOrDispose {}
     }
 

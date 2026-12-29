@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,9 +22,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,13 +38,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.foundation.ScrollState
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -51,7 +47,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Pause
@@ -66,6 +64,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -88,6 +88,8 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -123,9 +125,14 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
 import io.github.felixclements.ownwave.R
+import io.github.felixclements.ownwave.reach.NotAsked
 import io.github.felixclements.ownwave.ui.downloads.LocalDownloadMarks
+import io.github.felixclements.ownwave.ui.offline.LocalWhy
+import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlin.math.roundToInt
+import kotlin.random.Random
+import kotlinx.coroutines.delay
 
 /** Side padding of every page. */
 val PagePad = 16.dp
@@ -152,9 +159,37 @@ fun Art(url: String?, name: String, modifier: Modifier = Modifier, shape: Shape 
     ) {
         val size = with(LocalDensity.current) { (maxWidth * 0.32f).toSp().value.coerceIn(10f, 64f).sp }
         Text(Format.initials(name), color = Color.White.copy(alpha = 0.8f), fontWeight = FontWeight.Bold, fontSize = size)
-        if (url != null) {
-            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (url != null) Cover(url)
+    }
+}
+
+/** All covers of a page come back within this time after the server does, and not at once. */
+private const val COVERS_MS = 2_000L
+
+@Composable
+private fun Cover(url: String) {
+    val why = LocalWhy.current.value
+    var tries by remember(url) { mutableIntStateOf(0) }
+    var isMissing by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url, isMissing, why == null) {
+        if (!isMissing) return@LaunchedEffect
+        if (why == null) {
+            delay(Random.nextLong(COVERS_MS))
+        } else if (tries > 0) {
+            return@LaunchedEffect
         }
+        // Without the server once more: one that was cut off can be on the phone.
+        isMissing = false
+        tries++
+    }
+    key(tries) {
+        AsyncImage(
+            model = url,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+            onError = { if (it.result.throwable is NotAsked) isMissing = true },
+        )
     }
 }
 
@@ -818,6 +853,11 @@ fun TrackRow(
     // Read only where it is drawn and said: the row is not drawn anew for it.
     val here = trackId?.let(LocalDownloadMarks.current::of)
     val downloaded = stringResource(R.string.download_mark)
+    // Such a row keeps its place, and says why nothing plays.
+    val isAway = here != null && LocalWhy.current.value != null && !here.value
+    val awayMark = stringResource(R.string.offline_song_mark)
+    val awayText = stringResource(R.string.offline_song_away)
+    val player = LocalPlayer.current
     val pad = if (onClick != null) 12.dp else 8.dp
     Row(
         modifier
@@ -835,10 +875,10 @@ fun TrackRow(
                         role = Role.Button,
                         onLongClickLabel = "open the menu",
                         onLongClick = hold?.let { { opened.open = it } },
-                        onClick = onClick,
+                        onClick = { if (isAway && !current) player.say(awayText) else onClick() },
                     ).semantics {
                         contentDescription = clickLabel
-                        val state = listOfNotNull(if (!current) null else if (playing) "Playing" else "Paused", place, downloaded.takeIf { here?.value == true })
+                        val state = listOfNotNull(if (!current) null else if (playing) "Playing" else "Paused", place, downloaded.takeIf { here?.value == true }, awayMark.takeIf { isAway })
                         if (state.isNotEmpty()) stateDescription = state.joinToString()
                         if (actions.isNotEmpty()) customActions = actions
                     },
@@ -854,7 +894,7 @@ fun TrackRow(
                     }
                 }
                 Box(contentAlignment = Alignment.Center) {
-                    cover()
+                    Box(Modifier.alpha(if (isAway) 0.35f else 1f)) { cover() }
                     if (index == null && current) {
                         Box(Modifier.matchParentSize().clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.6f)))
                         Equalizer(paused = !playing)
@@ -866,11 +906,13 @@ fun TrackRow(
                             title,
                             fontWeight = FontWeight.Medium,
                             fontSize = 14.sp,
-                            color = if (current) Ow.Accent else Ow.Ink,
+                            // As its artists: still easy to read.
+                            color = if (current) Ow.Accent else if (isAway) Ow.Muted else Ow.Ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             // The button says it already.
-                            modifier = Modifier.weight(1f, fill = false).alpha(if (banned) 0.5f else 1f).then(if (onClick != null) Modifier.clearAndSetSemantics {} else Modifier),
+                            modifier = Modifier.weight(1f, fill = false).alpha(if (banned) 0.5f else 1f)
+                                .then(if (onClick != null) Modifier.clearAndSetSemantics {} else if (isAway) Modifier.semantics { stateDescription = awayMark } else Modifier),
                         )
                         if (banned) Icon(Icons.Default.Block, "Never plays", tint = Ow.Muted, modifier = Modifier.size(14.dp))
                         // The button says it already.

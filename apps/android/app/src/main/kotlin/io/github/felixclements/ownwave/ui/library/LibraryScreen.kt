@@ -23,6 +23,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -48,6 +49,8 @@ import io.github.felixclements.ownwave.ui.common.PageTitle
 import io.github.felixclements.ownwave.ui.common.TabItem
 import io.github.felixclements.ownwave.ui.common.TabLine
 import io.github.felixclements.ownwave.ui.common.TopSpacer
+import io.github.felixclements.ownwave.ui.offline.LocalWhy
+import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.player.Announcement
 import io.github.felixclements.ownwave.ui.rememberPageGridState
 
@@ -170,13 +173,16 @@ fun LibraryScreen(openTab: LibraryTab, openFilter: String = "") {
     place.low = LocalWindowInfo.current.containerSize.height / 3
     LaunchedEffect(place) { snapshotFlow { grid.isScrollInProgress }.collect { if (it) place.scrolled() } }
     val tabs = rememberScrollState()
+    val why = LocalWhy.current.value
     val content = key(tab) {
-        when (tab) {
+        val had = remember { booleanArrayOf(false) }
+        // Only the tab itself asks the server, so it is there again as soon as that can be done.
+        if (showsDownloads(had[0] || why == null)) downloadedTab(tab, openFilter) else when (tab) {
             LibraryTab.Playlists -> playlistsTab(place)
             LibraryTab.Releases -> releasesTab(place)
             LibraryTab.Artists -> artistsTab(place)
             LibraryTab.Liked, LibraryTab.Tracks, LibraryTab.History, LibraryTab.Banned -> songsTab(tab, openFilter, place)
-        }
+        }.also { if (it.ids != null) had[0] = true }
     }
     SideEffect { place.settle(content) }
 

@@ -10,9 +10,9 @@ import io.github.felixclements.ownwave.auth.AccountRepository
 import io.github.felixclements.ownwave.auth.AuthInterceptor
 import io.github.felixclements.ownwave.auth.DeviceRepository
 import io.github.felixclements.ownwave.auth.OfUser
+import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.auth.SessionStore
 import io.github.felixclements.ownwave.auth.TokenCipher
-import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.data.Answer
 import io.github.felixclements.ownwave.data.ApiFactory
 import io.github.felixclements.ownwave.data.Net
@@ -29,6 +29,7 @@ import io.github.felixclements.ownwave.data.yourMusicRequests
 import io.github.felixclements.ownwave.downloads.DownloadJobs
 import io.github.felixclements.ownwave.downloads.DownloadNotices
 import io.github.felixclements.ownwave.downloads.DownloadRequests
+import io.github.felixclements.ownwave.downloads.DownloadSearch
 import io.github.felixclements.ownwave.downloads.DownloadSettings
 import io.github.felixclements.ownwave.downloads.DownloadSwitches
 import io.github.felixclements.ownwave.downloads.Downloads
@@ -46,13 +47,15 @@ import io.github.felixclements.ownwave.outbox.OutboxFile
 import io.github.felixclements.ownwave.outbox.Report
 import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.playback.Source
-import io.github.felixclements.ownwave.ui.library.YourMusic
 import io.github.felixclements.ownwave.reach.Probe
 import io.github.felixclements.ownwave.reach.Reach
 import io.github.felixclements.ownwave.reach.ReachInterceptor
 import io.github.felixclements.ownwave.reach.Why
+import io.github.felixclements.ownwave.ui.library.YourMusic
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylists
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylistsOfUser
+import java.io.File
+import java.io.InterruptedIOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -66,8 +69,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Cache
 import okhttp3.OkHttpClient
-import java.io.File
-import java.io.InterruptedIOException
 
 private val Context.sessionDataStore by preferencesDataStore(name = "session")
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
@@ -202,6 +203,8 @@ class AppContainer(context: Context) {
         refresh = ListRefresh(lists),
         resumes = { setOfNotNull(resumeStore.load()?.song()?.id) },
     )
+
+    val downloadSearch = DownloadSearch(downloads.state)
 
     /** The download switches of the pages. */
     val downloadSwitches = OfUser(sessionStore.state, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), { session, scope ->

@@ -10,8 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -103,6 +103,8 @@ import io.github.felixclements.ownwave.ui.common.rememberSongMenu
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
 import io.github.felixclements.ownwave.ui.downloads.DownloadSwitch
 import io.github.felixclements.ownwave.ui.downloads.PageNotLoaded
+import io.github.felixclements.ownwave.ui.offline.DownloadedPage
+import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.stations.StationDraft
@@ -138,7 +140,9 @@ fun PlaylistScreen(id: String, session: Session) {
     val loaded = all.data?.playlist
     val color = rememberArtColor(loaded?.let { app.playlistArt(it) }, loaded?.name ?: id)
 
+    val listState = rememberPageListState()
     val data = all.data
+    if (uuid != null && showsDownloads(all)) return DownloadedPage(Source.playlist(id, ""), listState, all.refresh)
     if (data == null) {
         Column(Modifier.fillMaxSize()) {
             TopSpacer()
@@ -166,7 +170,7 @@ fun PlaylistScreen(id: String, session: Session) {
     val downloads = LocalContext.current.container.downloads
     LaunchedEffect(data) { downloads.saw(session, list.source, list.songs, p.mark()) }
 
-    LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "hero") {
             HeroHeader(
                 color = color,

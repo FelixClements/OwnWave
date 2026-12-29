@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -76,6 +77,9 @@ import io.github.felixclements.ownwave.ui.common.rememberArtColor
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
 import io.github.felixclements.ownwave.ui.downloads.DownloadSwitch
 import io.github.felixclements.ownwave.ui.downloads.PageNotLoaded
+import io.github.felixclements.ownwave.ui.offline.DownloadedPage
+import io.github.felixclements.ownwave.ui.offline.LocalWhy
+import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.player.Announcement
 import io.github.felixclements.ownwave.ui.player.moved
 import io.github.felixclements.ownwave.ui.rememberPageListState
@@ -95,12 +99,15 @@ fun PersonalPlaylistScreen(id: String) {
     val changes = remember(playlists, id) { playlists.changesOf(id) }
     val view by changes.view.collectAsStateWithLifecycle()
     var deleting by rememberSaveable { mutableStateOf(false) }
+    val why = LocalWhy.current.value
     // Another device can have changed it since the user was here.
-    LifecycleStartEffect(changes) {
-        changes.open()
+    LifecycleStartEffect(changes, why == null) {
+        if (why == null) changes.open()
         onStopOrDispose {}
     }
     val playlist = view.playlist
+    val listState = rememberPageListState()
+    if (showsDownloads(playlist != null, view.gone)) return DownloadedPage(Source.personalPlaylist(id, ""), listState, changes::open)
     when {
         view.gone && deleting -> LaunchedEffect(Unit) { nav.replace(Route.Playlists) }
         view.gone -> Instead {
@@ -108,7 +115,7 @@ fun PersonalPlaylistScreen(id: String) {
                 OwButton("Your playlists", { nav.replace(Route.Playlists) }, variant = Variant.Primary)
             }
         }
-        playlist != null -> PlaylistPage(changes, view, playlist, deleting) { deleting = it }
+        playlist != null -> PlaylistPage(changes, view, playlist, listState, deleting) { deleting = it }
         view.error != null -> Instead {
             PageNotLoaded(Source.personalPlaylist(id, ""), "Could not load this playlist", view.error, changes::open)
         }
@@ -123,10 +130,9 @@ private fun Instead(content: @Composable () -> Unit) = Column(Modifier.fillMaxSi
 }
 
 @Composable
-private fun PlaylistPage(changes: PlaylistChanges, view: PlaylistView, playlist: PersonalPlaylist, deleting: Boolean, onDelete: (Boolean) -> Unit) {
+private fun PlaylistPage(changes: PlaylistChanges, view: PlaylistView, playlist: PersonalPlaylist, listState: LazyListState, deleting: Boolean, onDelete: (Boolean) -> Unit) {
     val nav = LocalNavigator.current
     val playlists = LocalPersonalPlaylists.current
-    val listState = rememberPageListState()
     val drag = rememberRowDrag(listState)
     var renaming by rememberSaveable { mutableStateOf(false) }
     // The last change that TalkBack has no other word for.

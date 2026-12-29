@@ -23,6 +23,16 @@ fun Shelf.statusOf(list: DownloadList): ListStatus {
 /** The songs of a list that can be played without the server. */
 fun Shelf.songsHere(list: DownloadList): List<Song> = list.songs.mapNotNull { id -> songs[id]?.takeIf { it.file != null }?.song }
 
+/** All songs of a list that the phone knows, in its order, also those whose files are not here. */
+fun Shelf.songsOf(list: DownloadList): List<Song> = list.songs.mapNotNull { songs[it]?.song }
+
+/** All songs that can be played without the server. Banned ones have no file. */
+val Shelf.allHere: List<Song> get() = songs.values.filter { it.file != null && !it.banned }.map { it.song }
+
+/** Those of a release or an artist, whatever they came with. */
+fun Shelf.songsOn(releaseId: String): List<Song> = allHere.filter { it.releaseId == releaseId }
+fun Shelf.songsBy(artistId: String): List<Song> = allHere.filter { song -> song.artists.any { it.id == artistId } }
+
 /** What the user downloaded, the last first. */
 val Shelf.shown: List<DownloadList> get() = lists.values.filter { it.source != Downloads.InPlayer }.reversed()
 

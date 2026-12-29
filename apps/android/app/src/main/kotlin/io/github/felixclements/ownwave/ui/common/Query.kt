@@ -18,12 +18,14 @@ import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.data.ApiException
 import io.github.felixclements.ownwave.data.ApiFactory
 import io.github.felixclements.ownwave.data.StationRepository
+import io.github.felixclements.ownwave.reach.NotAsked
+import io.github.felixclements.ownwave.ui.offline.LocalWhy
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What every signed-in screen needs: the session, its APIs, and a small cache. Mutations call
@@ -35,6 +37,8 @@ class AppData(
     val stations: StationRepository,
     /** Hears of each station that was changed or deleted here. */
     private val stationChanged: (id: String) -> Unit = {},
+    /** Tries at once whether the server is back. */
+    val hurry: () -> Unit = {},
 ) {
     internal val version = MutableStateFlow(0)
     internal val cache = ConcurrentHashMap<String, Any>()
@@ -111,30 +115,44 @@ fun <T : Any> rememberQuery(
     var error by remember(key) { mutableStateOf<String?>(null) }
     var errorCode by remember(key) { mutableStateOf<Int?>(null) }
     var fetching by remember(key) { mutableStateOf(enabled) }
+    /** The version and the press of "Try again" that the data is of. */
+    var read by remember(key) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val why = LocalWhy.current.value
     var nonce by remember(key) { mutableIntStateOf(0) }
     val currentFetch by rememberUpdatedState(fetch)
     val currentPoll by rememberUpdatedState(pollMs)
 
-    LaunchedEffect(key, version, nonce, enabled) {
-        if (!enabled) {
+    LaunchedEffect(key, version, nonce, enabled, why == null) {
+        if (!enabled || why != null) {
             fetching = false
             return@LaunchedEffect
         }
         while (true) {
-            fetching = true
-            val result = app.currentFetch()
-            fetching = false
-            result.onSuccess {
-                app.cache[key] = it
-                data = it
-                error = null
-                errorCode = null
-            }.onFailure {
-                error = it.message ?: "Something went wrong."
-                errorCode = (it as? ApiException)?.code
+            // Once the server is back, only what was not read before.
+            if (read != version to nonce) {
+                fetching = true
+                val result = app.currentFetch()
+                if (result.exceptionOrNull()?.cause is NotAsked) {
+                    // The server went away while it was asked. This ends here, unless it was back at once.
+                    delay(1_000)
+                    continue
+                }
+                fetching = false
+                result.onSuccess {
+                    app.cache[key] = it
+                    data = it
+                    error = null
+                    errorCode = null
+                    read = version to nonce
+                }.onFailure {
+                    error = it.message ?: "Something went wrong."
+                    errorCode = (it as? ApiException)?.code
+                    read = null
+                }
             }
-            val wait = result.getOrNull()?.let(currentPoll) ?: break
+            val wait = data?.takeIf { read != null }?.let(currentPoll) ?: break
             delay(wait)
+            read = null
         }
     }
     if (live) {
@@ -144,7 +162,14 @@ fun <T : Any> rememberQuery(
             onStopOrDispose { left = true }
         }
     }
-    return Query(data, error, fetching, { nonce++ }, errorCode)
+    val again = {
+        if (why != null) app.hurry()
+        nonce++
+        Unit
+    }
+    // Between the moment that the server is back and the first request there is nothing to say yet.
+    val waits = enabled && why == null && read == null && error == null
+    return Query(data, if (why != null && data == null) why.text else error, fetching || waits, again, errorCode)
 }
 
 class Mutation(

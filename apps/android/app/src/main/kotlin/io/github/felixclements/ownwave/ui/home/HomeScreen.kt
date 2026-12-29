@@ -49,8 +49,8 @@ import io.github.felixclements.ownwave.data.apiCall
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.Art
-import io.github.felixclements.ownwave.ui.common.ErrorText
 import io.github.felixclements.ownwave.ui.common.Empty
+import io.github.felixclements.ownwave.ui.common.ErrorText
 import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.LocalTopInset
@@ -66,6 +66,8 @@ import io.github.felixclements.ownwave.ui.common.cardGrid
 import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberQuery
 import io.github.felixclements.ownwave.ui.common.rememberStations
+import io.github.felixclements.ownwave.ui.offline.DownloadedHome
+import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.stations.StationCard
@@ -83,6 +85,7 @@ fun HomeScreen(session: Session) {
     val suggestions = rememberQuery("suggestions", enabled = session.isAdmin) { apiBody { apis.admin.listStationSuggestions() } }
     var creating by rememberSaveable { mutableStateOf(false) }
     val listState = rememberPageListState()
+    if (showsDownloads(stations)) return DownloadedHome(listState)
 
     val list = stations.data.orEmpty()
     val byId = list.associateBy { it.id }
@@ -92,7 +95,10 @@ fun HomeScreen(session: Session) {
 
     PullToRefreshBox(
         isRefreshing = stations.fetching && stations.data != null,
-        onRefresh = app::invalidate,
+        onRefresh = {
+            app.hurry()
+            app.invalidate()
+        },
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {

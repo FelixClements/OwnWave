@@ -9,7 +9,7 @@ import retrofit2.Response
 import java.io.IOException
 
 /** A failed call, with the server's own message when it sent one (`{"error": "..."}` or plain text). */
-class ApiException(message: String, val code: Int? = null) : IOException(message)
+class ApiException(message: String, val code: Int? = null, cause: Throwable? = null) : IOException(message, cause)
 
 /**
  * Runs one request and turns it into a [Result]. A 2xx without a body (204) succeeds with null.
@@ -36,7 +36,11 @@ suspend fun <T : Any> apiBody(request: suspend () -> Response<T>): Result<T> =
     apiCall(request).mapCatching { it ?: throw ApiException("The server sent an empty answer.") }
 
 /** What Java says is for nobody who listens to music, and has the address of the server in it. */
-internal fun IOException.toTell(): ApiException = this as? ApiException ?: ApiException(if (this is NotAsked) why.text else "The server did not answer. Try again.")
+internal fun IOException.toTell(): ApiException = when (this) {
+    is ApiException -> this
+    is NotAsked -> ApiException(why.text, cause = this)
+    else -> ApiException("The server did not answer. Try again.")
+}
 
 private fun errorMessage(response: Response<*>): String {
     val body = response.errorBody()

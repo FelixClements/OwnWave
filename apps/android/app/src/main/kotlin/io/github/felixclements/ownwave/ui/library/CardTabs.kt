@@ -68,6 +68,7 @@ import io.github.felixclements.ownwave.ui.common.SavedReleaseCard
 import io.github.felixclements.ownwave.ui.common.SearchField
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.Variant
+import io.github.felixclements.ownwave.ui.offline.LocalWhy
 import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
 import io.github.felixclements.ownwave.ui.playlists.NewPlaylistDialog
 import io.github.felixclements.ownwave.ui.theme.Ow
@@ -167,7 +168,9 @@ private fun <T> cardsTab(
     var failed by remember { mutableStateOf(false) }
     var again by remember { mutableIntStateOf(0) }
     // Another device can have changed it since. What was read before shows meanwhile.
-    LifecycleStartEffect(tab, again) {
+    val why = LocalWhy.current.value
+    LifecycleStartEffect(tab, again, why == null) {
+        if (why != null) return@LifecycleStartEffect onStopOrDispose {}
         val reading = lifecycleScope.launch { failed = !read().await() }
         onStopOrDispose { reading.cancel() }
     }
