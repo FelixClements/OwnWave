@@ -7,6 +7,7 @@ class FakeAudio implements AudioLike {
   currentTime = 0;
   duration = NaN;
   paused = true;
+  ended = false;
   volume = 1;
   preload: '' | 'none' | 'metadata' | 'auto' = '';
   loads = 0;
@@ -202,6 +203,84 @@ describe('PlayerEngine', () => {
     a.emit('error');
     expect(events.onError).toHaveBeenCalledWith(expect.objectContaining({ id: '1' }), expect.any(Error));
     expect(engine.current?.id).toBe('2');
+  });
+
+  describe('a pause that did not come from the player', () => {
+    /** The browser stops an element: when the page goes into its back/forward cache, or a headset is unplugged. */
+    const stop = (el: FakeAudio) => {
+      el.paused = true;
+      el.emit('pause');
+    };
+
+    it('needs one press on Play to go on', () => {
+      const { a, engine, events } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5'));
+      a.at(50);
+      stop(a);
+      expect(engine.playing).toBe(false);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      a.play.mockClear();
+      engine.toggle();
+      expect(a.play).toHaveBeenCalledTimes(1);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(true);
+      expect(a.currentTime).toBe(50);
+    });
+
+    it('is noticed too when the browser says nothing', () => {
+      const { a, engine, events } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5'));
+      a.at(50);
+      a.paused = true;
+      engine.recheck();
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      engine.toggle();
+      expect(a.paused).toBe(false);
+    });
+
+    it('changes nothing when the song plays on, or was paused before', () => {
+      const { a, engine, events } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5'));
+      events.onPlaying.mockClear();
+      engine.recheck();
+      expect(engine.playing).toBe(true);
+      expect(events.onPlaying).not.toHaveBeenCalled();
+      engine.pause();
+      engine.recheck();
+      engine.toggle();
+      expect(a.paused).toBe(false);
+    });
+
+    it('ends a crossfade, and Play goes on with the song that was coming in', () => {
+      const { a, b, engine, events } = setup();
+      engine.setVolume(0.8);
+      engine.setCrossfade(5);
+      engine.load(tracks('1', '2', '3', '4', '5'));
+      a.at(196);
+      vi.advanceTimersByTime(1000);
+      expect(engine.current?.id).toBe('2');
+      stop(b);
+      stop(a);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      vi.advanceTimersByTime(5000);
+      expect(b.volume).toBeCloseTo(0.8);
+      a.play.mockClear();
+      b.play.mockClear();
+      engine.toggle();
+      expect(b.play).toHaveBeenCalledTimes(1);
+      expect(a.play).not.toHaveBeenCalled(); // the old one does not come back
+    });
+
+    it('is not the one at the end of a song, nor a late word of an earlier one', () => {
+      const { a, engine } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5'));
+      a.ended = true;
+      stop(a);
+      expect(engine.playing).toBe(true); // 'ended' follows
+      a.ended = false;
+      a.paused = false;
+      a.emit('pause'); // it plays again since
+      expect(engine.playing).toBe(true);
+    });
   });
 
   describe('when the station plays all its tracks again', () => {

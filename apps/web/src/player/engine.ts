@@ -24,6 +24,7 @@ export interface AudioLike {
   currentTime: number;
   readonly duration: number;
   readonly paused: boolean;
+  readonly ended: boolean;
   volume: number;
   preload: '' | 'none' | 'metadata' | 'auto';
   play(): Promise<void>;
@@ -163,11 +164,10 @@ export class PlayerEngine<T extends EngineTrack> {
       this.listen(el, 'ended', () => el === this.active && this.onEnded());
       this.listen(el, 'loadedmetadata', () => el === this.active && this.onMetadata());
       this.listen(el, 'play', () => el === this.active && this.events.onPlaying?.(true));
-      this.listen(el, 'pause', () => el === this.active && !this.fading && this.events.onPlaying?.(false));
       // 'play' only says that it wants to; 'playing' that it does.
       this.listen(el, 'playing', () => el === this.active && this.setSound(true));
       this.listen(el, 'waiting', () => el === this.active && this.setSound(false));
-      this.listen(el, 'pause', () => el === this.active && this.setSound(false));
+      this.listen(el, 'pause', () => el === this.active && this.onPause());
       this.listen(el, 'error', () => el === this.active && this.onError());
     }
   }
@@ -596,13 +596,13 @@ export class PlayerEngine<T extends EngineTrack> {
     if (!this.current) return;
     this.untouched = false;
     this.finished = false;
-    this.wantPlaying = true;
     const { unloaded } = this;
     if (unloaded) {
       this.failed.clear();
       this.failures = 0;
       this.put(this.current, unloaded.at);
     }
+    this.wantPlaying = true;
     void Promise.resolve(this.active.play()).catch((e) => this.handlePlayError(e));
     this.events.onPlaying?.(true);
     if (unloaded) this.goOn();
@@ -831,6 +831,24 @@ export class PlayerEngine<T extends EngineTrack> {
     if (this.ranOut) return;
     this.leave(reason);
     this.go(this.wantPlaying);
+  }
+
+  private onPause() {
+    this.setSound(false);
+    // The event comes after the fact: a song that was put in since may play by now.
+    if (this.active.paused && !this.fading) this.events.onPlaying?.(false);
+    this.recheck();
+  }
+
+  /**
+   * The browser can pause the song by itself: when it keeps the page to come
+   * back to, or when a headset is unplugged. Then the player is paused, as if
+   * the user had done it, so that one press on Play goes on. Not every browser
+   * tells it with an event.
+   */
+  recheck() {
+    const { active } = this;
+    if (this.wantPlaying && this.current && !this.unloaded && active.paused && !active.ended) this.pause();
   }
 
   private onEnded() {

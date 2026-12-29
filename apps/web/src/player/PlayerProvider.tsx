@@ -469,7 +469,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // rest of it is a listen of its own: no second is lost or sent twice.
   useEffect(() => {
     const leave = () => void report(listens.end('stopped'));
-    const comeBack = (e: PageTransitionEvent) => e.persisted && engine?.sounding && listens.sound(true);
+    const comeBack = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      engine?.recheck();
+      if (engine?.sounding) listens.sound(true);
+    };
     window.addEventListener('pagehide', leave);
     window.addEventListener('pageshow', comeBack);
     setBeforeLogout(() => {
