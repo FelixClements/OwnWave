@@ -8,13 +8,13 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
-import androidx.core.net.toUri
 import android.os.Bundle
 import android.os.PowerManager
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingSimpleBasePlayer
@@ -67,17 +67,23 @@ import io.github.felixclements.ownwave.data.QueueJson
 import io.github.felixclements.ownwave.data.ResumePoint
 import io.github.felixclements.ownwave.data.SavedQueue
 import io.github.felixclements.ownwave.data.StationPreviews
-import io.github.felixclements.ownwave.downloads.Chosen
-import io.github.felixclements.ownwave.downloads.Downloads
-import io.github.felixclements.ownwave.downloads.chosenOf
-import io.github.felixclements.ownwave.outbox.Answered
-import io.github.felixclements.ownwave.outbox.Report
-import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.data.bannedOrLiked
 import io.github.felixclements.ownwave.data.songPage
 import io.github.felixclements.ownwave.data.source
 import io.github.felixclements.ownwave.data.toSong
+import io.github.felixclements.ownwave.downloads.Chosen
+import io.github.felixclements.ownwave.downloads.Downloads
+import io.github.felixclements.ownwave.downloads.chosenOf
+import io.github.felixclements.ownwave.downloads.known
+import io.github.felixclements.ownwave.downloads.lastStation
+import io.github.felixclements.ownwave.outbox.Answered
+import io.github.felixclements.ownwave.outbox.Report
+import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.playback.Commands.putSource
+import io.github.felixclements.ownwave.reach.NotAsked
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -102,9 +108,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.IOException
-import java.io.InterruptedIOException
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The one player. It serves the phone UI (through a MediaController), the notification, the lock
@@ -121,6 +124,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *   songs can follow that sound like it, whoever started it ([SessionPlayer]).
  * - The app starts the station of a song with [Commands.START_STATION]. A song that plays then plays on.
  * - A downloaded song plays from its file ([DownloadsFirst]), without a request.
+ * - While the server cannot be asked (`Reach`), what comes next and what a car shows are the downloads. A
+ *   song that is not on the phone gives way to the next one that is ([PlaybackQueue.onAway]).
  * - Plays are reported after 30 s ([PlayReporter]).
  * - Every song that made a sound is reported once more when it ends or is left, as a listen ([PlayReporter]).
  * - Auto browses `/api/browse` through [BrowseTree], with the user's own music in it ([CarTree]), and starts a list
@@ -129,7 +134,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *   and so are the queued songs and repeat ([SavedQueue]). When the app opens, it shows them paused.
  * - A headset can start this service with nothing to play. Android ends the app if it then shows no
  *   notification in time, so it shows one at once, and stops when nothing can be played ([onStartCommand]).
- * - Signing out (or a 401, which signs out) stops playback and clears the queue and the resume point.
+ * - Signing out stops playback and clears the queue and the resume point. When the server ends the
+ *   session (a 401), the downloads go on, and so does everything once the same user signed in again.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
@@ -145,34 +151,43 @@ class PlaybackService : MediaLibraryService() {
         scope,
         loadStation = { stationSongs.of(it) },
         loadPage = { source, offset, limit ->
-            downloadedPage(source, offset) ?: signedIn { s ->
+            downloadedPage(source) ?: signedIn { s ->
                 container.apiFactory.forServer(s.server).songPage(source, offset, limit) { container.yourMusic.of(s).movedRelease(it).getOrNull() }
-            }
+            }.let { page -> if (page.isUnanswered()) downloadedPage(source) ?: page else page }
         },
         loadBans = { signedIn(::bans) },
         findSimilar = { like, leaveOut ->
             signedIn { s -> container.playbackRepository.similarSongs(s, like, leaveOut).map { it.map(QueueTrack::toSong) } }
         },
+        isHere = { container.downloads.has(it) },
+        whyNot = { container.reach.current?.text },
     )
     private val stationSongs: StationSongs = StationSongs(
-        hasNetwork = { container.network.value != null },
+        canAsk = { container.reach.current == null },
         ask = { id -> signedIn { s -> container.playbackRepository.queue(s, id).map { it.map(QueueTrack::toSong) } } },
         downloaded = { container.downloads.stationSongs(it) },
         chosen = { session?.let { s -> container.outbox.chosenOf(s) } ?: Chosen() },
         isUrgent = { queue.isStarting || !player.hasNextMediaItem() },
+        untilAway = { container.reach.why.first { it != null } },
     )
     private val preloadDelay = PreloadDelay()
     private val playReporter = PlayReporter()
     private val browseTree = BrowseTree()
+    private val carTexts by lazy {
+        CarTexts(
+            yourMusic = getString(R.string.auto_your_music),
+            liked = getString(R.string.auto_liked_songs),
+            playlists = getString(R.string.auto_playlists),
+            releases = getString(R.string.auto_releases),
+            stationsByPlaylist = getString(R.string.auto_stations_by_playlist),
+            unnamed = getString(R.string.downloads_unnamed),
+            stations = getString(R.string.auto_stations),
+        )
+    }
+    private val carDownloads by lazy { CarDownloads(carTexts) }
     private val carTree by lazy {
         CarTree(
-            CarTexts(
-                yourMusic = getString(R.string.auto_your_music),
-                liked = getString(R.string.auto_liked_songs),
-                playlists = getString(R.string.auto_playlists),
-                releases = getString(R.string.auto_releases),
-                stationsByPlaylist = getString(R.string.auto_stations_by_playlist),
-            ),
+            carTexts,
             playlists = carList({ container.personalPlaylists.of(it).all.value }) { container.personalPlaylists.of(it).refresh() },
             releases = carList({ container.yourMusic.of(it).releases.now() }) { container.yourMusic.of(it).releases.refresh() },
             scope,
@@ -192,6 +207,12 @@ class PlaybackService : MediaLibraryService() {
     private var waitingForNext = false
     private var progressJob: Job? = null
     private var loadingJob: Job? = null
+
+    /** Ends [lookForServer]. */
+    private var lookingJob: Job? = null
+
+    /** Looks after a song that has no sound left and cannot be loaded. */
+    private var stuckJob: Job? = null
 
     /** The player lets the phone sleep when a list is over. The songs that follow it are only waited for while this is held. */
     private val waitLock by lazy {
@@ -258,7 +279,7 @@ class PlaybackService : MediaLibraryService() {
 
         player = ExoPlayer.Builder(this)
             // AAC and some MP3 files have no index: their place in time is reckoned from the bitrate.
-            .setMediaSourceFactory(DefaultMediaSourceFactory(downloadsFirst, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)).setLoadErrorHandlingPolicy(NoRetryOnClientErrors()))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(downloadsFirst, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)).setLoadErrorHandlingPolicy(Retries { app.reach.current != null }))
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(MIN_BUFFER_MS, MAX_BUFFER_MS, START_BUFFER_MS, REBUFFER_MS)
@@ -308,16 +329,33 @@ class PlaybackService : MediaLibraryService() {
         restored = scope.launch {
             queue.setPlayOn(app.settingsStore.playOn.filterNotNull().first())
             val state = app.sessionStore.state.first { it !is SessionState.Loading } as? SessionState.SignedIn ?: return@launch
+            // Without the server only these can play.
+            if (app.reach.current != null) app.downloads.loaded()
             app.outbox.loaded()
             app.outbox.choicesOf(state.session).bans.forEach { (id, on) -> queue.setBanned(id, on) }
             savedQueue = app.resumeStore.loadQueue()
             queue.restore(savedQueue.queued, savedQueue.repeat)
         }
         scope.launch {
+            var before = app.reach.current
+            app.reach.why.collect { why ->
+                queue.reachChanged()
+                leaveIfStuck()
+                publishState()
+                // A car has the downloads now, or what the server has.
+                if ((why == null) != (before == null)) {
+                    lastSearch = null
+                    browsed.toList().forEach(::browseChanged)
+                }
+                before = why
+            }
+        }
+        scope.launch {
             var last: SessionState = SessionState.Loading
             app.sessionStore.state.collect {
-                // Someone can sign in before this has seen that the one before signed out.
-                if (it is SessionState.SignedOut || (last is SessionState.SignedIn && it != last)) stopAndClear((last as? SessionState.SignedIn)?.session)
+                // Someone can sign in before this has seen that the one before signed out. The same user goes on.
+                val before = (last as? SessionState.SignedIn)?.session
+                if (it is SessionState.SignedOut || (before != null && (it as? SessionState.SignedIn)?.session?.owner != before.owner)) stopAndClear(before)
                 // A car that stays connected would go on showing the music of the user before.
                 if (last !is SessionState.Loading && it != last) browsed.toList().forEach(::browseChanged)
                 last = it
@@ -424,6 +462,8 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         endListen(Listen.EndReason.STOPPED)
         container.beforeSignOut = {}
+        container.reach.watch(this, false)
+        container.reach.watch(BROWSER, false)
         container.downloads.playerNeedsNetwork(false)
         container.downloads.playerHas(emptySet())
         scope.cancel()
@@ -443,12 +483,40 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun <T> signedIn(call: suspend (Session) -> Result<T>): Result<T> =
         session?.let { call(it) } ?: Result.failure(IOException("Not signed in"))
 
-    /** The rest of a downloaded list, for one that goes on without a network. */
-    private suspend fun downloadedPage(source: Source, offset: Int): Result<SongPage>? {
-        if (container.network.value != null) return null
-        val songs = container.downloads.songsOf(source) ?: return null
-        return Result.success(SongPage(songs.drop(offset), offset, maxOf(offset, songs.size), more = false))
+    /** All that the phone knows of a list, for one that goes on without the server. */
+    private suspend fun downloadedPage(source: Source): Result<SongPage>? {
+        if (container.reach.current == null) return null
+        val songs = container.downloads.loaded().known(source) ?: return null
+        return Result.success(SongPage(songs, at = 0, next = songs.size, more = false, isDownload = true))
     }
+
+    /** Whether this failed because the server cannot be asked. It waits until that is known. */
+    private suspend fun Result<*>.isUnanswered(): Boolean {
+        val e = exceptionOrNull() ?: return false
+        return e is IOException && (e as? ApiException)?.code !in 400..499 && container.reach.verdict() != null
+    }
+
+    /**
+     * Without the server nobody waits for a request that hangs: when the sound that was loaded is over,
+     * the next song that is here plays. One that is here by now goes on from its file.
+     */
+    private fun leaveIfStuck() {
+        stuckJob?.cancel()
+        if (!isStuck()) return
+        stuckJob = scope.launch {
+            delay(STUCK_MS)
+            if (!isStuck()) return@launch
+            if (container.downloads.has(currentTrack()?.trackId.orEmpty())) {
+                player.stop()
+                player.prepare()
+            } else {
+                queue.onAway()
+            }
+        }
+    }
+
+    private fun isStuck() = container.reach.current != null && player.playWhenReady && player.playbackState == Player.STATE_BUFFERING &&
+        !waitingForNext && currentTrack() != null && streaming.get() > 0
 
     /** On the player's loading thread, which Media3 interrupts when the song is no longer needed. */
     private fun waitForTurn(trackId: String?) {
@@ -509,7 +577,7 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             // In this order: a song that is saved as playing is left out of the queue when that is read.
             if (point != null) container.resumeStore.save(point)
-            if (changed && session == of) container.resumeStore.saveQueue(queued)
+            if (changed && session?.owner == of.owner) container.resumeStore.saveQueue(queued)
         }
     }
 
@@ -783,6 +851,7 @@ class PlaybackService : MediaLibraryService() {
                 putString(Commands.EXTRA_SIMILAR, queue.similarName)
                 putBoolean(Commands.EXTRA_NONE_SIMILAR, queue.noneSimilar)
                 putBoolean(Commands.EXTRA_MORE, queue.hasMore)
+                queue.away.takeIf { it.isNotEmpty() }?.let { putString(Commands.EXTRA_AWAY, QueueJson.encode(it)) }
                 queue.shown?.let { putSource(it) }
             },
         )
@@ -897,8 +966,14 @@ class PlaybackService : MediaLibraryService() {
             saveResumePoint()
         }
 
+        override fun onEvents(player: Player, events: Player.Events) {
+            // Only while it plays somebody wants to know when the server is back.
+            container.reach.watch(this@PlaybackService, player.playWhenReady && player.mediaItemCount > 0)
+        }
+
         /** The last item played out: there is no transition then. */
         override fun onPlaybackStateChanged(playbackState: Int) {
+            leaveIfStuck()
             if (playbackState != Player.STATE_ENDED) return
             endListen(Listen.EndReason.FINISHED)
             queue.onEnded()
@@ -944,7 +1019,8 @@ class PlaybackService : MediaLibraryService() {
         private fun triesAgain(error: PlaybackException): Boolean {
             val lost = error.cause as? DownloadLost
             if (lost != null) lostDownload = lost.trackId
-            val near = listOfNotNull(currentTrack()?.trackId, player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { MediaIds.parseTrack(player.getMediaItemAt(it).mediaId)?.trackId })
+            // Without the server only the current song counts: the next ones are all here.
+            val near = listOfNotNull(currentTrack()?.trackId, player.nextMediaItemIndex.takeIf { container.reach.current == null }?.takeIf { it != C.INDEX_UNSET }?.let { MediaIds.parseTrack(player.getMediaItemAt(it).mediaId)?.trackId })
             val tries = lost?.streamFailed == false || (lost == null && error.cause is IOException && error.cause !is ParserException && near.any { it !in triedFile && container.downloads.has(it) })
             if (tries) {
                 triedFile += near
@@ -955,8 +1031,9 @@ class PlaybackService : MediaLibraryService() {
 
         /**
          * A track the server cannot serve (gone, or a file it cannot decode) is skipped, a few in a
-         * row at most ([PlaybackQueue.onUnplayable]). Network errors, 401 (signed out) and 429 (rate
-         * limited) are not skipped: playback pauses, and the play button tries again.
+         * row at most ([PlaybackQueue.onUnplayable]). Without the server, and after a 401, which ends the
+         * session, the downloads go on. Other network errors and 429 (rate limited) are not skipped:
+         * playback pauses, and the play button tries again.
          */
         override fun onPlayerError(error: PlaybackException) {
             val code = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
@@ -964,12 +1041,26 @@ class PlaybackService : MediaLibraryService() {
                 error.errorCode in PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED..PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
             // Without its file and without a connection there is nothing to wait for.
             val isLost = (error.cause as? DownloadLost)?.streamFailed == true || (lostDownload != null && lostDownload == currentTrack()?.trackId)
+            val isAway = container.reach.current != null && currentTrack()?.let { container.downloads.has(it.trackId) } == false
             when {
-                session == null || code == 401 -> Unit
+                session == null -> Unit
                 triesAgain(error) -> Unit
-                skippable || isLost -> queue.onUnplayable(isLost)
+                skippable -> queue.onUnplayable()
+                isAway -> queue.onAway()
+                isLost -> queue.onUnplayable(isLost = true)
+                player.playWhenReady && code != 429 && error.cause is IOException -> goOnWhenKnown(code)
                 player.playWhenReady -> queuedPlayer.problem(if (code == 429) "Playback stopped: too many requests. Try again in a minute." else "Playback stopped: could not load the song.")
             }
+        }
+    }
+
+    /** A song could not be loaded, and it is not clear yet whether the server is there at all. */
+    private fun goOnWhenKnown(code: Int?) {
+        val item = player.currentMediaItem
+        scope.launch {
+            val why = container.reach.verdict()
+            if (player.currentMediaItem != item || !player.playWhenReady || player.playbackState != Player.STATE_IDLE) return@launch
+            if (why != null) queue.onAway() else if (code != 401) queuedPlayer.problem("Playback stopped: could not load the song.")
         }
     }
 
@@ -1110,7 +1201,7 @@ class PlaybackService : MediaLibraryService() {
                     )
                 } catch (e: IOException) {
                     // The server says why a song cannot have a station.
-                    val why = e.message.takeIf { (e as? ApiException)?.code in NO_STATION }
+                    val why = container.reach.current?.let { "${it.text} The station of a song needs your server." } ?: e.message.takeIf { (e as? ApiException)?.code in NO_STATION }
                     SessionResult(SessionError(SessionError.ERROR_UNKNOWN, why ?: "Could not start the station. Try again."))
                 } finally {
                     if (songStation === start) songStation = null
@@ -1150,23 +1241,54 @@ class PlaybackService : MediaLibraryService() {
             val request = mediaItems.singleOrNull()
             val query = request?.requestMetadata?.searchQuery
             if (query != null && query.isBlank()) continueList()?.let { return@future it }
+            if (!query.isNullOrBlank() && container.reach.current != null) return@future playDownload(query, seesYourMusic(controller))
             request?.mediaId?.let(MediaIds::parseList)?.let { list ->
                 if (!seesYourMusic(controller)) throw SecurityException("${controller.packageName} has stations only")
                 return@future startList(list)
             }
             val station = request?.mediaId?.let(MediaIds::parseStation)
-                ?: query?.let { stationForVoice(it) ?: throw IOException("No station matches \"$it\"") }
+                ?: query?.let {
+                    val found = try {
+                        stationForVoice(it)
+                    } catch (e: IOException) {
+                        // The server went away with this request.
+                        if (it.isBlank() || container.reach.current == null) throw e
+                        return@future playDownload(it, seesYourMusic(controller))
+                    }
+                    found ?: throw IOException("No station matches \"$it\"")
+                }
             if (station != null) {
-                val s = session ?: throw IOException("Not signed in")
-                // Play what the station page shows; the server reshuffles on every fetch. Without a network only the downloads play.
-                val shown = StationPreviews.take(s.server, station)?.map(QueueTrack::toSong)
-                    ?.takeUnless { container.network.value == null && !container.downloads.stationSongs(station).isNullOrEmpty() }
-                val source = Source.station(station)
-                MediaSession.MediaItemsWithStartPosition(queue.startStation(station, shown).map { it.toMediaItem(source) }, 0, C.TIME_UNSET)
+                startStationNow(station)
             } else {
                 queue.replaced()
                 MediaSession.MediaItemsWithStartPosition(resolveTracks(mediaItems), startIndex, startPositionMs)
             }
+        }
+
+        /** Says why it cannot. Then what played before goes on. */
+        private suspend fun startStationNow(id: String): MediaSession.MediaItemsWithStartPosition {
+            val s = session ?: throw IOException("Not signed in")
+            // Play what the station page shows; the server reshuffles on every fetch. Without the server only the downloads play.
+            val shown = StationPreviews.take(s.server, id)?.map(QueueTrack::toSong)?.takeIf { container.reach.current == null }
+            val source = Source.station(id)
+            try {
+                return MediaSession.MediaItemsWithStartPosition(queue.startStation(id, shown).map { it.toMediaItem(source) }, 0, C.TIME_UNSET)
+            } catch (e: IOException) {
+                val why = container.reach.current
+                queuedPlayer.problem(if (why != null) "${why.text} This station is not on this phone." else e.message ?: getString(R.string.auto_load_failed))
+                throw e
+            }
+        }
+
+        /** What a voice request finds without the server. */
+        private suspend fun playDownload(query: String, seesYourMusic: Boolean): MediaSession.MediaItemsWithStartPosition {
+            val found = carDownloads.forVoice(container.downloads.loaded(), container.downloadSearch.find(query), seesYourMusic)
+            if (found == null) {
+                val problem = getString(R.string.auto_nothing_found, query)
+                queuedPlayer.problem(problem)
+                throw IOException(problem)
+            }
+            return if (found.type == Source.STATION) startStationNow(found.id.orEmpty()) else startList(found)
         }
 
         /** Plays a list that a car shows from its first song, as its page in the app does. */
@@ -1180,6 +1302,7 @@ class PlaybackService : MediaLibraryService() {
                 queuedPlayer.problem(
                     when {
                         e !is ApiException -> e.message.orEmpty()
+                        container.reach.current != null -> getString(R.string.auto_not_here)
                         e.code == null -> getString(R.string.auto_load_failed)
                         e.code == 404 -> getString(R.string.auto_gone)
                         else -> e.message.orEmpty()
@@ -1193,6 +1316,7 @@ class PlaybackService : MediaLibraryService() {
         /** A list with its name, for "Playing from". A car can ask for one that it knows from before the app was ended. */
         private suspend fun sourceOf(s: Session, list: PlayedFrom): Source {
             val id = list.id.orEmpty()
+            container.downloads.loaded().lists.values.find { it.source.type == list.type && it.source.id == list.id && it.source.name.isNotEmpty() }?.let { return it.source }
             val known = when (list.type) {
                 Source.RELEASE -> container.yourMusic.of(s).releases.now()?.find { it.id == id }?.let { Source.release(id, it.title) }
                 Source.PERSONAL_PLAYLIST -> container.personalPlaylists.of(s).all.value?.find { it.id == id }?.let { Source.personalPlaylist(id, it.name) }
@@ -1282,14 +1406,17 @@ class PlaybackService : MediaLibraryService() {
             val server: suspend (String) -> Result<List<BrowseEntry>> = { node ->
                 browseTree.children(node) { container.stationRepository.browse(s, it) }
             }
-            val entries = when {
-                seesYourMusic(browser) -> carTree.children(parentId, browser, page, pageSize, server)
-                CarTree.isYourMusic(parentId) -> return@future error(SessionError(SessionError.ERROR_PERMISSION_DENIED, "Stations only"), params)
+            val sees = seesYourMusic(browser)
+            if (!sees && CarTree.isYourMusic(parentId)) return@future error(SessionError(SessionError.ERROR_PERMISSION_DENIED, "Stations only"), params)
+            var entries = when {
+                container.reach.current != null -> downloaded(parentId, sees, page, pageSize)
+                sees -> carTree.children(parentId, browser, page, pageSize, server)
                 else -> server(parentId).map { BrowseTree.page(it, page, pageSize) }
             }
+            if (entries.isUnanswered()) entries = downloaded(parentId, sees, page, pageSize)
             when {
                 // It is of a user who signed out meanwhile. The one who is there now asks again.
-                session != s -> signedOut(params)
+                session?.owner != s.owner -> signedOut(params)
                 else -> entries.fold(onSuccess = { itemList(it, params) }, onFailure = { loadFailed(params) })
             }
         }
@@ -1318,7 +1445,7 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<Void>> = scope.future {
             if (session == null) return@future signedOut(params)
             lastSearch = null // a new search: stations may have been added since
-            search(query).fold(
+            search(query, seesYourMusic(browser)).fold(
                 onSuccess = {
                     mediaSession.notifySearchResultChanged(browser, query, it.size, params)
                     LibraryResult.ofVoid(params)
@@ -1336,7 +1463,7 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
             if (session == null) return@future signedOut(params)
-            search(query).fold(
+            search(query, seesYourMusic(browser)).fold(
                 onSuccess = { itemList(BrowseTree.page(it, page, pageSize), params) },
                 onFailure = { loadFailed(params) },
             )
@@ -1345,13 +1472,34 @@ class PlaybackService : MediaLibraryService() {
 
     // --- Browse, search and voice ----------------------------------------------------------------
 
-    /** Station hits for [query]; the last search is reused while Auto pages through it. */
-    private suspend fun search(query: String): Result<List<BrowseEntry>> {
-        lastSearch?.let { (q, entries) -> if (q == query) return Result.success(entries) }
+    /** Somebody looks at a car, or another browser: for a while it wants to know when the server is back, also when nothing plays. */
+    private fun lookForServer() {
+        lookingJob?.cancel()
+        if (container.reach.current == null) return
+        container.reach.watch(BROWSER, true)
+        lookingJob = scope.launch {
+            delay(CAR_LOOKS_MS)
+            container.reach.watch(BROWSER, false)
+        }
+    }
+
+    /** A page of what a car shows without the server. */
+    private suspend fun downloaded(node: String, seesYourMusic: Boolean, page: Int, pageSize: Int): Result<List<BrowseEntry>> {
+        lookForServer()
+        val shelf = container.downloads.loaded()
+        return Result.success(BrowseTree.page(withContext(Dispatchers.Default) { carDownloads.children(shelf, node, seesYourMusic) }, page, pageSize))
+    }
+
+    /** Station hits for [query], or the downloads without the server; the last search is reused while Auto pages through it. */
+    private suspend fun search(query: String, seesYourMusic: Boolean): Result<List<BrowseEntry>> {
         val s = session ?: return Result.failure(IOException("Not signed in"))
-        return container.stationRepository.searchStations(s, query)
+        val here = suspend { Result.success(carDownloads.found(container.downloads.loaded(), container.downloadSearch.find(query), seesYourMusic)) }
+        if (container.reach.current != null) return here()
+        lastSearch?.let { (q, entries) -> if (q == query) return Result.success(entries) }
+        val found = container.stationRepository.searchStations(s, query)
             .map(BrowseTree::searchEntries)
             .onSuccess { if (session == s) lastSearch = query to it }
+        return if (found.isUnanswered()) here() else found
     }
 
     /**
@@ -1369,9 +1517,14 @@ class PlaybackService : MediaLibraryService() {
         return BrowseTree.firstStation(hits)
     }
 
-    /** The station that was played last, on any device. */
-    private suspend fun lastHeard(session: Session): String? =
-        container.stationRepository.recent(session).getOrNull()?.firstOrNull()?.stationId
+    /** The station that was played last, on any device. Without the server: of the downloads, on this phone. */
+    private suspend fun lastHeard(session: Session): String? {
+        if (container.reach.current == null) {
+            val recent = container.stationRepository.recent(session)
+            if (!recent.isUnanswered()) return recent.getOrNull()?.firstOrNull()?.stationId
+        }
+        return container.downloads.loaded().lastStation()
+    }
 
     private fun itemList(entries: List<BrowseEntry>, params: LibraryParams?): LibraryResult<ImmutableList<MediaItem>> =
         LibraryResult.ofItemList(entries.map { it.toMediaItem() }, params)
@@ -1392,9 +1545,16 @@ class PlaybackService : MediaLibraryService() {
         item.buildUpon().setUri(MediaIds.trackUri(track.trackId)).build()
     }
 
-    /** ExoPlayer retries failed loads by default. A 4xx will not get better, and bursts of them get IPs banned. */
-    private class NoRetryOnClientErrors : DefaultLoadErrorHandlingPolicy() {
+    /**
+     * ExoPlayer retries failed loads by default. A 4xx will not get better, and bursts of them get IPs
+     * banned. While the server [isAway] nothing is sent, so a try costs nothing: it is made until the sound
+     * that is loaded is over, and then the player hears of it at once.
+     */
+    private class Retries(private val isAway: () -> Boolean) : DefaultLoadErrorHandlingPolicy() {
+        override fun getMinimumLoadableRetryCount(dataType: Int): Int = if (isAway()) 0 else super.getMinimumLoadableRetryCount(dataType)
+
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            if (isAway() && generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }.any { it is NotAsked }) return AWAY_RETRY_MS
             val code = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
             val isLost = (loadErrorInfo.exception as? DownloadLost)?.streamFailed == false
             return if (isLost || (code != null && code in 400..499)) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
@@ -1409,6 +1569,14 @@ class PlaybackService : MediaLibraryService() {
         const val REBUFFER_MS = 5_000
         const val PROGRESS_CHECK_MS = 1_000L
         const val LOADING_CHECK_MS = 500L
+
+        /** Without the server: how long a song may be without a sound, and how often it is tried while it has some. */
+        const val STUCK_MS = 1_000L
+        const val AWAY_RETRY_MS = 1_000L
+
+        /** After it was asked for a folder, a car is looked at for about so long. */
+        const val CAR_LOOKS_MS = 60_000L
+        const val BROWSER = "browser"
 
         /** How long a headset waits for the last station, and after which nothing comes any more. */
         const val LAST_STATION_MS = 8_000L

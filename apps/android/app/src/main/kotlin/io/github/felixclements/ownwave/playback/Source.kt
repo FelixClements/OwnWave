@@ -93,6 +93,12 @@ data class SongPage(
     val more: Boolean,
     /** Where the list is now, when that is not where it was asked for: a scan gives a release another id. */
     val source: Source? = null,
+    /**
+     * All that the phone has of a list, from its first song on, whatever was asked for. A list that was
+     * read from the server so far takes only the songs that it does not know: the rows and the places
+     * can be others.
+     */
+    val isDownload: Boolean = false,
 )
 
 /** A list of songs in the order it plays, as far as its page has loaded it. */

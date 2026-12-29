@@ -55,6 +55,7 @@ import io.github.felixclements.ownwave.ui.common.PagePad
 import io.github.felixclements.ownwave.ui.common.PageTitle
 import io.github.felixclements.ownwave.ui.common.SectionHeader
 import io.github.felixclements.ownwave.ui.common.TopSpacer
+import io.github.felixclements.ownwave.ui.offline.OnlyDownloadsSwitch
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.player.playsOn
 import io.github.felixclements.ownwave.ui.rememberPageListState
@@ -80,7 +81,6 @@ fun DownloadsScreen() {
     val downloads = context.container.downloads
     val switches = LocalDownloadSwitches.current
     val now by remember { downloads.state.map(::overview).flowOn(Dispatchers.Default) }.collectAsStateWithLifecycle(remember { overview(downloads.state.value) })
-    val network by context.container.network.collectAsStateWithLifecycle()
     var removing by remember { mutableStateOf<Pair<DownloadList, ListStatus>?>(null) }
 
     LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
@@ -89,8 +89,8 @@ fun DownloadsScreen() {
                 TopSpacer()
                 PageTitle(stringResource(R.string.downloads), Modifier.padding(top = 8.dp), subtitle = if (now.lists.isEmpty()) null else context.songsAndSize(now.state))
                 Column(Modifier.padding(horizontal = PagePad).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OnlyDownloadsSwitch()
                     DownloadsStatus(now.state.status)
-                    if (network == null && now.lists.isNotEmpty()) Note(stringResource(R.string.downloads_offline))
                     if (now.lists.sumOf { (_, status) -> status.done } > now.state.shelf.songs.values.count { it.file != null }) Note(stringResource(R.string.downloads_counted))
                 }
             }
@@ -120,7 +120,7 @@ fun DownloadsScreen() {
 private fun Note(text: String) = Text(text, fontSize = 13.sp, color = Ow.Muted)
 
 @Composable
-private fun DownloadList.name() = source.name.ifEmpty { stringResource(R.string.downloads_unnamed) }
+internal fun DownloadList.name() = source.name.ifEmpty { stringResource(R.string.downloads_unnamed) }
 
 @Composable
 private fun ListRow(list: DownloadList, status: ListStatus, state: DownloadsState, onRemove: () -> Unit) {
@@ -160,7 +160,7 @@ private fun ListRow(list: DownloadList, status: ListStatus, state: DownloadsStat
     }
 }
 
-private fun kindOf(source: Source): Int? = when (source.type) {
+internal fun kindOf(source: Source): Int? = when (source.type) {
     Source.STATION -> R.string.downloads_kind_station
     Source.RELEASE -> R.string.downloads_kind_release
     Source.PLAYLIST -> R.string.downloads_kind_spotify
@@ -169,11 +169,12 @@ private fun kindOf(source: Source): Int? = when (source.type) {
     else -> R.string.downloads_kind_recovered
 }
 
-private fun AppData.coverOf(source: Source): String? {
+internal fun AppData.coverOf(source: Source): String? {
     val id = source.id ?: return null
     return when (source.type) {
         Source.STATION -> stationCover(id)
         Source.RELEASE -> releaseCover(id)
+        Source.ARTIST -> artistCover(id)
         Source.PLAYLIST -> playlistCover(id)
         Source.PERSONAL_PLAYLIST -> personalPlaylistCover(id, null)
         else -> null

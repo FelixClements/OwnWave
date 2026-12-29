@@ -44,6 +44,7 @@ import io.github.felixclements.ownwave.downloads.ListStatus
 import io.github.felixclements.ownwave.downloads.Step
 import io.github.felixclements.ownwave.downloads.Why
 import io.github.felixclements.ownwave.downloads.songsHere
+import io.github.felixclements.ownwave.downloads.songsOf
 import io.github.felixclements.ownwave.downloads.statusOf
 import io.github.felixclements.ownwave.playback.SongList
 import io.github.felixclements.ownwave.playback.Source
@@ -227,7 +228,8 @@ internal fun PlayerHandle.playOrToggle(list: DownloadList, downloads: DownloadsS
     val source = list.source
     val id = source.id
     if (source.isStation && id != null) return playOrToggle(id, source.name)
-    playOrToggle(SongList.whole(source.played(), downloads.shelf.songsHere(list)))
+    // Also those that are not here: the player passes over them, until it can ask for them.
+    playOrToggle(SongList.whole(source.played(), downloads.shelf.songsOf(list)))
 }
 
 /** What its songs count as played from: the server knows no lists that only this phone has. */

@@ -78,6 +78,15 @@ class StationSongsTest {
         }
     }
 
+    @Test fun `as soon as it is known that the server is away nobody waits any longer`() = runTest {
+        urgent = false
+        val songs = StationSongs({ network }, { awaitCancellation() }, { saved }, { chosen }, { urgent }, untilAway = { delay(1_500) })
+        assertEquals(here, songs.of("s").getOrThrow())
+        assertEquals(1_500, currentTime)
+        assertEquals("the server was quicker", there, StationSongs({ true }, { Result.success(there) }, { saved }, { chosen }, { true }, { delay(1_500) }).of("s").getOrThrow())
+        assertEquals(1_500, currentTime)
+    }
+
     @Test fun `what the server does not know yet`() = runTest {
         chosen = Chosen(plays = mapOf("s" to setOf("a"), "other" to setOf("b")))
         assertEquals("a play that waits", listOf("b", "c", "a"), from { Result.success(there) }.of("s").getOrThrow().map { it.id })

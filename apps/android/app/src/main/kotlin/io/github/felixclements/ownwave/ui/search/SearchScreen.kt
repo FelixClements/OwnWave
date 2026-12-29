@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
@@ -43,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -50,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.felixclements.ownwave.R
 import io.github.felixclements.ownwave.api.models.Artist
 import io.github.felixclements.ownwave.api.models.PersonalPlaylistHit
 import io.github.felixclements.ownwave.api.models.ReleaseHit
@@ -59,17 +63,20 @@ import io.github.felixclements.ownwave.data.RecentSearches
 import io.github.felixclements.ownwave.data.apiBody
 import io.github.felixclements.ownwave.data.toSong
 import io.github.felixclements.ownwave.data.topResult
+import io.github.felixclements.ownwave.downloads.statusOf
 import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.SongList
 import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
+import io.github.felixclements.ownwave.ui.common.CardContent
 import io.github.felixclements.ownwave.ui.common.Colors
 import io.github.felixclements.ownwave.ui.common.Empty
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.OwButton
 import io.github.felixclements.ownwave.ui.common.OwIconButton
 import io.github.felixclements.ownwave.ui.common.PagePad
+import io.github.felixclements.ownwave.ui.common.PlayableCard
 import io.github.felixclements.ownwave.ui.common.SearchField
 import io.github.felixclements.ownwave.ui.common.SectionHeader
 import io.github.felixclements.ownwave.ui.common.SongRow
@@ -83,6 +90,9 @@ import io.github.felixclements.ownwave.ui.common.cardGrid
 import io.github.felixclements.ownwave.ui.common.rememberQuery
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
 import io.github.felixclements.ownwave.ui.common.toColor
+import io.github.felixclements.ownwave.ui.offline.OnPhone
+import io.github.felixclements.ownwave.ui.offline.downloadedCard
+import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.player.Announcement
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
@@ -137,8 +147,15 @@ fun SearchScreen(text: String = "") {
     // The requests for a text end when there is another one, and their answers belong to it alone.
     val stationSearch = rememberQuery("search-stations:$query", enabled = searching) { apiBody { apis.stations.searchStations(query) } }
     val librarySearch = rememberQuery("search-library:$query", enabled = searching) { apiBody { apis.library.search(query) } }
-    val fromStations = Part(stationSearch, "stations")
-    val fromLibrary = Part(librarySearch, "songs, playlists, artists and releases")
+    // Without the server: what the downloads have. The last results stay until there are others, which is a moment.
+    val offline = key(query) {
+        showsDownloads(hasContent = stationSearch.data != null && librarySearch.data != null, failed = stationSearch.error != null || librarySearch.error != null)
+    }
+    val downloads by app.downloads.state.collectAsStateWithLifecycle()
+    var here by remember { mutableStateOf<Found?>(null) }
+    LaunchedEffect(query, searching && offline, downloads.shelf) { here = if (searching && offline) app.downloadSearch.find(query) else null }
+    val fromStations = if (offline) Part.ofDownloads(waits = here == null) else Part.of(stationSearch, "stations")
+    val fromLibrary = if (offline) Part.ofDownloads(waits = here == null) else Part.of(librarySearch, "songs, playlists, artists and releases")
     // The best of all, so it waits for both. A request that failed has nothing to add.
     val ready = !fromStations.waits && !fromLibrary.waits
 
@@ -161,14 +178,32 @@ fun SearchScreen(text: String = "") {
         }
     }
 
-    val stations = stationSearch.data?.results.orEmpty().filter { it.stationId != null }
-    val tracks = librarySearch.data?.tracks.orEmpty()
-    val playlists = librarySearch.data?.personalPlaylists.orEmpty()
-    val artists = librarySearch.data?.artists.orEmpty()
-    val releases = librarySearch.data?.releases.orEmpty()
+    val found = if (offline) {
+        here ?: Found(query)
+    } else {
+        Found(
+            query,
+            stationSearch.data?.query ?: query,
+            stationSearch.data?.results.orEmpty().filter { it.stationId != null },
+            librarySearch.data?.personalPlaylists.orEmpty(),
+            librarySearch.data?.artists.orEmpty(),
+            librarySearch.data?.releases.orEmpty(),
+            librarySearch.data?.tracks.orEmpty(),
+        )
+    }
+    val stations = found.stations
+    val tracks = found.songs
+    val playlists = found.playlists
+    val artists = found.artists
+    val releases = found.releases
     val counts = mapOf(Kind.Stations to stations.size, Kind.Songs to tracks.size, Kind.Playlists to playlists.size, Kind.Artists to artists.size, Kind.Releases to releases.size)
     var said by remember { mutableStateOf("") }
-    val summary = if (searching && ready) summaryOf(query, input.filter, counts) else ""
+    val onlyDownloads = stringResource(R.string.search_downloads_only)
+    val summary = when {
+        !searching || !ready || found.text != query -> ""
+        offline -> "${summaryOf(query, input.filter, counts)}. $onlyDownloads"
+        else -> summaryOf(query, input.filter, counts)
+    }
     LaunchedEffect(summary) {
         said = ""
         delay(SAID_AFTER_MS)
@@ -177,7 +212,7 @@ fun SearchScreen(text: String = "") {
 
     // Their covers need the version.
     val mine = LocalPersonalPlaylists.current
-    LaunchedEffect(playlists) { if (playlists.any { found -> mine.all.value.orEmpty().none { it.id == found.id } }) mine.refresh() }
+    LaunchedEffect(playlists) { if (!offline && playlists.any { found -> mine.all.value.orEmpty().none { it.id == found.id } }) mine.refresh() }
 
     val player = LocalPlayer.current
     val songs = remember(tracks) { tracks.map { it.toSong() } }
@@ -186,7 +221,11 @@ fun SearchScreen(text: String = "") {
     val top = if (!ready) {
         null
     } else {
-        topResult(Found(query, stationSearch.data?.query ?: query, stations, playlists, artists, releases, tracks) { player.banned(it.id, it.banned == true) })
+        topResult(found.copy(banned = { player.banned(it.id, it.banned == true) }))
+    }
+    /** Of a downloaded list, which is not always the user's own. */
+    val downloaded: @Composable (PersonalPlaylistHit) -> CardContent? = { hit ->
+        downloads.shelf.lists[hit.id]?.let { downloadedCard(OnPhone(it, downloads.shelf.statusOf(it))) }
     }
     // A search counts once one of its results is used.
     val used = {
@@ -224,16 +263,22 @@ fun SearchScreen(text: String = "") {
                 item(key = "genres") { BrowseGenres() }
             } else {
                 item(key = "filters") { TabLine(FILTERS, input.filter, { input = input.show(it) }, Modifier.padding(bottom = 8.dp)) }
+                if (offline) {
+                    item(key = "offline") { Text(onlyDownloads, fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.padding(horizontal = PagePad).padding(bottom = 16.dp)) }
+                }
+                fun playlistCards(playlists: List<PersonalPlaylistHit>) = cardGrid(playlists, key = { "playlist-${it.id}" }) { hit ->
+                    if (offline) downloaded(hit)?.let { PlayableCard(it, used) } else PlaylistCard(hit, used)
+                }
                 when (val filter = input.filter) {
                     null -> if (ready && !fromStations.failed && !fromLibrary.failed && counts.values.all { it == 0 }) {
-                        item(key = "none") { Empty("No results for “$query”", body = "Try a genre, a playlist name or an artist.") }
+                        item(key = "none") { Empty("No results for “$query”", body = if (offline) null else "Try a genre, a playlist name or an artist.") }
                     } else {
                         // Without any answer its empty place would only push the errors under the keyboard.
                         if (!fromStations.failed || !fromLibrary.failed) {
                             item(key = "top") {
                                 Column(Modifier.padding(horizontal = PagePad).padding(bottom = 32.dp)) {
                                     SectionHeader("Top result")
-                                    if (ready) TopCard(top, rows, used) else TopPlace()
+                                    if (ready) TopCard(top, rows, used, downloaded.takeIf { offline }) else TopPlace()
                                 }
                             }
                         }
@@ -254,7 +299,7 @@ fun SearchScreen(text: String = "") {
                         gap("songs")
                         if (playlists.isNotEmpty()) {
                             header(Kind.Playlists)
-                            playlistCards(playlists.take(FEW), used)
+                            playlistCards(playlists.take(FEW))
                             gap("playlists")
                         }
                         if (artists.isNotEmpty()) {
@@ -274,7 +319,7 @@ fun SearchScreen(text: String = "") {
                             counts.getValue(filter) > 0 -> when (filter) {
                                 Kind.Stations -> cardGrid(stations, key = { "station-${it.stationId}" }) { StationHitCard(it, used) }
                                 Kind.Songs -> songRows(songs, rows, used)
-                                Kind.Playlists -> playlistCards(playlists, used)
+                                Kind.Playlists -> playlistCards(playlists)
                                 Kind.Artists -> artistCards(artists, used)
                                 Kind.Releases -> releaseCards(releases, used)
                             }
@@ -302,9 +347,6 @@ private fun LazyListScope.songRows(songs: List<Song>, rows: SongRows, used: () -
     items(songs, key = { "song-${it.id}" }) { SongRow(it, rows, withRelease = true, kind = "song", onUse = used) }
 
 private fun LazyListScope.songPlaces() = items(FEW, key = { "song-place-$it" }) { SongPlace() }
-
-private fun LazyListScope.playlistCards(playlists: List<PersonalPlaylistHit>, used: () -> Unit) =
-    cardGrid(playlists, key = { "playlist-${it.id}" }) { PlaylistCard(it, used) }
 
 private fun LazyListScope.artistCards(artists: List<Artist>, used: () -> Unit) =
     cardGrid(artists, key = { "artist-${it.id}" }) { ArtistCard(it, used) }
@@ -347,6 +389,7 @@ private fun BrowseGenres() {
     val genres = rememberQuery("browse:genres") { apiBody { apis.stations.browse("genres") } }
     val items = genres.data?.items.orEmpty()
     when {
+        showsDownloads(genres) -> Empty(stringResource(R.string.offline_genres), body = stringResource(R.string.offline_genres_hint))
         genres.loading -> Spinner()
         items.isEmpty() -> Empty("Nothing to browse yet", body = genres.error ?: "Genres appear here once stations use them.")
         else -> Column(Modifier.padding(horizontal = PagePad)) {

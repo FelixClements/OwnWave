@@ -8,7 +8,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** The names of the folders that the app adds. */
-class CarTexts(val yourMusic: String, val liked: String, val playlists: String, val releases: String, val stationsByPlaylist: String)
+class CarTexts(
+    val yourMusic: String,
+    val liked: String,
+    val playlists: String,
+    val releases: String,
+    val stationsByPlaylist: String,
+    /** For a download whose name is not known yet. */
+    val unnamed: String = "",
+    /** As the server calls it. */
+    val stations: String = "Stations",
+)
 
 /** A list of the signed-in user that the app keeps. */
 interface CarList<T> {

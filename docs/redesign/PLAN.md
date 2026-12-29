@@ -6,7 +6,7 @@ Status: proposal, 2026-11-03. Decisions taken with the owner:
 - Rewrite the genre engine and stations. Build a new web UI. Add a native Android app.
 - Android: Kotlin + Jetpack Compose + Media3 (`MediaLibraryService`) for Android Auto.
 - Genre stations: OwnWave creates and maintains one shared station per main station genre from the whole library (see [ADR 0001](../adr/0001-auto-genre-stations.md) and [ADR 0002](../adr/0002-library-genre-stations.md)); suggestions remain for single playlists. Playlist stations also play library picks: songs that sound like the playlist.
-- Android streams, and can keep songs on the phone to play without a connection, by default as Opus 160 and only on Wi-Fi ([ADR 0014](../adr/0014-android-offline.md)). The web player only streams.
+- Android streams, and can keep songs on the phone to play without a connection, by default as Opus 160 and only on Wi-Fi. Without a connection or a server it works with those ([ADR 0014](../adr/0014-android-offline.md)). The web player only streams.
 
 ## Findings that drive this plan (live data, 2026-11-03)
 

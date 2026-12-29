@@ -15,8 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
@@ -98,6 +98,13 @@ import io.github.felixclements.ownwave.ui.common.rememberStations
 import io.github.felixclements.ownwave.ui.common.toColor
 import io.github.felixclements.ownwave.ui.downloads.DownloadSwitch
 import io.github.felixclements.ownwave.ui.downloads.PageNotLoaded
+import io.github.felixclements.ownwave.ui.offline.DownloadedPage
+import io.github.felixclements.ownwave.ui.offline.LocalWhy
+import io.github.felixclements.ownwave.ui.offline.NeedsServer
+import io.github.felixclements.ownwave.ui.offline.NothingHere
+import io.github.felixclements.ownwave.ui.offline.listsHere
+import io.github.felixclements.ownwave.ui.offline.rememberListsHere
+import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.theme.Ow
@@ -124,14 +131,17 @@ fun StationsScreen() {
     var creating by rememberSaveable { mutableStateOf(false) }
     val all = stations.data.orEmpty()
     val list = all.filter(filter::matches)
-    LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
+    val listState = rememberPageListState()
+    val isOffline = showsDownloads(stations)
+    val here = rememberListsHere { it.isStation }
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "top") {
             Column(Modifier.padding(horizontal = PagePad)) {
                 TopSpacer()
                 PageTitle("Stations", Modifier.padding(top = 8.dp)) {
                     OwButton("New station", { creating = true }, variant = Variant.Primary, icon = Icons.Default.Add)
                 }
-                Tabs(
+                if (!isOffline) Tabs(
                     listOf(
                         TabItem(Filter.All, "All", all.size),
                         TabItem(Filter.Genre, "Genres", all.count(Filter.Genre::matches)),
@@ -146,7 +156,9 @@ fun StationsScreen() {
             }
         }
         when {
-            stations.loading -> item(key = "spin") { Spinner() }
+            isOffline && here?.isEmpty() == true -> item(key = "empty") { NothingHere() }
+            isOffline && here != null -> listsHere(here)
+            stations.loading || isOffline -> item(key = "spin") { Spinner() }
             stations.data == null -> item(key = "err") { ErrorText(stations.error, Modifier.padding(PagePad)) }
             list.isEmpty() -> item(key = "empty") {
                 Empty(
@@ -179,7 +191,7 @@ fun GenreScreen(id: String) {
             }
             n == null -> item(key = "missing") {
                 TopSpacer()
-                Empty("Genre not found", body = node.error)
+                if (LocalWhy.current.value != null) NeedsServer(retry = node.refresh) else Empty("Genre not found", body = node.error)
             }
             else -> {
                 // The browse node keeps the order: the genre's stations first, then its styles'.
@@ -260,7 +272,9 @@ fun StationScreen(id: String, session: Session) {
     var deleting by rememberSaveable { mutableStateOf(false) }
     var showHidden by rememberSaveable { mutableStateOf(false) }
 
+    val listState = rememberPageListState()
     val s = station.data
+    if (showsDownloads(station)) return DownloadedPage(Source.station(id), listState, station.refresh)
     if (s == null) {
         Column(Modifier.fillMaxSize()) {
             TopSpacer()
@@ -290,7 +304,7 @@ fun StationScreen(id: String, session: Session) {
     fun change(body: StationRequest) =
         save.run<Station?> { apiCall { apis.stations.updateStation(UUID.fromString(s.id), body) }.onSuccess { it?.let(::stationSaved) } }
 
-    LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "hero") {
             HeroHeader(
                 color = color,

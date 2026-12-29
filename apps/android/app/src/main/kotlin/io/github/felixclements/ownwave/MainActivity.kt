@@ -76,8 +76,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        container.reach.watch(this, true)
+        container.reach.hurry()
         container.outbox.hurry()
         container.downloads.hurry()
+    }
+
+    override fun onStop() {
+        container.reach.watch(this, false)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -111,6 +111,8 @@ class Superseded : CancellationException("Something else was started")
  * The player has one line of songs: those of the source, with the queued ones right after the current
  * song, and the similar ones behind the last one of the list. What is queued is kept here ([queued]) and the line follows it ([line]). A queued song in it has
  * a key and no row, so it is never taken for the place where the list is ([At]).
+ *
+ * While the server cannot be asked, only songs that are on the phone are in that line ([reachChanged]).
  */
 class PlaybackQueue(
     private val player: QueuePlayer,
@@ -123,6 +125,10 @@ class PlaybackQueue(
     private val findSimilar: suspend (List<String>, List<String>) -> Result<List<Song>> = { _, _ -> Result.success(emptyList()) },
     private val newSeed: () -> Long = Random::nextLong,
     private val newKey: () -> String = { Random.nextLong().toULong().toString(36) },
+    /** Whether a song is on the phone. */
+    private val isHere: (String) -> Boolean = { true },
+    /** Why the server cannot be asked, for the user, or null. */
+    private val whyNot: () -> String? = { null },
 ) {
     /** The song a list is at, also while a queued one plays: a row, or null before the first, and which time the list plays. */
     private data class At(val round: Int, val row: String?)
@@ -143,6 +149,9 @@ class PlaybackQueue(
 
         /** Shuffle is on, but the rest of the list has to be read first. */
         var shuffling = false
+
+        /** A station that takes the songs of the server again, also when it has enough. */
+        var renews = false
 
         /** See [PlaybackQueue.over]. */
         var over = false
@@ -207,6 +216,18 @@ class PlaybackQueue(
     /** The queued songs that are still to come. */
     var queued = listOf<Queued>()
         private set
+
+    /** Those that wait until the server can be asked again. */
+    val away: List<Queued> get() = if (whyNot() == null) emptyList() else queued.filterNot { canPlay(it.song.id) }
+
+    /** Those that can come next. */
+    private val ready: List<Queued> get() = if (whyNot() == null) queued else queued.filter { canPlay(it.song.id) }
+
+    /** A queued song that could not be loaded without the server, until the player goes to another one. */
+    private var passed: Queued? = null
+
+    /** Songs were left out that can be played again. */
+    private var isBack = false
 
     /** Those and the ones that were played, by key: going back leads to them again. */
     private val entries = HashMap<String, Queued>()
@@ -340,16 +361,20 @@ class PlaybackQueue(
     private suspend fun read(start: ListStart): Result<Pair<ListQueue, List<Song>>> {
         val source = start.list.source
         val began = start.from ?: if (source.recent) start.list.songs.firstOrNull { !isBanned(it) }?.row else null
-        val list = ListQueue(source, began, if (start.shuffle) newSeed() else null, banned = ::isBanned)
+        val list = ListQueue(source, began, if (start.shuffle) newSeed() else null, banned = ::isBanned, here = ::canPlay)
         val songs = start.list.songs.toMutableList()
         if (songs.isNotEmpty() || !start.list.loaded.more) list.read(start.list.loaded)
-        while (list.more && (start.shuffle || list.isEmpty)) {
+        while (list.more && (start.shuffle || !list.isPlayable)) {
             val page = loadPage(source, list.next, PAGE).getOrElse { return Result.failure(it) }
             list.read(page)
             songs += page.songs
         }
         currentCoroutineContext().ensureActive()
-        return if (list.isEmpty) Result.failure(IOException("There is nothing to play here.")) else Result.success(list to songs)
+        return when {
+            list.isEmpty -> Result.failure(IOException("There is nothing to play here."))
+            !list.isPlayable -> Result.failure(IOException("${whyNot().orEmpty()} Nothing of this list is on this phone.".trim()))
+            else -> Result.success(list to songs)
+        }
     }
 
     /**
@@ -644,7 +669,7 @@ class PlaybackQueue(
         when {
             // The list is behind it, also when it has grown since.
             run.similar.beyond && run.playsOn && list != null -> Unit
-            run.source.isStation -> if (stationQueue.needsRefill(player.index, player.size - queued.size)) refill(run)
+            run.source.isStation -> if (run.renews || stationQueue.needsRefill(player.index, player.size - ready.size)) refill(run)
             list == null -> find(run)
             list.after(run.at.row, READ_WHEN_LEFT + 1).size > READ_WHEN_LEFT -> Unit
             list.more -> readOn(run, list)
@@ -666,8 +691,67 @@ class PlaybackQueue(
             (player.index - 1 downTo 0).find { player.trackAt(it) == gone }?.let(player::remove)
         }
         settle()
+        if (whyNot() != null) passAway() else if (isBack) bringBack()
         arrange()
         run?.let(::feed)
+    }
+
+    /** Takes out what is to come and cannot be played without the server. A list and similar songs keep it, and a station gets others. */
+    private fun passAway() = removeNext { ref -> ref.key == null && !canPlay(ref.trackId) }
+
+    private fun removeNext(which: (MediaIds.TrackRef) -> Boolean) {
+        var to = player.size
+        while (to > player.index + 1) {
+            if (player.trackAt(to - 1)?.let(which) != true) {
+                to--
+                continue
+            }
+            var from = to - 1
+            while (from > player.index + 1 && player.trackAt(from - 1)?.let(which) == true) from--
+            player.remove(from, to)
+            to = from
+        }
+    }
+
+    /** What was left out of a list has its place again. What is next already stays, so that the player keeps what it has loaded. */
+    private fun bringBack() {
+        isBack = false
+        val run = run ?: return
+        val coming = run.list?.after(run.at.row, AHEAD)?.iterator() ?: return
+        val first = (player.index + 1 until player.size).firstOrNull { i ->
+            val ref = player.trackAt(i)
+            when {
+                ref == null || ref.key != null -> false
+                coming.hasNext() -> run.at(i) != At(run.at.round, coming.next().row)
+                else -> !ref.isSimilar
+            }
+        }
+        if (first != null) dropSource(first)
+    }
+
+    /**
+     * The server can be asked again, or no longer, or other songs are on the phone now. The current song
+     * goes on, and what comes after it changes. What was waited for from the server comes from the
+     * phone, or the other way round.
+     */
+    fun reachChanged() {
+        isBack = whyNot() == null
+        val run = run
+        if (run != null) {
+            run.renews = isBack && run.source.isStation
+            run.job?.cancel()
+            run.job = null
+            run.asking?.cancel()
+            run.asking = null
+            run.askedIn = null
+            run.failed = false
+        }
+        checking?.cancel()
+        checking = null
+        player.changed()
+        if (run != null && (run.waiting || run.patience != null)) goOn() else fill()
+        if (run != null && run.shuffling && run.job == null) mix(run)
+        player.updated()
     }
 
     /** Takes in where the player is: a queued song that plays is no longer to come, and one the user went back from is. */
@@ -688,9 +772,15 @@ class PlaybackQueue(
                 removeSimilar(from = player.index + 1) { it == now.trackId }
             }
         }
+        if (passed != null && passed?.key != now?.key) returnPassed()
         val back = (player.index + 1 until player.size).mapNotNull { player.trackAt(it)?.key?.let(entries::get) }.filter { it !in queued }
         if (back.isNotEmpty()) queued = back + queued
         if (run != null) place(run)
+    }
+
+    private fun returnPassed() {
+        passed?.let { if (it !in queued) queued = listOf(it) + queued }
+        passed = null
     }
 
     /** Where the player is in the list, or in what follows it. */
@@ -726,6 +816,7 @@ class PlaybackQueue(
 
     /** Puts the queued songs right after the current one. What is there already is left alone, so the player keeps what it has loaded. */
     private fun arrange() {
+        val queued = ready
         if (player.size == 0) {
             val first = queued.firstOrNull() ?: return
             player.pause()
@@ -796,7 +887,7 @@ class PlaybackQueue(
             if (run.rounds.getValue(last.round).after(last.row, 1).isNotEmpty()) return
         }
         val there = (player.index + 1 until player.size).mapNotNullTo(HashSet()) { i -> player.trackAt(i)?.takeIf { it.isSimilar }?.trackId }
-        val missing = run.similar.toCome.filter { it.id !in there }
+        val missing = run.similar.toCome.filter { it.id !in there && canPlay(it) }
         if (missing.isNotEmpty()) player.add(player.size, missing, run.similarSource())
     }
 
@@ -832,6 +923,7 @@ class PlaybackQueue(
         // It was left, and only waited for the next one to be here.
         if (leaving != null && leaving == current) return goOn()
         heardKey = current?.key
+        passed = null
         sounded = current?.trackId
         fill()
     }
@@ -848,7 +940,13 @@ class PlaybackQueue(
         loadStation(run.source.id.orEmpty()).map { songs -> songs.filter { it.id to run.source.id !in leaving } }
     }) { result ->
         player.loaded(result.getOrNull().orEmpty())
+        val renews = run.renews && whyNot() == null
+        run.renews = false
         val songs = result.getOrNull().orEmpty().filter { !isBanned(it) && it.id to run.source.id !in hiding }
+        // What came from the phone goes, but for the next song, which may be loaded already.
+        if (renews && songs.isNotEmpty()) {
+            (player.index + 1 until player.size).firstOrNull { player.trackAt(it)?.key == null }?.let { dropSource(from = it + 1) }
+        }
         // The queued songs count as if the station had played them.
         val line = List(player.size) { player.trackAt(it)?.trackId.orEmpty() }
         val next = stationQueue.next(songs, { it.id }, line, player.index)
@@ -878,7 +976,7 @@ class PlaybackQueue(
     /** The list from its first song on, for its next round. All of it when it is shuffled. */
     private fun loadTop(run: Run, list: ListQueue, seed: Long?, then: (ListQueue?, Throwable?) -> Unit) =
         load(run, { read(run.source, 0) { seed != null } }) { (pages, failure) ->
-            val top = ListQueue(run.source, seed = seed, banned = ::isBanned)
+            val top = ListQueue(run.source, seed = seed, banned = ::isBanned, here = ::canPlay)
             pages.forEach { top.take(it) }
             then(top.takeIf { !it.isEmpty && (seed == null || !it.more) }, failure)
         }
@@ -944,7 +1042,7 @@ class PlaybackQueue(
         val left = run.similar.toCome.size
         val due = when {
             run.similar.beyond -> left <= READ_WHEN_LEFT
-            else -> counts && left == 0 && queued.isEmpty() && run.list?.after(run.at.row, 1)?.isEmpty() == true
+            else -> counts && left == 0 && ready.isEmpty() && run.list?.after(run.at.row, 1)?.isEmpty() == true
         }
         if (due) ask(run)
     }
@@ -1109,12 +1207,17 @@ class PlaybackQueue(
         if (!follows || player.index + 1 < player.size) run?.stopWaiting()
         when {
             player.index + 1 < player.size -> next()
-            run == null -> if (current?.key != null || leaving != null) empty()
-            failure != null -> {
+            run == null -> if (current?.key != null || leaving != null) {
+                returnPassed()
+                if (away.isNotEmpty()) player.problem("The songs you queued are not on this phone. ${whyNot().orEmpty()}")
+                empty()
+            }
+            failure != null || (list != null && run.isCut(list)) -> {
                 // Pausing and stopping, so that play tries again.
                 player.pause()
                 player.stop()
-                player.problem("Could not load more songs of ${run.source.name.ifEmpty { "this station" }}.")
+                val what = run.source.name.ifEmpty { "this station" }
+                player.problem(whyNot()?.let { "Nothing more of $what is on this phone. $it" } ?: "Could not load more songs of $what.")
             }
             follows -> waitForSimilar(run)
             run.source.isStation || list == null || (list.more && !run.similarEnds) || needsTop(run, list) -> {
@@ -1132,6 +1235,9 @@ class PlaybackQueue(
             else -> finish(run, list)
         }
     }
+
+    /** The list goes on, but with songs that cannot be played now. */
+    private fun Run.isCut(list: ListQueue) = whyNot() != null && !similar.beyond && list.isCutAfter(at.row) && !list.more
 
     private fun next() {
         val gone = leaving
@@ -1152,6 +1258,8 @@ class PlaybackQueue(
         player.pause()
         if (run.similar.beyond && run.playsOn) {
             player.problem(if (run.failed) "Playback stopped: could not load more similar songs" else "Playback stopped: there are no more similar songs")
+        } else if (run.playsOn && run.failed) {
+            whyNot()?.let { player.problem("The list is over. Similar songs need your server. $it") }
         }
         player.newRound()
         if (list.fromTop) return startOver(run, list)
@@ -1196,8 +1304,8 @@ class PlaybackQueue(
             val page = result.getOrElse {
                 if (run.waiting) goOn(it)
                 return@load
-            }
-            val list = ListQueue(run.source, saved.began, saved.seed, page.at, ::isBanned, saved.mixed)
+            }.let { if (it.isDownload && point.key == null) it.withRow(saved.row, point.trackId) else it }
+            val list = ListQueue(run.source, saved.began, saved.seed, page.at, ::isBanned, saved.mixed, ::canPlay)
             list.take(page)
             run.resumed = null
             run.rounds[0] = list
@@ -1216,6 +1324,10 @@ class PlaybackQueue(
         }
     }
 
+    /** The song has the row that it was saved with: the phone may have another name for that. */
+    private fun SongPage.withRow(row: String, trackId: String): SongPage =
+        if (songs.any { it.row == row }) this else songs.indexOfFirst { it.id == trackId }.let { i -> copy(songs = songs.mapIndexed { n, song -> if (n == i) song.copy(row = row) else song }) }
+
     /** The part of a list that has the saved row, or all that was looked through for it. */
     private suspend fun read(saved: ListPoint, from: Int): Result<SongPage> {
         val songs = mutableListOf<Song>()
@@ -1229,7 +1341,7 @@ class PlaybackQueue(
             next = page.next
             val more = page.more && page.songs.isNotEmpty()
             val found = saved.seed == null && (next > last || saved.row.isEmpty() || page.songs.any { it.row == saved.row })
-            if (!more || found) return Result.success(SongPage(songs, at, next, more))
+            if (!more || found) return Result.success(SongPage(songs, at, next, more, isDownload = page.isDownload))
         }
     }
 
@@ -1353,6 +1465,18 @@ class PlaybackQueue(
         if (!player.wantsToPlay && run?.source?.isStation != true && !said && failures > 0) lastFailed()
     }
 
+    /**
+     * The current song is not on the phone, and the server cannot be asked for it: on to the next one
+     * that is here, however many are not. It did not fail, so it keeps its place in the list, and one
+     * that was queued is still to come.
+     */
+    fun onAway() {
+        if (!player.wantsToPlay) return
+        player.endListen(Listen.EndReason.STOPPED)
+        passed = playing?.takeIf { it.key != heardKey }
+        goOn()
+    }
+
     private fun lastFailed() {
         failures = 0
         player.problem("The last song could not be played.")
@@ -1376,6 +1500,7 @@ class PlaybackQueue(
         queued = emptyList()
         entries.clear()
         heardKey = null
+        passed = null
         banned.clear()
         repeat(Repeat.OFF)
     }
@@ -1387,6 +1512,9 @@ class PlaybackQueue(
     }
 
     private fun isBanned(song: Song) = banned[song.id] ?: song.banned
+
+    private fun canPlay(trackId: String) = whyNot() == null || isHere(trackId)
+    private fun canPlay(song: Song) = canPlay(song.id)
 
     private companion object {
         /** The most the server gives at once. */

@@ -70,10 +70,16 @@ import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
 import io.github.felixclements.ownwave.ui.theme.Ow
 
 /** One of the two requests of a search. [what] it loads. */
-internal class Part(query: Query<*>, val what: String) {
-    val waits = query.data == null && (query.error == null || query.fetching)
-    val failed = query.data == null && !waits
-    val again = query.refresh
+internal class Part private constructor(val what: String, val waits: Boolean, val failed: Boolean, val again: () -> Unit) {
+    companion object {
+        fun of(query: Query<*>, what: String): Part {
+            val waits = query.data == null && (query.error == null || query.fetching)
+            return Part(what, waits, failed = query.data == null && !waits, query.refresh)
+        }
+
+        /** Of the downloads, which always answer. */
+        fun ofDownloads(waits: Boolean) = Part("", waits, failed = false) {}
+    }
 }
 
 /** What shows once there is nothing to wait for and nothing was found: [none], or that it could not be loaded. */
@@ -277,13 +283,13 @@ internal fun TopPlace(modifier: Modifier = Modifier, content: @Composable BoxSco
 )
 
 @Composable
-internal fun TopCard(top: TopResult?, rows: SongRows, used: () -> Unit) {
+internal fun TopCard(top: TopResult?, rows: SongRows, used: () -> Unit, downloaded: (@Composable (PersonalPlaylistHit) -> CardContent?)? = null) {
     when (top) {
         null -> TopPlace {
             Text("No top result.", fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = 20.dp))
         }
         is TopResult.OfStation -> TopPage(station(top.hit), used)
-        is TopResult.OfPlaylist -> TopPage(playlist(top.playlist), used)
+        is TopResult.OfPlaylist -> (if (downloaded == null) playlist(top.playlist) else downloaded(top.playlist))?.let { TopPage(it, used) }
         is TopResult.OfArtist -> TopPage(artist(top.artist), used)
         is TopResult.OfRelease -> TopPage(release(top.release), used)
         is TopResult.OfSong -> rows.list.songs.find { it.id == top.song.id }?.let { TopSong(it, rows, used) }

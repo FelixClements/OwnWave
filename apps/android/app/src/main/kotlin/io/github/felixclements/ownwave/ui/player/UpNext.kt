@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,6 +47,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -58,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import io.github.felixclements.ownwave.R
+import io.github.felixclements.ownwave.playback.Repeat
 import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.common.Art
 import io.github.felixclements.ownwave.ui.common.ArtistLinks
@@ -70,6 +75,7 @@ import io.github.felixclements.ownwave.ui.common.SongMenuTarget
 import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.common.onHold
 import io.github.felixclements.ownwave.ui.common.rememberSongMenu
+import io.github.felixclements.ownwave.ui.offline.LocalWhy
 import io.github.felixclements.ownwave.ui.theme.Ow
 
 private const val QUEUED = "queued"
@@ -105,10 +111,10 @@ fun LazyListScope.upNext(
                 .padding(16.dp),
         ) {
             Text("Up next", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.semantics { heading() })
-            if (state.queued.isEmpty()) noNext(state)?.let { Text(it, fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.padding(top = 12.dp)) }
+            if (state.queued.isEmpty()) noNextNow(state)?.let { Text(it, fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.padding(top = 12.dp)) }
         }
     }
-    if (state.queued.isNotEmpty()) {
+    if (state.queued.isNotEmpty() || state.queuedAway.isNotEmpty()) {
         item(key = "queued-head") {
             Row(Modifier.panel().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -131,6 +137,20 @@ fun LazyListScope.upNext(
             }
         }
         item(key = QUEUED) { QueuedSongs(state.queued, list, player, say, onNavigate, Modifier.panel()) }
+        items(state.queuedAway, key = { "away-${it.key}" }) { song ->
+            val mark = stringResource(R.string.offline_song_mark)
+            QueuedSong(
+                song,
+                Modifier.panel(),
+                Modifier.semantics { stateDescription = mark },
+                onRemove = {
+                    song.key?.let(player::dequeue)
+                    say("${song.title} removed from the queue")
+                },
+                onNavigate,
+                isAway = true,
+            )
+        }
     }
     if (state.upNext.isNotEmpty()) {
         if (state.queued.isNotEmpty() || state.isQueued) {
@@ -148,8 +168,8 @@ fun LazyListScope.upNext(
         }
         itemsIndexed(state.upNext.take(FOLLOWING), key = { i, t -> "${t.mediaId}-$i" }) { _, track -> Following(track, onNavigate) }
     } else if (state.queued.isNotEmpty()) {
-        noNext(state)?.let { none ->
-            item(key = "then-none") { Text(none, fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.panel().padding(16.dp)) }
+        if (noNext(state) != null) {
+            item(key = "then-none") { Text(noNextNow(state).orEmpty(), fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.panel().padding(16.dp)) }
         }
     }
     // Only a list ends. A station goes on, and songs that were only queued have nothing after them.
@@ -169,6 +189,11 @@ fun LazyListScope.upNext(
         )
     }
 }
+
+/** As [noNext]. Without the server nothing loads. */
+@Composable
+private fun noNextNow(state: PlayerUiState): String? =
+    noNext(state)?.let { if (state.more && LocalWhy.current.value != null) stringResource(R.string.offline_no_next) else it }
 
 /** Where the similar songs after a list begin, and the switch for them. */
 @Composable
@@ -191,7 +216,8 @@ private fun AfterList(state: PlayerUiState, modifier: Modifier) {
             )
         }
         PlayOnSwitch()
-        afterList(state, playOn())?.let { Text(it, fontSize = 13.sp, color = Ow.Muted, modifier = Modifier.padding(bottom = 4.dp)) }
+        val needsServer = LocalWhy.current.value != null && playOn() && state.similarNext.isEmpty() && state.repeat == Repeat.OFF
+        (if (needsServer) stringResource(R.string.offline_no_similar) else afterList(state, playOn()))?.let { Text(it, fontSize = 13.sp, color = Ow.Muted, modifier = Modifier.padding(bottom = 4.dp)) }
     }
 }
 
@@ -355,16 +381,18 @@ private fun QueuedSongs(
 }
 
 @Composable
-private fun QueuedSong(song: TrackUi, modifier: Modifier, title: Modifier, onRemove: () -> Unit, onNavigate: () -> Unit) {
+private fun QueuedSong(song: TrackUi, modifier: Modifier, title: Modifier, onRemove: () -> Unit, onNavigate: () -> Unit, isAway: Boolean = false) {
     val menu = rememberSongMenu()
     val target = song.menu()
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         // The list takes the drag, see above.
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(Icons.Default.DragHandle, null, tint = Ow.Muted, modifier = Modifier.size(20.dp)) }
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Icon(if (isAway) Icons.Default.CloudOff else Icons.Default.DragHandle, null, tint = Ow.Muted, modifier = Modifier.size(20.dp))
+        }
         Row(Modifier.weight(1f).onHold { menu.open = target }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Art(song.cover(), song.album ?: song.title, Modifier.size(40.dp))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(song.title, title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.title, title, color = if (isAway) Ow.Muted else Ow.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ArtistLinks(song.artists, song.artist, fontSize = 12.sp, onNavigate = onNavigate)
             }
         }

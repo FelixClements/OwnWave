@@ -10,9 +10,9 @@ import io.github.felixclements.ownwave.auth.AccountRepository
 import io.github.felixclements.ownwave.auth.AuthInterceptor
 import io.github.felixclements.ownwave.auth.DeviceRepository
 import io.github.felixclements.ownwave.auth.OfUser
+import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.auth.SessionStore
 import io.github.felixclements.ownwave.auth.TokenCipher
-import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.data.Answer
 import io.github.felixclements.ownwave.data.ApiFactory
 import io.github.felixclements.ownwave.data.Net
@@ -29,6 +29,7 @@ import io.github.felixclements.ownwave.data.yourMusicRequests
 import io.github.felixclements.ownwave.downloads.DownloadJobs
 import io.github.felixclements.ownwave.downloads.DownloadNotices
 import io.github.felixclements.ownwave.downloads.DownloadRequests
+import io.github.felixclements.ownwave.downloads.DownloadSearch
 import io.github.felixclements.ownwave.downloads.DownloadSettings
 import io.github.felixclements.ownwave.downloads.DownloadSwitches
 import io.github.felixclements.ownwave.downloads.Downloads
@@ -46,9 +47,16 @@ import io.github.felixclements.ownwave.outbox.OutboxFile
 import io.github.felixclements.ownwave.outbox.Report
 import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.playback.Source
+import io.github.felixclements.ownwave.reach.Probe
+import io.github.felixclements.ownwave.reach.Reach
+import io.github.felixclements.ownwave.reach.ReachInterceptor
+import io.github.felixclements.ownwave.reach.Why
+import io.github.felixclements.ownwave.reach.keepTo
 import io.github.felixclements.ownwave.ui.library.YourMusic
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylists
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylistsOfUser
+import java.io.File
+import java.io.InterruptedIOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -62,8 +70,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Cache
 import okhttp3.OkHttpClient
-import java.io.File
-import java.io.InterruptedIOException
 
 private val Context.sessionDataStore by preferencesDataStore(name = "session")
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
@@ -103,6 +109,11 @@ class AppContainer(context: Context) {
         outbox.choicesOf(session)
     }
 
+    private val currentNetwork = context.currentNetwork()
+
+    /** Whether the server can be asked. Everything that asks it goes by this. */
+    val reach = Reach(appScope, currentNetwork, settingsStore.onlyDownloads, sessionStore.isExpired, probe = Probe { sessionStore.current?.server })
+
     /**
      * Shared by Retrofit, Coil, ExoPlayer and the artwork provider.
      * Redirects are not followed: a redirect means a login gate, not OwnWave.
@@ -112,13 +123,10 @@ class AppContainer(context: Context) {
         .followSslRedirects(false)
         .cache(answers)
         .addInterceptor(SavedCovers(session = { sessionStore.current }) { downloads.coverOf(it) })
+        .addInterceptor(ReachInterceptor(reach) { sessionStore.current?.server })
         // Outside of the cache, so it sees every answer.
         .addInterceptor(chosenAnswers)
-        .addInterceptor(
-            AuthInterceptor(session = { sessionStore.current }) { dead ->
-                appScope.launch { sessionStore.clear(dead) }
-            },
-        )
+        .addInterceptor(AuthInterceptor(session = { sessionStore.current }, isExpired = { sessionStore.isExpired.value }, onUnauthorized = sessionStore::expire))
         .build()
 
     val apiFactory = ApiFactory(httpClient)
@@ -142,7 +150,7 @@ class AppContainer(context: Context) {
         disk = Dispatchers.IO.limitedParallelism(1),
         sessions = sessionStore.state,
         sender = playbackRepository,
-        network = context.currentNetwork(),
+        network = currentNetwork,
         waker = JobWaker(context),
     ) {
         chosenAnswers.answered(it)
@@ -150,6 +158,21 @@ class AppContainer(context: Context) {
         // The server refused it: the song is as it was before.
         if (switch?.what == Report.What.BAN && !it.accepted) downloads.setBanned(it.owner, switch.trackId, !switch.on)
         if (it.report is Report.Switch) answered.tryEmit(it)
+    }
+
+    init {
+        appScope.launch(Dispatchers.IO) { httpClient.connectionPool.keepTo(currentNetwork) }
+        appScope.launch {
+            var before: Why? = null
+            reach.why.collect {
+                // What waited out a long pause of its own need not any more.
+                if (before == Why.SERVER_AWAY && it == null) {
+                    outbox.hurry()
+                    downloads.hurry()
+                }
+                before = it
+            }
+        }
     }
 
     /** What the phone is connected to. Null: nothing. */
@@ -184,6 +207,8 @@ class AppContainer(context: Context) {
         refresh = ListRefresh(lists),
         resumes = { setOfNotNull(resumeStore.load()?.song()?.id) },
     )
+
+    val downloadSearch = DownloadSearch(downloads.state)
 
     /** The download switches of the pages. */
     val downloadSwitches = OfUser(sessionStore.state, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), { session, scope ->

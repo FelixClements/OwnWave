@@ -4,7 +4,8 @@ package io.github.felixclements.ownwave.playback
  * Media ids and URIs the player, the session and Android Auto agree on.
  *
  * - A station to play: `station:<stationId>`.
- * - A list to play, from its first song: `list:liked`, `list:release:<id>` or `list:personal_playlist:<id>`.
+ * - A list to play, from its first song: `list:liked`, `list:release:<id>`, `list:personal_playlist:<id>`
+ *   or, for one that is on the phone, `list:playlist:<id>`.
  *   Only what Android Auto shows; the app itself starts lists with [Commands.PLAY_LIST].
  * - A track of a station: `track:<trackId>|station:<stationId>`.
  * - A track of a list: `track:<trackId>|<type>|<row>`, or `track:<trackId>|<type>:<id>|<row>` when the
@@ -67,7 +68,7 @@ object MediaIds {
         return if (type.isEmpty()) PlayedFrom(Source.LIKED) else PlayedFrom(type, id)
     }
 
-    private val LIST = Regex("list:(?:${Source.LIKED}|(${Source.RELEASE}|${Source.PERSONAL_PLAYLIST}):([0-9a-fA-F-]{36}))")
+    private val LIST = Regex("list:(?:${Source.LIKED}|(${Source.RELEASE}|${Source.PERSONAL_PLAYLIST}|${Source.PLAYLIST}):([0-9a-fA-F-]{36}))")
 
     fun parseTrack(mediaId: String): TrackRef? {
         if (!mediaId.startsWith("track:")) return null

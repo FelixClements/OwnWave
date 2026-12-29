@@ -93,6 +93,9 @@ object Commands {
     /** Session extras: more of the list or station is to come than the player has. */
     const val EXTRA_MORE = "more"
 
+    /** The queued songs that wait until the server can be asked, as a `QueueJson` list. Not there without any. */
+    const val EXTRA_AWAY = "away"
+
     /** More session extras: the station or list that plays, or the similar songs after it, for "Playing from" and to mark the row that plays. */
     fun Bundle.putSource(source: Source) = putString("source", QueueJson.encode(source))
 

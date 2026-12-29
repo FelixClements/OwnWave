@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,6 +45,7 @@ import io.github.felixclements.ownwave.api.models.PersonalPlaylist
 import io.github.felixclements.ownwave.api.models.Playlist
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.data.apiCall
+import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.AppData
@@ -65,6 +67,11 @@ import io.github.felixclements.ownwave.ui.common.cardGrid
 import io.github.felixclements.ownwave.ui.common.percent
 import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberPlaylists
+import io.github.felixclements.ownwave.ui.offline.LocalWhy
+import io.github.felixclements.ownwave.ui.offline.NothingHere
+import io.github.felixclements.ownwave.ui.offline.listsHere
+import io.github.felixclements.ownwave.ui.offline.rememberListsHere
+import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlinx.coroutines.launch
@@ -88,7 +95,9 @@ fun PlaylistsScreen(session: Session) {
     var again by remember { mutableIntStateOf(0) }
     val nav = LocalNavigator.current
     // Another device can have made one since.
-    LifecycleStartEffect(mine, again) {
+    val why = LocalWhy.current.value
+    LifecycleStartEffect(mine, again, why == null) {
+        if (why != null) return@LifecycleStartEffect onStopOrDispose {}
         val reading = lifecycleScope.launch { failed = !mine.refresh().await() }
         onStopOrDispose { reading.cancel() }
     }
@@ -101,7 +110,10 @@ fun PlaylistsScreen(session: Session) {
         }) { apiCall { apis.admin.addPlaylist(AddPlaylistRequest(url = url.trim())) } }
     }
 
-    LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
+    val listState = rememberPageListState()
+    if (showsDownloads(playlists)) return DownloadedPlaylists(listState)
+
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "head") {
             TopSpacer()
             // Above its sections, in line with them.
@@ -185,6 +197,24 @@ fun PlaylistsScreen(session: Session) {
             },
             onClose = { making = false },
         )
+    }
+}
+
+/** Without the server: the user's own, and those from Spotify. */
+@Composable
+private fun DownloadedPlaylists(state: LazyListState) {
+    val lists = rememberListsHere { it.type == Source.PERSONAL_PLAYLIST || it.type == Source.PLAYLIST }
+    LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
+        item(key = "head") {
+            TopSpacer()
+            PageTitle("Playlists", Modifier.padding(top = 8.dp))
+        }
+        when {
+            lists == null -> item(key = "spin") { Spinner() }
+            lists.isEmpty() -> item(key = "empty") { NothingHere() }
+            else -> listsHere(lists)
+        }
+        item(key = "end") { Spacer(Modifier.height(32.dp)) }
     }
 }
 

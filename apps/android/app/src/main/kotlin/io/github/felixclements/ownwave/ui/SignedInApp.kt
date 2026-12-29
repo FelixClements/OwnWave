@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,8 +32,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.layout.exclude
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
@@ -63,7 +63,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -86,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.felixclements.ownwave.R
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.outbox.owner
@@ -95,6 +97,7 @@ import io.github.felixclements.ownwave.ui.artists.ArtistScreen
 import io.github.felixclements.ownwave.ui.common.AppData
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.LocalTopInset
+import io.github.felixclements.ownwave.ui.common.TopSpacer
 import io.github.felixclements.ownwave.ui.downloads.DownloadDialogs
 import io.github.felixclements.ownwave.ui.downloads.DownloadMarks
 import io.github.felixclements.ownwave.ui.downloads.DownloadsScreen
@@ -103,6 +106,11 @@ import io.github.felixclements.ownwave.ui.downloads.LocalDownloadSwitches
 import io.github.felixclements.ownwave.ui.home.HomeScreen
 import io.github.felixclements.ownwave.ui.library.LibraryScreen
 import io.github.felixclements.ownwave.ui.library.LocalYourMusic
+import io.github.felixclements.ownwave.ui.offline.LocalWhy
+import io.github.felixclements.ownwave.ui.offline.NeedsServer
+import io.github.felixclements.ownwave.ui.offline.OfflineLine
+import io.github.felixclements.ownwave.ui.offline.rememberSignInAgain
+import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.player.Announcement
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.player.MiniPlayer
@@ -161,7 +169,9 @@ private fun ReportScrolled(isPast: () -> Boolean) {
 fun SignedInApp(session: Session) {
     val context = LocalContext.current
     val app = context.container
-    val appData = remember(session) { AppData(session, app.apiFactory.forServer(session.server), app.stationRepository) { app.downloads.touch(session.owner, Source.station(it)) } }
+    val appData = remember(session) { AppData(session, app.apiFactory.forServer(session.server), app.stationRepository, { app.downloads.touch(session.owner, Source.station(it)) }, app.reach::hurry) }
+    val why = app.reach.why.collectAsStateWithLifecycle()
+    val signIn = rememberSignInAgain(session)
     val vm: PlayerViewModel = viewModel()
     val playerState = vm.state.collectAsStateWithLifecycle()
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
@@ -218,6 +228,7 @@ fun SignedInApp(session: Session) {
         LocalYourMusic provides yourMusic,
         LocalDownloadSwitches provides downloadSwitches,
         LocalDownloadMarks provides downloadMarks,
+        LocalWhy provides why,
         LocalKeyboard provides remember(ime, barsHeight) { ime.exclude(WindowInsets(bottom = barsHeight)) },
         LocalScrolled provides scrolled,
         LocalTopInset provides statusBar + 64.dp,
@@ -232,6 +243,7 @@ fun SignedInApp(session: Session) {
             }
             Column(Modifier.onSizeChanged { barsHeight = it.height }) {
                 Spacer(Modifier.height(8.dp))
+                OfflineLine(onSignIn = signIn)
                 MiniPlayer()
                 BottomNav(session.isAdmin)
             }
@@ -260,7 +272,15 @@ private fun Page(route: Route, session: Session) {
         Route.Search -> SearchScreen()
         Route.Library -> LibraryScreen(openTab(route))
         Route.Playlists -> PlaylistsScreen(session)
-        Route.Admin -> if (session.isAdmin) AdminScreen(session) else HomeScreen(session)
+        Route.Admin -> when {
+            !session.isAdmin -> HomeScreen(session)
+            // What the admin typed stays when the server goes while this is open.
+            showsDownloads(hasContent = true) -> Column {
+                TopSpacer()
+                NeedsServer(stringResource(R.string.offline_admin))
+            }
+            else -> AdminScreen(session)
+        }
         Route.Stations -> StationsScreen()
         Route.Settings -> SettingsScreen(session)
         Route.Downloads -> DownloadsScreen()

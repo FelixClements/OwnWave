@@ -36,6 +36,7 @@ import io.github.felixclements.ownwave.ui.common.SwitchRow
 import io.github.felixclements.ownwave.ui.common.TabItem
 import io.github.felixclements.ownwave.ui.common.Tabs
 import io.github.felixclements.ownwave.ui.common.Variant
+import io.github.felixclements.ownwave.ui.offline.OnlyDownloadsSwitch
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlinx.coroutines.launch
 
@@ -52,6 +53,7 @@ internal fun DownloadSettingsSection() {
 
     // All in the app's scope: the page can close at once.
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        OnlyDownloadsSwitch()
         SwitchRow(stringResource(R.string.downloads_wifi_only), chosen.wifiOnly, hint = stringResource(R.string.downloads_wifi_only_hint)) {
             app.appScope.launch { app.settingsStore.setDownloadWifiOnly(it) }
         }

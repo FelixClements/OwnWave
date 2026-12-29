@@ -80,6 +80,8 @@ import io.github.felixclements.ownwave.ui.common.rememberSongRows
 import io.github.felixclements.ownwave.ui.library.FollowButton
 import io.github.felixclements.ownwave.ui.library.LocalYourMusic
 import io.github.felixclements.ownwave.ui.library.asFollowed
+import io.github.felixclements.ownwave.ui.offline.DownloadedPage
+import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.rememberPageListState
 import io.github.felixclements.ownwave.ui.theme.Ow
@@ -102,6 +104,8 @@ fun ArtistScreen(id: String) {
     val refresh by rememberUpdatedState(artist.refresh)
     val yourMusic = LocalYourMusic.current
     LaunchedEffect(yourMusic, id) { yourMusic.artists.outdated.collect { if (it == id) refresh() } }
+    val listState = rememberPageListState()
+    if (showsDownloads(artist)) return DownloadedPage(Source.artist(id, ""), listState, artist.refresh)
     if (gone || a == null) {
         Column(Modifier.fillMaxSize()) {
             TopSpacer()
@@ -118,7 +122,7 @@ fun ArtistScreen(id: String) {
     val rows = rememberSongRows(list)
     val releases = if (allReleases) a.releases else a.releases.take(RELEASES)
 
-    LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "hero") {
             HeroHeader(
                 color = color,

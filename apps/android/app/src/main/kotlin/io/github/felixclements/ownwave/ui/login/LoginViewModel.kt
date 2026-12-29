@@ -28,8 +28,10 @@ data class LoginUiState(
 class LoginViewModel(
     private val account: AccountRepository,
     private val sessionStore: SessionStore,
+    server: String = "",
+    username: String = "",
 ) : ViewModel() {
-    private val _state = MutableStateFlow(LoginUiState())
+    private val _state = MutableStateFlow(LoginUiState(server = server, username = username))
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
 
     fun onServer(value: String) = _state.update { it.copy(server = value, error = null) }

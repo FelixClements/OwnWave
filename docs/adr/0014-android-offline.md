@@ -1,10 +1,10 @@
 # 0014: Android offline: downloads, and reports that come late
 
-Status: accepted, in progress, 2026-12-28. Decisions 1 to 4 are those of issue
-#175. Built so far: the server's part (issue #200, migration 046), the outbox
-of the Android app (issue #201), its downloads (issue #202), and stations and
-lists to download (issue #203). An app that opens without a connection (#204)
-follows.
+Status: accepted, built, 2026-12-29. Decisions 1 to 4 are those of issue #175.
+Built in five steps: the server's part (issue #200, migration 046), the outbox
+of the Android app (issue #201), its downloads (issue #202), stations and lists
+to download (issue #203), and an app that works without a connection (issue
+#204).
 
 ## Context
 
@@ -313,7 +313,7 @@ D13. **Another quality is for new downloads.** What is here stays: downloading i
 D14. **Signing out by hand asks, and then removes the downloads.** The folder gets
     another name first, which happens at once or not at all, so a phone that is
     switched off halfway removes the rest at the next start. After a 401 they stay for the
-    same user at the same address. Another user does not see or play them, and can
+    same user at the same address, and play on (A6). Another user does not see or play them, and can
     remove them in Settings, which says how much they take.
 
 ## Decisions for stations and lists on Android (#203)
@@ -346,7 +346,8 @@ L4. **No answer is no network, no connection, a page, a redirect or a 5xx.** A 4
     it waits 4 seconds for the first song and 15 for a refill, and only for a station
     that is downloaded. When the server answers, the station plays as if it were not
     downloaded. One that began without it goes on with the server's songs, without the
-    last 50, and with those last whose play still waits in the outbox.
+    last 50, and with those last whose play still waits in the outbox. Since #204 the app
+    often knows before it asks (A1), and then waits for nothing.
 
 L5. **One number for all stations**: 50, 100 or 200, in Settings. A number for each would
     need a control on every page, for a choice that depends on the phone and not on the
@@ -404,7 +405,99 @@ L13. **The mark in a row is read for that song alone**, so a finished song draws
     anew. The page Downloads counts a song in the size of each list that has it, and
     once in the total, and says so.
 
+## Decisions for using the app without a connection (#204)
+
+A1. **One place knows whether the server can be asked**, `reach/Reach.kt`. The pages, the
+    player, the search and the car go by it, and `ReachInterceptor` keeps every request to
+    it, so nobody waits for a server that is known to be away. It gives a reason, and the
+    first of these that is true counts:
+    - *No connection*: Android has had no network for one second. From one network to
+      the next there is none for a moment.
+    - *Sign-in ended*: the server answered 401. That is not offline, but nothing can be
+      asked until the user signs in again (A6).
+    - *Only downloads*: the switch (A3).
+    - *Server away*: there is a network, and no answer of OwnWave comes through it.
+
+A2. **One failure switches nothing over.** After it, or when an answer takes 2 seconds, the
+    app asks the server something small, without the token and on a connection of its
+    own (`GET /api/setup/status`, 3 seconds). When that fails twice in a row, or hangs once,
+    the server is away. So the app knows after about 1 second when it is refused, and
+    after 5 when nothing comes back.
+    - No answer is a broken or a hanging connection, a redirect, a page, a 502, a 504
+      and a 503 without `Retry-After`: an edge proxy, or a Wi-Fi with a login page. A 4xx
+      and a 503 with `Retry-After` are answers. A 500 says nothing about it.
+    - While it is away the same question is asked again after 10 seconds, later once a
+      minute, and only while somebody uses the app: it is open, it plays, or a car
+      looked at a folder in the last minute. Otherwise the next one who opens it asks. Another
+      network, "Try again" and an answer to a like ask at once.
+    - A server that went away again within 30 seconds has to stay for 5 seconds before
+      it counts as back. A connection that comes and goes switches the app over once.
+    - A VPN that comes or goes is another network. The connections of the one before
+      are closed: a request on such a one would wait until it gives up.
+
+A3. **"Only downloads" is a switch of this phone**, in Settings and on the page Downloads.
+    Nothing goes out for music, covers, pages, search and a car. Still sent are the outbox,
+    the daily check and new downloads, by their own rule for Wi-Fi, and signing in and
+    out. A song that streams when it is switched on ends with what was loaded of it.
+
+A4. **A page shows the downloads when it has nothing of its own.** Pages are not stored.
+    - A page that is open keeps what it shows. One that opens shows what is on the
+      phone: Home the stations and then the lists, the Library, Playlists, a station, a
+      list, and of an artist or a release the songs that are here. Search looks through the
+      downloads. The Admin pages and the genres need the server, and say so.
+    - A downloaded list shows all of its songs. Those that are not here are grey and
+      TalkBack says so. A tap explains it, and playback passes them over. Of a list
+      that is not downloaded nothing is known, so only its songs that came with other
+      lists show, or a short text.
+    - One line above the player says why, the same on every page. It is said once, when
+      it changes, with "Turn off" or "Sign in" where that helps.
+    - What needs the server says so when it is pressed. A form keeps what was typed.
+    - When the server is back only the page that is open reads again, once, and in place.
+      After bans that waited, it reads after the last one.
+
+A5. **The line of the player holds only what can play** (ADR 0010).
+    - When the server goes away, what is not here leaves the line. A list keeps such
+      songs in their places, and a queued one waits, so a long list with few songs
+      here tries none of the others. When it is back they return behind the song that
+      is next already.
+    - A song that streams plays what was loaded of it. Then the next one that is here
+      plays, and no try counts for the three failures that stop playback (L3).
+    - A station goes on with its downloaded songs, and back online with those of the
+      server (L4). One that is not downloaded plays what is in its line and here. Then
+      it stops and says why. Nothing else is played instead, and it does not begin
+      again by itself.
+    - After a restart the queue has the songs around the last one that are here. When
+      that one is not here, the next one plays.
+    - The headset and the system's button without a queue play the station that was
+      played last on this phone. The station of a song and similar songs need the server.
+
+A6. **A 401 ends the session, and does not sign out.** The token goes at once and is
+    never sent again, also not after a restart. What was downloaded and what waits
+    stays, and downloads play on. The app asks to sign in once, over what is open, and
+    then the line has the button. After the same user signs in everything goes on. When it is
+    another user, playback stops first, and nothing of the one before shows. Signing out by hand
+    works as before (D14).
+    - An older app finds no token and shows its login page.
+
+A7. **Search finds in the downloads what the server would find among them**, in its
+    order (ADR 0011): accents, parts of words, several words, and typos when there is
+    little else. The texts are prepared once, away from the main thread. Stations and
+    lists are found by name. The page says that only the downloads were searched.
+
+A8. **A car shows the downloads in the tree that it knows** (`CarDownloads`): stations
+    first, then "Your music". Songs that are not here are left out, and so is a list with
+    none here. When the server goes away or comes back, the folders that were opened
+    are announced as changed. A voice request searches the downloads.
+
 ## Considered and not done
+
+- **Asking the server every few seconds whether it is there.** It costs battery, and a
+  request that fails tells the same.
+- **Android's own check of a network (`NET_CAPABILITY_VALIDATED`).** It says whether there is
+  internet. A server at home can be reached without it, and away with it.
+- **Keeping the answers of all pages.** They would show songs that cannot play, and be
+  out of date without saying so.
+- **Another download when a station cannot go on.** Nobody asked for it.
 
 - **Media3's downloads with a data source of our own.** It would have to undo what
   D1 lists, and the files would still be pieces in a cache with a database.
@@ -437,5 +530,9 @@ L13. **The mark in a row is read for that song alone**, so a finished song draws
   `/api/downloads/check` (O6).
 - The time of a play and of a listen is that of the phone's clock. When that is
   wrong they are at the wrong time in the history.
+- Without a server in reach a new page shows only downloads, also when the answer
+  of an hour ago would have been good enough.
+- `/api/setup/status` is now asked by every phone that lost the server, without a
+  sign-in. It has to stay open and small.
 - The transcoder's settings are part of every version. Changing them makes every
   phone download everything again.

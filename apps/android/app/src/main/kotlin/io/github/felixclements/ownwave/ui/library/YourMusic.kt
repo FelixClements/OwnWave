@@ -8,6 +8,7 @@ import io.github.felixclements.ownwave.data.Change
 import io.github.felixclements.ownwave.data.Switches
 import io.github.felixclements.ownwave.data.YourMusicRequests
 import io.github.felixclements.ownwave.data.applied
+import io.github.felixclements.ownwave.data.whyNoAnswer
 import io.github.felixclements.ownwave.ui.common.Format.quoted
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +32,7 @@ internal val Throwable.isMissing get() = (this as? ApiException)?.code in setOf(
 
 private fun Throwable.why(missing: String) = when {
     isMissing -> missing
-    (this as? ApiException)?.code == null -> "the server cannot be reached"
+    (this as? ApiException)?.code == null -> whyNoAnswer()
     else -> message.orEmpty()
 }
 

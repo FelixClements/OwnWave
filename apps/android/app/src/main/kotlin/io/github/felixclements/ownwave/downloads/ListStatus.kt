@@ -2,6 +2,7 @@ package io.github.felixclements.ownwave.downloads
 
 import io.github.felixclements.ownwave.api.models.Quality
 import io.github.felixclements.ownwave.playback.Song
+import io.github.felixclements.ownwave.playback.Source
 
 /** How much of a station or a list is here. Banned songs do not count. */
 data class ListStatus(
@@ -22,6 +23,31 @@ fun Shelf.statusOf(list: DownloadList): ListStatus {
 
 /** The songs of a list that can be played without the server. */
 fun Shelf.songsHere(list: DownloadList): List<Song> = list.songs.mapNotNull { id -> songs[id]?.takeIf { it.file != null }?.song }
+
+/** All songs of a list that the phone knows, in its order, also those whose files are not here. */
+fun Shelf.songsOf(list: DownloadList): List<Song> = list.songs.mapNotNull { songs[it]?.song }
+
+/** The songs that the phone knows of a list: see [songsOf], or those of a release or an artist that came with other lists. Null when there are none. */
+fun Shelf.known(source: Source): List<Song>? {
+    val id = source.id
+    return lists[DownloadList.keyOf(source)]?.let(::songsOf) ?: when {
+        id == null -> null
+        source.type == Source.RELEASE -> songsOn(id).ifEmpty { null }
+        source.type == Source.ARTIST -> songsBy(id).ifEmpty { null }
+        else -> null
+    }
+}
+
+/** The downloaded station that was heard last on this phone, or else the one that was downloaded last. */
+fun Shelf.lastStation(): String? = shown.filter { it.source.isStation && songsHere(it).isNotEmpty() }
+    .maxByOrNull { list -> turns[list.key]?.values?.maxOfOrNull { it.at } ?: 0 }?.source?.id
+
+/** All songs that can be played without the server. Banned ones have no file. */
+val Shelf.allHere: List<Song> get() = songs.values.filter { it.file != null && !it.banned }.map { it.song }
+
+/** Those of a release or an artist, whatever they came with. */
+fun Shelf.songsOn(releaseId: String): List<Song> = allHere.filter { it.releaseId == releaseId }
+fun Shelf.songsBy(artistId: String): List<Song> = allHere.filter { song -> song.artists.any { it.id == artistId } }
 
 /** What the user downloaded, the last first. */
 val Shelf.shown: List<DownloadList> get() = lists.values.filter { it.source != Downloads.InPlayer }.reversed()
