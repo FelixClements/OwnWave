@@ -970,6 +970,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the Home page shows the user
+         * @description Rows of cards, in the order to show them. The server decides which
+         *     there are, so that every client shows the same Home. A section without
+         *     items is not in the answer, nor is one that the server failed to make.
+         *
+         *     The types of the sections and of the items are plain text, and later
+         *     versions add more. A client skips a section or an item whose type it
+         *     does not know, and shows the rest.
+         *
+         *     The sections of now, each with the types of its items:
+         *
+         *     - `jump_back_in`: what the user last played from, the last first
+         *       (`station`, `release`, `playlist`, `personal_playlist`, `artist`).
+         *       A daily station is not among them.
+         *     - `made_for_you`: the user's daily stations (`station`).
+         *     - `your_stations`: the stations the user made, then those an admin made
+         *       for everyone; in both the last used first (`station`). One of them can
+         *       be in `jump_back_in` too.
+         *     - `stations_to_try`: artists the user listens to often and has no
+         *       station of (`try_artist_station`).
+         *     - `new_in_library`: releases that came in the last 30 days, those with
+         *       a new song by an artist the user follows first (`release`). Left out
+         *       when more than half of the library is that new, as after a first scan.
+         *     - `genre_stations`: genre stations without those of styles, the genres
+         *       the user listens to most first (`station`).
+         */
+        get: operations["getHome"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/search/stations": {
         parameters: {
             query?: never;
@@ -2422,6 +2465,59 @@ export interface components {
             id: string;
             title: string;
             items: components["schemas"]["BrowseItem"][];
+        };
+        Home: {
+            /** @description The user has not listened to or liked anything yet, so a client can show how to start */
+            new_user: boolean;
+            /** @description In the order to show them. Can be empty */
+            sections: components["schemas"]["HomeSection"][];
+        };
+        /** @description A row of cards. Skip one whose type you do not know */
+        HomeSection: {
+            /** @description `jump_back_in`, `made_for_you`, `your_stations`, `stations_to_try`, `new_in_library` or `genre_stations`. Plain text, because later versions add types */
+            type: string;
+            /** @description What to put above it, in English */
+            title: string;
+            /** @description At least one */
+            items: components["schemas"]["HomeItem"][];
+        };
+        /**
+         * @description A card. Skip one whose type you do not know. Its cover is that of the
+         *     thing it is: `/api/stations/{id}/cover`, `/api/releases/{id}/cover`,
+         *     `/api/artists/{id}/cover`, `/api/playlists/{id}/cover` or
+         *     `/api/personal-playlists/{id}/cover`.
+         */
+        HomeItem: {
+            /**
+             * @description `station`, `release`, `playlist`, `personal_playlist` or `artist`:
+             *     that thing, to open or play.
+             *     `try_artist_station`: an artist to start a station of, with
+             *     `artist_id` in POST /api/stations.
+             *     Plain text, because later versions add types.
+             */
+            type: string;
+            /** @description The id of the station, release, playlist or artist. All types of now have one */
+            id?: string;
+            /** @description The name of the station, playlist or artist, or the title of the release */
+            title: string;
+            /** @description On a `station`: the station as GET /api/stations has it */
+            station?: components["schemas"]["Station"];
+            /** @description On a genre station and a daily mix: its genre, on a style station its style */
+            genre?: components["schemas"]["HomeGenre"];
+            /** @description On a daily station: up to 3 artists, those with the most of its songs */
+            artists?: components["schemas"]["CreditedArtist"][];
+            /** @description On a `release`: its artist, if known */
+            album_artist?: string;
+            /** @description On all but a `station`: the songs on it, or by the artist. Those the user banned count too */
+            song_count?: number;
+            /** @description On a `playlist`: whether it has a cover */
+            has_cover?: boolean;
+            /** @description On a `personal_playlist`: its version, for the address of the cover (`?v=…`) */
+            version?: string;
+        };
+        HomeGenre: {
+            id: string;
+            name: string;
         };
         SearchHit: components["schemas"]["BrowseItem"] & {
             /** @enum {string} */
@@ -4089,6 +4185,28 @@ export interface operations {
                 };
             };
             404: components["responses"]["Error"];
+        };
+    };
+    getHome: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The user's Home */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            500: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     searchStations: {

@@ -64,6 +64,28 @@ _Avoid_: rediscovery, forgotten songs, throwback, daily mix (that is of one genr
 A library song that sounds like the artist's songs but does not credit the artist (on an artist station), that sounds like the songs on a playlist and is not on it (on a playlist station), or that sounds like the song a station starts from or the last songs that played.
 _Avoid_: library pick (that is a playlist's), recommendation, related song
 
+### Home
+
+**Home**:
+The first page of the web player and the Android app, for one user. The server decides what is on it.
+_Avoid_: dashboard, feed, start page
+
+**Section**:
+A row of cards on Home with a type and a title, such as Made for you. One without anything to show is left out.
+_Avoid_: shelf, carousel, row
+
+**Jump back in**:
+The section with what the user last played from: stations, releases, playlists and artists. A **daily station** is not in it.
+_Avoid_: recently played (those are songs), continue listening
+
+**Stations to try**:
+The section with artists the user listens to often and has no **artist station** of. Choosing one starts it.
+_Avoid_: recommended, suggested stations (those are an admin's, of Spotify playlists)
+
+**New in your library**:
+The section with releases that came into the library in the last 30 days, by the dates of their songs.
+_Avoid_: new releases (that would be by the date of the release), recently added
+
 ### Taste
 
 **Liking**:

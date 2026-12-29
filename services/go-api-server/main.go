@@ -314,6 +314,7 @@ func newRouter(h *Handler, webDir string) http.Handler {
 			r.Get("/search", h.Search)
 			r.Get("/search/stations", h.SearchStations)
 			r.Get("/browse", h.Browse)
+			r.Get("/home", h.GetHome)
 			r.Get("/tracks/{id}", h.GetTrack)
 			r.Post("/tracks/{id}/played", h.RecordPlay)
 			r.Post("/listens", h.RecordListens)

@@ -257,7 +257,10 @@ func TestOrderPlaylistQueueFillsPages(t *testing.T) {
 	for i := range 4500 {
 		items = append(items, credited(fmt.Sprint("own-", i), fmt.Sprint(i%700)))
 	}
-	for i := range 500 {
+	// Five pages play 500 of these. The last one chooses from the next 200 by
+	// turn, and with fewer unheard ones left than that it could play one again to
+	// keep an artist apart.
+	for i := range 600 {
 		items = append(items, similarSong(fmt.Sprint("sim-", i), fmt.Sprint(i%90)))
 	}
 	heard := map[string]bool{}

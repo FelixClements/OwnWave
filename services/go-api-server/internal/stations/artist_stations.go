@@ -32,10 +32,14 @@ const (
 // the library alone: what the user banned or hid leaves it without another
 // song taking its place.
 func (d Definition) artistSongs(args *sqlArgs) string {
-	own := `SELECT tc.track_id FROM track_credits tc
-		WHERE tc.artist_id = ` + args.add(d.ArtistID) + `::uuid
-		  AND NOT EXISTS (SELECT 1 FROM track_copies c WHERE c.track_id = tc.track_id)`
-	return withSimilarSongs(own, `own`, d.Enhance)
+	return songsOfArtist(args.add(d.ArtistID)+`::uuid`, d.Enhance)
+}
+
+// songsOfArtist is artistSongs for the artist whose id this SQL gives.
+func songsOfArtist(artist string, similar bool) string {
+	return withSimilarSongs(`SELECT tc.track_id FROM track_credits tc
+		WHERE tc.artist_id = `+artist+`
+		  AND NOT EXISTS (SELECT 1 FROM track_copies c WHERE c.track_id = tc.track_id)`, `own`, similar)
 }
 
 // withSimilarSongs is an SQL predicate on `tracks t` for the songs of the query

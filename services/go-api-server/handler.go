@@ -12,6 +12,7 @@ import (
 	"ownwave/api/internal/analytics"
 	"ownwave/api/internal/artists"
 	"ownwave/api/internal/auth"
+	"ownwave/api/internal/home"
 	"ownwave/api/internal/library"
 	"ownwave/api/internal/listening"
 	"ownwave/api/internal/personal"
@@ -33,6 +34,7 @@ type Handler struct {
 	playlists    *playlists.Service
 	personal     *personal.Service
 	stations     *stations.Service
+	home         *home.Service
 	pipeline     *pipeline.Runner
 	stream       *streaming.Server
 	transcodes   *streaming.Cache // nil: transcode live, uncached
@@ -86,6 +88,7 @@ func NewHandler(pool *pgxpool.Pool, cfg Config) *Handler {
 	}
 	playlistService := playlists.NewService(pool, spotify.NewClient(&http.Client{Timeout: 20 * time.Second}))
 	stationService := stations.NewService(pool, stations.WithRecentHours(cfg.RecentHours), stations.WithTimeZone(cfg.TimeZone))
+	personalService := personal.NewService(pool)
 	setup := newSetupToken(cfg.SetupToken)
 	return &Handler{
 		transcodes:   transcodes,
@@ -97,8 +100,9 @@ func NewHandler(pool *pgxpool.Pool, cfg Config) *Handler {
 		listening:    listening.NewService(pool),
 		settings:     settings.NewService(pool),
 		playlists:    playlistService,
-		personal:     personal.NewService(pool),
+		personal:     personalService,
 		stations:     stationService,
+		home:         home.NewService(pool, stationService, personalService),
 		pipeline:     pipeline.New(pool, playlistService, artists.NewService(pool), stationService),
 		stream:       streaming.New(streaming.Config{MusicDir: cfg.MusicDir, FFmpegPath: cfg.FFmpegPath}),
 		coverCache:   streaming.NewCoverCache(cfg.CoverCacheDir, 1000, 4),
