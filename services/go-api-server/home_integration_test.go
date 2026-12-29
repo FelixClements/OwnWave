@@ -568,13 +568,25 @@ func TestNewInLibrary(t *testing.T) {
 	other.follow(f.artistID("somebody"))
 
 	// All releases were made just now: only the dates of the songs count.
-	want := []string{"Followed", "Single", "Follows its single", "Album", "Almost too old"}
+	want := []string{"Follows its single", "Album", "Followed", "Single", "Almost too old"}
 	require.Equal(t, want, s.home().titles("new_in_library"))
-	require.Equal(t, []string{"Banned", "Single", "Follows its single", "Album", "Almost too old", "Followed"}, other.home().titles("new_in_library"))
+	require.Equal(t, []string{"Follows its single", "Album", "Banned", "Single", "Almost too old", "Followed"}, other.home().titles("new_in_library"))
 
 	release("One more", "Somebody", 4)
 	release("And another", "Somebody", 28)
-	require.Equal(t, []string{"Followed", "Single", "Follows its single", "Album", "One more", "And another"}, s.home().titles("new_in_library"))
+	require.Equal(t, []string{"Follows its single", "Album", "Followed", "Single", "One more", "And another"}, s.home().titles("new_in_library"))
+
+	// Three songs are enough to come before the smaller ones, two are not. Among
+	// those, the ones by who the user follows are first.
+	release("Three", "Somebody", 25, 25, 25)
+	release("Two", "Somebody", 1, 1)
+	release("Three of followed", "Followed", 26, 26, 26)
+	f.syncArtists()
+	require.Equal(t, []string{"Three of followed", "Follows its single", "Album", "Three", "Followed"}, s.home().titles("new_in_library")[:5])
+	// A copy is no song more.
+	again := f.song("Two/again", "Two again", "Somebody", "Two", 3)
+	f.exec(`INSERT INTO track_copies (track_id, copy_of) SELECT $1::uuid, id FROM tracks WHERE title = 'Two 0'`, again)
+	require.Equal(t, "Followed", s.home().titles("new_in_library")[4])
 }
 
 func without(list []string, value string) (out []string) {
