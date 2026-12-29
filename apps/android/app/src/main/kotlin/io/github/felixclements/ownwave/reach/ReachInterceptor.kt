@@ -4,6 +4,8 @@ import io.github.felixclements.ownwave.auth.SentBy
 import io.github.felixclements.ownwave.auth.ServerUrl
 import io.github.felixclements.ownwave.auth.SignedOutException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import okhttp3.CacheControl
@@ -100,6 +102,9 @@ private fun Response.isOfOwnWave(): Boolean? {
         else -> false
     }
 }
+
+/** A connection does not outlive its [network]: nobody says so, and a request on it would wait for an answer until it gives up. */
+suspend fun ConnectionPool.keepTo(network: Flow<Long?>) = network.drop(1).collect { evictAll() }
 
 /** Small, and everybody may ask it: no token goes with it. */
 const val PROBE_PATH = "/api/setup/status"

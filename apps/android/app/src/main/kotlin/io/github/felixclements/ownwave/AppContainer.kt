@@ -51,6 +51,7 @@ import io.github.felixclements.ownwave.reach.Probe
 import io.github.felixclements.ownwave.reach.Reach
 import io.github.felixclements.ownwave.reach.ReachInterceptor
 import io.github.felixclements.ownwave.reach.Why
+import io.github.felixclements.ownwave.reach.keepTo
 import io.github.felixclements.ownwave.ui.library.YourMusic
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylists
 import io.github.felixclements.ownwave.ui.playlists.PersonalPlaylistsOfUser
@@ -108,8 +109,10 @@ class AppContainer(context: Context) {
         outbox.choicesOf(session)
     }
 
+    private val currentNetwork = context.currentNetwork()
+
     /** Whether the server can be asked. Everything that asks it goes by this. */
-    val reach = Reach(appScope, context.currentNetwork(), settingsStore.onlyDownloads, sessionStore.isExpired, probe = Probe { sessionStore.current?.server })
+    val reach = Reach(appScope, currentNetwork, settingsStore.onlyDownloads, sessionStore.isExpired, probe = Probe { sessionStore.current?.server })
 
     /**
      * Shared by Retrofit, Coil, ExoPlayer and the artwork provider.
@@ -147,7 +150,7 @@ class AppContainer(context: Context) {
         disk = Dispatchers.IO.limitedParallelism(1),
         sessions = sessionStore.state,
         sender = playbackRepository,
-        network = context.currentNetwork(),
+        network = currentNetwork,
         waker = JobWaker(context),
     ) {
         chosenAnswers.answered(it)
@@ -158,6 +161,7 @@ class AppContainer(context: Context) {
     }
 
     init {
+        appScope.launch(Dispatchers.IO) { httpClient.connectionPool.keepTo(currentNetwork) }
         appScope.launch {
             var before: Why? = null
             reach.why.collect {

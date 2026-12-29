@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -189,6 +190,18 @@ class ReachInterceptorTest {
         assertEquals(Why.SERVER_AWAY, away())
         assertTrue((System.nanoTime() - since) / 1_000_000 in 4_000..7_000)
         stuck.countDown()
+    }
+
+    @Test fun `no request goes over a connection of the network before`() {
+        scope.launch(Dispatchers.Unconfined) { client.connectionPool.keepTo(network) }
+        get("/one")
+        get("/two")
+        assertEquals(1, client.connectionPool.connectionCount())
+
+        network.value = 2
+
+        assertEquals(0, client.connectionPool.connectionCount())
+        assertEquals(200, get("/three"))
     }
 
     @Test fun `the question goes out without the token, and a page or a redirect does not answer it`() = runBlocking {

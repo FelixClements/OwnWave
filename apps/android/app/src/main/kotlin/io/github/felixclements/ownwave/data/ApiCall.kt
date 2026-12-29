@@ -42,6 +42,10 @@ internal fun IOException.toTell(): ApiException = when (this) {
     else -> ApiException("The server did not answer. Try again.")
 }
 
+/** Why no answer came, for the end of a sentence. */
+internal fun Throwable.whyNoAnswer(): String =
+    (cause as? NotAsked)?.why?.text?.removeSuffix(".")?.replaceFirstChar { it.lowercase() } ?: "the server cannot be reached"
+
 private fun errorMessage(response: Response<*>): String {
     val body = response.errorBody()
     val text = runCatching { body?.string() }.getOrNull().orEmpty()

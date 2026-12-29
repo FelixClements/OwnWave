@@ -911,7 +911,7 @@ fun TrackRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             // The button says it already.
-                            modifier = Modifier.weight(1f, fill = false).alpha(if (banned) 0.5f else 1f)
+                            modifier = Modifier.weight(1f, fill = false).alpha(if (banned && !isAway) 0.5f else 1f)
                                 .then(if (onClick != null) Modifier.clearAndSetSemantics {} else if (isAway) Modifier.semantics { stateDescription = awayMark } else Modifier),
                         )
                         if (banned) Icon(Icons.Default.Block, "Never plays", tint = Ow.Muted, modifier = Modifier.size(14.dp))

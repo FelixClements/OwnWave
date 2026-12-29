@@ -360,7 +360,7 @@ class PlaylistChanges(
             status == 503 -> ChangeError(text, again = true)
             status in 1..499 -> ChangeError(text, again = false)
             same == false -> ChangeError("the server gave no answer. The playlist shows what is on it now", again = false)
-            else -> ChangeError(if (status == 0) "the server cannot be reached" else text, again = same ?: (change?.twice != true))
+            else -> ChangeError(if (status == 0) e.whyNoAnswer() else text, again = same ?: (change?.twice != true))
         }
     }
 

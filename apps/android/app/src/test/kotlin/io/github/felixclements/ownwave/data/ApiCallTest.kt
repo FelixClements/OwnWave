@@ -14,4 +14,12 @@ class ApiCallTest {
         assertEquals(Why.SERVER_AWAY.text, says(NotAsked(Why.SERVER_AWAY)))
         assertEquals("As written", says(ApiException("As written")))
     }
+
+    @Test fun `a change that did not go out says why`() = runTest {
+        suspend fun says(e: Exception) = apiCall<Unit> { throw e }.exceptionOrNull()!!.whyNoAnswer()
+        assertEquals("there is no connection", says(NotAsked(Why.NO_NETWORK)))
+        assertEquals("\"Only downloads\" is on", says(NotAsked(Why.ONLY_DOWNLOADS)))
+        assertEquals("the server cannot be reached", says(NotAsked(Why.SERVER_AWAY)))
+        assertEquals("the server cannot be reached", says(ConnectException("Connection refused")))
+    }
 }

@@ -7,6 +7,7 @@ import io.github.felixclements.ownwave.data.ChangeError
 import io.github.felixclements.ownwave.data.PersonalPlaylistsRequests
 import io.github.felixclements.ownwave.data.Place
 import io.github.felixclements.ownwave.data.PlaylistChanges
+import io.github.felixclements.ownwave.data.whyNoAnswer
 import io.github.felixclements.ownwave.data.words
 import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.ui.common.Format.number
@@ -100,7 +101,7 @@ class PersonalPlaylists(
     fun create(name: String): Deferred<PersonalPlaylist> = scope.async {
         val made = requests.create(name).getOrElse {
             refresh() // when only the answer was lost, it is there
-            throw ChangeError(if ((it as? ApiException)?.code == null) "the server cannot be reached" else it.message.orEmpty(), again = false)
+            throw ChangeError(if ((it as? ApiException)?.code == null) it.whyNoAnswer() else it.message.orEmpty(), again = false)
         }
         made.also { tell(it.id, it) }
     }
