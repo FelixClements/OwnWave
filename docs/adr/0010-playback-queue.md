@@ -196,6 +196,14 @@ and an end.
   fails the player says that only a part is shuffled.
 - **Songs that cannot be played** are passed over. A list stops after 3 in a
   row, or else a missing music folder would run through the whole list.
+- **When a song does not come, the player asks the server why** (issue #231),
+  because an audio element keeps the answer to itself. That is one more stream
+  request, also when nothing arrives for 5 seconds: browsers try on for long
+  without a word. A 4xx or a 500 is about the song, so it is passed over. No answer, a
+  429, a 502 to 504 and a page are not: then the player stops, says so, and Play
+  goes on at the same place. If the server has the song, it is loaded once more.
+- **A next song that could not be loaded ahead** gets a second try 15 seconds before its
+  turn and one more when it is due. No crossfade begins into a song that is not there.
 - **An artist or a release that was found by search** is a list whose songs are
   not read yet. They are read when it is played, by the same rule as the next
   page of a list, so a late answer never replaces what was started meanwhile.

@@ -665,11 +665,58 @@ describe('the queue', () => {
       renderAt('/library?tab=tracks');
       await play('Title t0');
       await go('Playlists');
-      for (let i = 0; i < 2; i++) act(() => void playing()!.dispatchEvent(new Event('error')));
+      for (const next of ['t1', 't2']) {
+        act(() => void playing()!.dispatchEvent(new Event('error')));
+        await waitFor(() => expect(now()).toBe(next)); // the server was asked, and does not have it
+      }
       expect(message()).toBe(NONE);
       act(() => void playing()!.dispatchEvent(new Event('error')));
-      expect(playing()).toBeUndefined();
+      await waitFor(() => expect(playing()).toBeUndefined());
       expect(message()).toBe('Playback stopped: these songs could not be played');
+    });
+
+    it.each([
+      ['has no answer', () => Promise.reject(new TypeError('Failed to fetch'))],
+      ['is behind a proxy that says so', () => Promise.resolve(new Response('bad gateway', { status: 502 }))],
+      ['is behind a Wi-Fi that wants a login', () => Promise.resolve(new Response('<html>', { headers: { 'Content-Type': 'text/html' } }))],
+      ['got too many requests', () => Promise.resolve(new Response('Too Many Requests', { status: 429 }))],
+    ])('when the server %s, and Play goes on with the same song at its place', async (_what, answer) => {
+      server();
+      const fake = globalThis.fetch;
+      let away = true;
+      const asked: string[] = [];
+      vi.stubGlobal('fetch', (req: Request) => {
+        if (!req.url.includes('/api/stream/')) return fake(req);
+        asked.push(req.url);
+        return away ? answer() : Promise.resolve(new Response('', { headers: { 'Content-Type': 'audio/mpeg' } }));
+      });
+      renderAt('/library?tab=tracks');
+      await play('Title t0');
+      at(100);
+      act(() => void playing()!.dispatchEvent(new Event('error')));
+      await waitFor(() => expect(message()).toBe('Playback stopped: OwnWave does not answer. Press Play to try again.'));
+      expect(playing()).toBeUndefined();
+      expect(within(bar()).getByText('Title t0')).toBeInTheDocument();
+      expect(within(bar()).getByText('1:40')).toBeInTheDocument();
+      expect(asked).toHaveLength(1);
+      away = false;
+      await user.click(inBar('Play')); // one press
+      expect(now()).toBe('t0');
+      expect(playing()!.currentTime).toBe(100);
+      expect(inBar('Pause')).toBeInTheDocument();
+    });
+
+    it('when the session is over: that is the login page', async () => {
+      server({
+        'GET /api/stream/{id}': () => {
+          throw 401;
+        },
+      });
+      renderAt('/library?tab=tracks');
+      await play('Title t0');
+      act(() => void playing()!.dispatchEvent(new Event('error')));
+      expect(await screen.findByRole('button', { name: 'Log in' })).toBeInTheDocument();
+      expect(playing()).toBeUndefined();
     });
 
     it('when its next page cannot be loaded and it has run out', async () => {
@@ -824,7 +871,7 @@ describe('the queue', () => {
       await reload();
       await user.click(inBar('Play'));
       act(() => void playing()!.dispatchEvent(new Event('error')));
-      expect(now()).toBe('t2');
+      await waitFor(() => expect(now()).toBe('t2'));
     });
 
     it('leaves out songs that were banned since, but not one that was picked in spite of a ban', async () => {
