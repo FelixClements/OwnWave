@@ -75,4 +75,13 @@ class SettingsStoreTest {
         }
         app(file) { assertEquals(true, it.onlyDownloads.filterNotNull().first()) }
     }
+
+    @Test fun `it asks for the home network by itself once, also after the app was ended`() = runBlocking {
+        val file = File(folder.root, "settings.preferences_pb")
+        app(file) {
+            assertEquals(false, it.askedForLocalNetwork.filterNotNull().first())
+            it.setAskedForLocalNetwork()
+        }
+        app(file) { assertEquals(true, it.askedForLocalNetwork.filterNotNull().first()) }
+    }
 }

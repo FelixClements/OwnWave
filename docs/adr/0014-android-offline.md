@@ -417,6 +417,7 @@ A1. **One place knows whether the server can be asked**, `reach/Reach.kt`. The p
       asked until the user signs in again (A6).
     - *Only downloads*: the switch (A3).
     - *Server away*: there is a network, and no answer of OwnWave comes through it.
+    - *Not allowed*: the same, and a missing permission is why (A9).
 
 A2. **One failure switches nothing over.** After it, or when an answer takes 2 seconds, the
     app asks the server something small, without the token and on a connection of its
@@ -489,8 +490,32 @@ A8. **A car shows the downloads in the tree that it knows** (`CarDownloads`): st
     none here. When the server goes away or comes back, the folders that were opened
     are announced as changed. A voice request searches the downloads.
 
+A9. **The permission for the home network is asked for when a server turns out to need it**
+    (#231). An app for Android 17 gets no answer from an address in the local network
+    without `ACCESS_LOCAL_NETWORK`, and nothing tells it why
+    ([documentation](https://developer.android.com/privacy-and-security/local-network-permission),
+    [what is local](https://developer.android.com/privacy-and-security/local-network-definition)).
+    - `LocalNetwork` is asked only after the server did not answer, so a server that can
+      be reached never leads to the question. It says yes when the permission is missing,
+      the phone is on Wi-Fi or a cable, and the name leads to a private, link-local
+      or 100.64.0.0/10 address, or to an IPv6 address of the same network. A name in
+      `.local` that cannot be found counts too: asking for it needs the permission.
+    - A name is looked up each time. The same one can be private at home and public
+      outside. What goes through a VPN is not local, and needs nothing.
+    - The app asks by itself once, with the reason first: when signing in, or when it is
+      open and finds out. After that the login page and the line above the player say
+      what is wrong, with "Allow". When Android does not ask any more, that leads to the
+      settings of the app.
+    - The player, the downloads, the outbox and a car cannot ask. For them the server is
+      away: downloads play, and the pauses between two tries are the same.
+    - When a server in the home network is away and the permission is missing, nobody can
+      tell which of the two it is. The app says that it is not allowed, and after the
+      user has allowed it, that the server is away.
+
 ## Considered and not done
 
+- **Asking for the permission at the start, or as soon as an address looks private.** Most
+  servers have a public name, and some private addresses can be reached without it.
 - **Asking the server every few seconds whether it is there.** It costs battery, and a
   request that fails tells the same.
 - **Android's own check of a network (`NET_CAPABILITY_VALIDATED`).** It says whether there is

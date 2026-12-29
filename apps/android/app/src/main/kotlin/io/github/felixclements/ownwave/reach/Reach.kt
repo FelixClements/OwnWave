@@ -30,9 +30,15 @@ enum class Why(val text: String) {
 
     /** There is a network, and no answer of OwnWave comes through it. */
     SERVER_AWAY("The server cannot be reached."),
+
+    /** The same, and the server is in the home network, for which Android 17 wants a permission that is missing ([LocalNetwork]). */
+    NOT_ALLOWED("The app is not allowed on your home network."),
     ;
 
     val isOffline get() = this != SIGNED_OUT
+
+    /** No answer comes, and it can come back by itself. */
+    val isNoAnswer get() = this == SERVER_AWAY || this == NOT_ALLOWED
 }
 
 /** A request that was not sent, or was cut off, because of [why]. */
@@ -55,10 +61,12 @@ class Reach(
     private val isExpired: StateFlow<Boolean>,
     private val pauses: Pauses = Pauses(FIRST_PAUSE_MS, MOST_PAUSE_MS),
     private val now: () -> Long = System::nanoTime.let { nanos -> { nanos() / 1_000_000 } },
+    /** Whether it is the phone that keeps the app from a server that did not answer. */
+    private val isKept: suspend () -> Boolean = { false },
     /** Whether the server answers. It gives up by itself after a few seconds. */
     private val probe: suspend () -> Boolean,
 ) {
-    /** What the connection says: [Why.NO_NETWORK], [Why.SERVER_AWAY], or null. */
+    /** What the connection says: [Why.NO_NETWORK], [Why.SERVER_AWAY], [Why.NOT_ALLOWED], or null. */
     private val link = MutableStateFlow(Why.NO_NETWORK.takeIf { network.value == null })
 
     private val watchers = MutableStateFlow(emptySet<Any>())
@@ -129,10 +137,12 @@ class Reach(
                 link.value = null
                 return
             }
-            link.value = Why.SERVER_AWAY
+            link.value = noAnswerWhy()
             delay(pauses.next())
         }
     }
+
+    private suspend fun noAnswerWhy() = if (isKept()) Why.NOT_ALLOWED else Why.SERVER_AWAY
 
     private fun leave(why: Why) {
         if (link.value == null) isShaky = now() - backAt < SHAKY_MS
@@ -147,7 +157,7 @@ class Reach(
 
     /** The server answered something that went out all the same, such as a like. */
     fun answered() {
-        if (link.value == Why.SERVER_AWAY) hurry()
+        if (link.value?.isNoAnswer == true) hurry()
     }
 
     /** A request failed without an answer of OwnWave. [isWaitedFor] is false for what the phone sends by itself. */
@@ -163,7 +173,7 @@ class Reach(
                 checkedAt = now()
                 justAsked = (network.value to hurries.value).takeUnless { isThere }
             }
-            if (!isThere) leave(if (network.value == null) Why.NO_NETWORK else Why.SERVER_AWAY)
+            if (!isThere) leave(if (network.value == null) Why.NO_NETWORK else noAnswerWhy())
         }
     }
 

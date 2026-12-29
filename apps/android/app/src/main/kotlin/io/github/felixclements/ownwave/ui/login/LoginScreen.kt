@@ -36,6 +36,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.felixclements.ownwave.R
 import io.github.felixclements.ownwave.container
+import io.github.felixclements.ownwave.ui.common.OwButton
+import io.github.felixclements.ownwave.ui.offline.rememberLocalNetworkAccess
 
 @Composable
 fun LoginScreen() {
@@ -44,12 +46,14 @@ fun LoginScreen() {
         factory = viewModelFactory { initializer { LoginViewModel(app.accountRepository, app.sessionStore) } },
     )
     val state by vm.state.collectAsStateWithLifecycle()
+    val allowNetwork = rememberLocalNetworkAccess(state.needsNetwork, onAllowed = vm::submit)
     LoginForm(
         state = state,
         onServer = vm::onServer,
         onUsername = vm::onUsername,
         onPassword = vm::onPassword,
         onSubmit = vm::submit,
+        onAllowNetwork = allowNetwork,
     )
 }
 
@@ -60,6 +64,7 @@ private fun LoginForm(
     onUsername: (String) -> Unit,
     onPassword: (String) -> Unit,
     onSubmit: () -> Unit,
+    onAllowNetwork: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -117,6 +122,7 @@ private fun LoginForm(
                 modifier = fieldModifier,
             )
         }
+        if (state.needsNetwork) OwButton(stringResource(R.string.local_network_allow), onAllowNetwork)
         Button(onClick = onSubmit, enabled = state.canSubmit, modifier = fieldModifier.height(48.dp)) {
             if (state.busy) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)

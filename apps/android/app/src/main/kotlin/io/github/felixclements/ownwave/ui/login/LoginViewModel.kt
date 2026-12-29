@@ -21,6 +21,8 @@ data class LoginUiState(
     val busy: Boolean = false,
     @StringRes val error: Int? = null,
     val errorDetail: String? = null,
+    /** The app needs the permission for the home network first. */
+    val needsNetwork: Boolean = false,
 ) {
     val canSubmit: Boolean get() = !busy && server.isNotBlank() && username.isNotBlank() && password.isNotEmpty()
 }
@@ -34,14 +36,14 @@ class LoginViewModel(
     private val _state = MutableStateFlow(LoginUiState(server = server, username = username))
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
 
-    fun onServer(value: String) = _state.update { it.copy(server = value, error = null) }
-    fun onUsername(value: String) = _state.update { it.copy(username = value, error = null) }
-    fun onPassword(value: String) = _state.update { it.copy(password = value, error = null) }
+    fun onServer(value: String) = _state.update { it.copy(server = value, error = null, needsNetwork = false) }
+    fun onUsername(value: String) = _state.update { it.copy(username = value, error = null, needsNetwork = false) }
+    fun onPassword(value: String) = _state.update { it.copy(password = value, error = null, needsNetwork = false) }
 
     fun submit() {
         val s = _state.value
         if (!s.canSubmit) return
-        _state.update { it.copy(busy = true, error = null, errorDetail = null) }
+        _state.update { it.copy(busy = true, error = null, errorDetail = null, needsNetwork = false) }
         viewModelScope.launch {
             val result = account.login(s.server, s.username, s.password, deviceName = Build.MODEL ?: "Android")
             if (result is LoginResult.Success) {
@@ -53,6 +55,7 @@ class LoginViewModel(
                 it.copy(
                     busy = false,
                     error = result.message(),
+                    needsNetwork = result == LoginResult.NotAllowed,
                     errorDetail = (result as? LoginResult.Network)?.message
                         ?: (result as? LoginResult.ServerError)?.code?.let { code -> "HTTP $code" },
                 )
@@ -67,6 +70,7 @@ class LoginViewModel(
         LoginResult.BadCredentials -> R.string.login_error_credentials
         LoginResult.RateLimited -> R.string.login_error_rate_limited
         LoginResult.NotOwnWave -> R.string.login_error_not_ownwave
+        LoginResult.NotAllowed -> R.string.local_network_not_allowed
         is LoginResult.ServerError -> R.string.login_error_server
         is LoginResult.Network -> R.string.login_error_network
         is LoginResult.Success -> error("not an error")

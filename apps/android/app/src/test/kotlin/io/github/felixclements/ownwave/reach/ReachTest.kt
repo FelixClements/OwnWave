@@ -27,9 +27,12 @@ class ReachTest {
     private enum class Server { ANSWERS, REFUSES, HANGS }
 
     private var server = Server.ANSWERS
+
+    /** The phone keeps the app from the server: the permission for the home network is missing. */
+    private var isKept = false
     private val asked = mutableListOf<Long>()
 
-    private fun TestScope.reach(isWatched: Boolean = true) = Reach(backgroundScope, network, onlyDownloads, isExpired, Pauses(10_000, 60_000) { 1.0 }, { currentTime }) {
+    private fun TestScope.reach(isWatched: Boolean = true) = Reach(backgroundScope, network, onlyDownloads, isExpired, Pauses(10_000, 60_000) { 1.0 }, { currentTime }, { isKept }) {
         asked += currentTime
         when (server) {
             Server.ANSWERS -> true
@@ -264,5 +267,69 @@ class ReachTest {
         runCurrent()
         assertEquals(true, ready)
         assertEquals(Why.ONLY_DOWNLOADS, reach.current)
+    }
+
+    @Test fun `a server that the phone keeps the app from is not called away`() = runTest {
+        server = Server.HANGS
+        isKept = true
+        val reach = reach()
+        reach.noAnswer()
+        assertEquals(Why.NOT_ALLOWED, reach.verdict())
+        assertTrue(Why.NOT_ALLOWED.isOffline)
+        // As seldom as with one that is away.
+        asked.clear()
+        val since = currentTime
+        pass(200_000)
+        assertEquals(Why.NOT_ALLOWED, reach.why.value)
+        assertTrue("$asked", asked.size <= 5 && asked.first() - since >= 10_000)
+        reach.watch("the screen", false)
+        asked.clear()
+        pass(3_600_000)
+        assertEquals(emptyList<Long>(), asked)
+    }
+
+    @Test fun `once it is allowed the server is asked at once`() = runTest {
+        server = Server.HANGS
+        isKept = true
+        val reach = reach()
+        reach.noAnswer()
+        reach.verdict()
+        server = Server.ANSWERS
+        isKept = false
+        reach.hurry()
+        pass(10)
+        assertNull(reach.why.value)
+    }
+
+    @Test fun `an answer over mobile data ends it, and at home it is there again`() = runTest {
+        server = Server.HANGS
+        isKept = true
+        val reach = reach()
+        reach.noAnswer()
+        reach.verdict()
+        // The same name has another address there.
+        server = Server.ANSWERS
+        isKept = false
+        network.value = 2
+        pass(10)
+        assertNull(reach.why.value)
+        server = Server.HANGS
+        isKept = true
+        network.value = 1
+        pass(60_000)
+        reach.noAnswer()
+        assertEquals(Why.NOT_ALLOWED, reach.verdict())
+        // It is allowed now, and the server is away all the same.
+        isKept = false
+        reach.hurry()
+        pass(3_100)
+        assertEquals(Why.SERVER_AWAY, reach.why.value)
+    }
+
+    @Test fun `a server that answers is never called not allowed`() = runTest {
+        isKept = true
+        val reach = reach()
+        reach.noAnswer()
+        assertNull(reach.verdict())
     }
 }

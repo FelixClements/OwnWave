@@ -161,7 +161,7 @@ jobs:
           repo="${GITHUB_REPOSITORY,,}"
           cat > notes.md <<EOF
           ## Android
-          \`ownwave-${VERSION}.apk\`: signed APK for Android 9 and newer. Install steps: [apps/android/README.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/apps/android/README.md#install).
+          \`ownwave-${VERSION}.apk\`: signed APK for Android 9 and newer. Install steps: [apps/android/README.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/apps/android/README.md#install). What it asks for, and when: [Permissions](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/apps/android/README.md#permissions).
 
           ## Server
           Images: \`ghcr.io/${repo}/go:${VERSION}\` and \`ghcr.io/${repo}/python:${VERSION}\`.

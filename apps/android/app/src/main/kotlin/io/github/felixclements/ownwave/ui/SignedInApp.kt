@@ -92,6 +92,7 @@ import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.playback.Source
+import io.github.felixclements.ownwave.reach.Why
 import io.github.felixclements.ownwave.ui.admin.AdminScreen
 import io.github.felixclements.ownwave.ui.artists.ArtistScreen
 import io.github.felixclements.ownwave.ui.common.AppData
@@ -109,6 +110,7 @@ import io.github.felixclements.ownwave.ui.library.LocalYourMusic
 import io.github.felixclements.ownwave.ui.offline.LocalWhy
 import io.github.felixclements.ownwave.ui.offline.NeedsServer
 import io.github.felixclements.ownwave.ui.offline.OfflineLine
+import io.github.felixclements.ownwave.ui.offline.rememberLocalNetworkAccess
 import io.github.felixclements.ownwave.ui.offline.rememberSignInAgain
 import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.player.Announcement
@@ -172,6 +174,7 @@ fun SignedInApp(session: Session) {
     val appData = remember(session) { AppData(session, app.apiFactory.forServer(session.server), app.stationRepository, { app.downloads.touch(session.owner, Source.station(it)) }, app.reach::hurry) }
     val why = app.reach.why.collectAsStateWithLifecycle()
     val signIn = rememberSignInAgain(session)
+    val allowNetwork = rememberLocalNetworkAccess(why.value == Why.NOT_ALLOWED, onAllowed = app.reach::hurry)
     val vm: PlayerViewModel = viewModel()
     val playerState = vm.state.collectAsStateWithLifecycle()
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
@@ -243,7 +246,7 @@ fun SignedInApp(session: Session) {
             }
             Column(Modifier.onSizeChanged { barsHeight = it.height }) {
                 Spacer(Modifier.height(8.dp))
-                OfflineLine(onSignIn = signIn)
+                OfflineLine(onSignIn = signIn, onAllow = allowNetwork)
                 MiniPlayer()
                 BottomNav(session.isAdmin)
             }
