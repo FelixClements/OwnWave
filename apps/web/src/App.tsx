@@ -36,13 +36,13 @@ export const queryClient = new QueryClient({
 
 /** Sends visitors to setup (first run) or login; admins stay in setup until it is done. */
 function RequireUser({ children }: { children: ReactNode }) {
-  const { user, loading, failed } = useAuth();
+  const { user, loading, failed, loggedOut } = useAuth();
   const setup = useSetupStatus();
   const location = useLocation();
   if (loading || setup.isLoading) return <Spinner />;
   if (failed) return <SessionCheckFailed />;
   if (setup.data && !setup.data.has_users) return <Navigate to="/setup" replace />;
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (!user) return <Navigate to="/login" replace state={loggedOut ? null : { from: location.pathname }} />;
   if (setup.data && !setup.data.setup_completed && user.is_admin) return <Navigate to="/setup" replace />;
   return <>{children}</>;
 }

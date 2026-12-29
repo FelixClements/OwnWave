@@ -682,6 +682,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     ms.playbackState = state.playing ? 'playing' : 'paused';
   }, [state.track, state.playing]);
+  // The next user starts with an empty player.
+  useEffect(
+    () => () => {
+      time.set(0, 0);
+      document.title = 'OwnWave';
+      if (!('mediaSession' in navigator)) return;
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = 'none';
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!engine || !('mediaSession' in navigator)) return;
@@ -693,13 +704,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       ['previoustrack', () => engine.previous()],
       ['seekto', (d) => d.seekTime != null && engine.seek(d.seekTime)],
     ];
-    for (const [action, fn] of handlers) {
-      try {
-        ms.setActionHandler(action, fn);
-      } catch {
-        // unsupported action
+    const set = (on: boolean) => {
+      for (const [action, fn] of handlers) {
+        try {
+          ms.setActionHandler(action, on ? fn : null);
+        } catch {
+          // unsupported action
+        }
       }
-    }
+    };
+    set(true);
+    return () => set(false);
   }, [engine]);
 
   const value = useMemo<PlayerValue>(

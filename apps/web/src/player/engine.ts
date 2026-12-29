@@ -673,6 +673,8 @@ export class PlayerEngine<T extends EngineTrack> {
     this.active.pause();
     this.standby.pause();
     this.detach.forEach((d) => d());
+    // A song that is still loading would go on with it.
+    this.active.src = this.standby.src = '';
   }
 
   private handlePlayError(e: unknown) {

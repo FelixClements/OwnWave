@@ -160,7 +160,7 @@ function UserMenu({ onShortcuts }: { onShortcuts: () => void }) {
           <button role="menuitem" type="button" className={clsx(item, 'hidden md:flex')} onClick={() => (setOpen(false), onShortcuts())}>
             <Keyboard className="h-4 w-4" /> Keyboard shortcuts
           </button>
-          <button role="menuitem" type="button" className={clsx(item, 'border-t border-line')} onClick={() => void logout()}>
+          <button role="menuitem" type="button" className={clsx(item, 'border-t border-line')} onClick={logout}>
             <LogOut className="h-4 w-4" /> Log out
           </button>
         </div>

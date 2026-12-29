@@ -879,7 +879,7 @@ describe('the queue', () => {
       await user.click(screen.getByRole('button', { name: 'Account: felix' }));
       await user.click(await screen.findByRole('menuitem', { name: 'Log out' }));
       await waitFor(() => expect(calls.some((c) => c.path === '/api/logout')).toBe(true));
-      at(50); // the song goes on until the page is gone
+      await waitFor(() => expect(playing()).toBeUndefined());
       window.dispatchEvent(new Event('pagehide'));
       cleanup();
       expect(Object.keys(localStorage).filter((k) => k.startsWith('ownwave.queue'))).toEqual([]);
