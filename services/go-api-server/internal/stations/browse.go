@@ -359,8 +359,10 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 
 	asked := strings.TrimPrefix(q, "my ") // "play my daily mix"
 	matchingGenres := map[string]bool{}
+	// "Rediscover" has "disco" in it, which nobody means who says or types it.
+	rediscovers := strings.HasPrefix(strings.ToLower(rediscoverName), asked)
 	for id, name := range names {
-		if n := strings.ToLower(name); strings.Contains(n, q) || strings.Contains(q, n) || strings.ReplaceAll(id, "_", " ") == q {
+		if n := strings.ToLower(name); strings.Contains(n, q) || (strings.Contains(q, n) && !rediscovers) || strings.ReplaceAll(id, "_", " ") == q {
 			matchingGenres[id] = true
 		}
 	}
@@ -376,7 +378,17 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 	for _, st := range list {
 		name := strings.ToLower(st.Name)
 		if st.MadeForYou != nil {
-			// Its name has a genre in it, for which people mean the genre's own
+			if len(st.Genres) == 0 { // Rediscover
+				// Said in full it is meant. Else the others come first, and only the
+				// start of the name finds it, as "disco" is something else.
+				if name == asked {
+					add(st, "station", 90)
+				} else if strings.HasPrefix(name, asked) {
+					add(st, "station", 5)
+				}
+				continue
+			}
+			// A mix's name has a genre in it, for which people mean the genre's own
 			// station. So "daily" must be said, or the others come first.
 			if strings.Contains(asked, "daily") && strings.Contains(name, asked) {
 				add(st, "station", 90)
@@ -451,8 +463,8 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 // artists whose name matches q.
 func (s *Service) addArtistHits(ctx context.Context, userID, q string, list []Station, add func(Station, float64)) error {
 	for _, st := range list {
-		// A song station is for its song and a mix for its genre, whoever else
-		// is on it.
+		// A song station is for its song, a mix for its genre and Rediscover for
+		// the user, whoever is on it.
 		if st.TrackCount == 0 || st.Definition().StoredWith != "" {
 			continue
 		}

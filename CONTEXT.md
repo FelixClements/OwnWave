@@ -45,12 +45,16 @@ A personal station a user starts from one song, at most one per song. It plays t
 _Avoid_: song radio, track station, seed station, similar track
 
 **Daily station**:
-A personal station that OwnWave makes for one user, with other songs every day. Nobody can change or delete it, and nobody else sees it.
+A personal station that OwnWave makes for one user and renews every day: a daily mix or Rediscover. Nobody can change or delete it, and nobody else sees it.
 _Avoid_: generated station, auto station (that is a genre station)
 
 **Daily mix**:
 A daily station of one genre: songs the user likes, and songs like those that they have not heard on OwnWave. A user has at most six.
 _Avoid_: genre mix, your mix, made for you (that is what a screen may call the section)
+
+**Rediscover**:
+A daily station of up to 100 songs that the user gave a **like** and has not heard for 60 days, the one from longest ago first. It is only there with at least 15 of them.
+_Avoid_: rediscovery, forgotten songs, throwback, daily mix (that is of one genre)
 
 **Similar song**:
 A library song that sounds like the artist's songs but does not credit the artist (on an artist station), or that sounds like the song a station starts from or the last songs that played.
@@ -59,7 +63,7 @@ _Avoid_: library pick (that is a playlist's), recommendation, related song
 ### Taste
 
 **Liking**:
-How much one user likes a song, worked out from their like, the times they heard it to its end, and their skips. Older ones count for less, and any copy of the song counts. Only daily stations go by it. A **like** is the heart the user presses, and one part of it.
+How much one user likes a song, worked out from their like, the times they heard it to its end, and their skips. Older ones count for less, and any copy of the song counts. Only daily mixes go by it. A **like** is the heart the user presses, and one part of it.
 _Avoid_: score, rating, affinity
 
 ### Playlists

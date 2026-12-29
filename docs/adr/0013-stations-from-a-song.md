@@ -3,8 +3,8 @@
 Status: accepted, 2026-12-28. Decisions 1 to 4 are those of issue #174 and hold
 for its eight steps. Built so far: song stations and similar songs on the
 server (issue #192, migration 045), and in the web player and the Android app
-(issue #193), and daily mixes on the server (issue #194, migration 047). How a
-player uses the first two is in [ADR 0010](0010-playback-queue.md), rules 22 to 35.
+(issue #193), and on the server daily mixes (issue #194, migration 047) and
+Rediscover (issue #195, migration 048). How a player uses the first two is in [ADR 0010](0010-playback-queue.md), rules 22 to 35.
 
 ## Context
 
@@ -211,7 +211,7 @@ about 430 KB. It answers with up to 20 songs, in the form of a station's queue.
     least 15 songs they like. A user with less has none, and that is no error.
 13. **They are made once a day and stay the same until the next**, by the first
     background run after 4 in the morning, for users who listened in the last 30
-    days.
+    days. (Rediscover also for others, see 20.)
 14. **To clients a mix is a custom station with `made_for_you`.** That holds for
     every daily station; `made_for_you.type` says which sort. Nobody can change
     or delete one, admins included. They get a 409 with a text to show.
@@ -376,16 +376,128 @@ first, unless "daily" is said.
   it does not tell a second server that the day is done.
 - **Give each mix a cover of its own.** Nothing here draws pictures.
 
+## Decisions for Rediscover
+
+16. **Rediscover has the songs the user liked and has not heard for 60 days**, at
+    most 100, the one from longest ago first. With fewer than 15 there is none.
+17. **Only the like counts, not the liking.** The points above say what a user
+    may want to hear now, and they fade in the very time that a song needs to
+    get here.
+18. **Any play ends the rest**, on any station, list or client, by either record,
+    through any copy, and be it for a second.
+19. **It is a daily station like the mixes**, made in the same run by the same
+    code: private, not to be changed, with the same id every day. Its `type` is
+    `rediscover`. It has no genre.
+20. **It is also made for users who have stopped listening.**
+
+## Which songs are on Rediscover
+
+- **The like** is that of the song, on whichever copy, and the latest counts when
+  there are several: the user knew the song then. So a song that is unliked and
+  liked again is liked from the second time on. That only matters for a song
+  that was never played.
+- **The last play counts, and not a later like.** A song that was heard 70 days
+  ago and liked yesterday is on it.
+- **A skip after a second is a play too.** Otherwise a song that the user skips
+  here would come first again every morning. Clients report only songs that
+  made a sound. A song that was skipped is back after 60 days, like the others.
+- **The 60 days are full at the start of the day** (4 in the morning), and a play
+  or a like at that very moment, 60 days before, is old enough. It does not
+  matter at what hour the run comes. They are days in the server's time zone, so
+  60 days in which summer time begins are an hour shorter.
+- **Plays that arrive late count from when they were.** A song that was heard
+  offline yesterday leaves with the next run. What was made for today stays as
+  it is. A like has no time of its own (ADR 0014) and counts from when it
+  arrives.
+- **Not on it**: banned songs, those the user hid on this station, and those that
+  are no longer in the library. None of them counts for the 15. A song that is
+  not analysed is on it, and so is one of no known genre: the like is enough.
+- **Two edits of a song the user likes are never on it together**, as on the other
+  stations. The one that rested longest is, and the other has its turn once
+  that one was heard. A play of one edit does not count for the other: they
+  chose both.
+- **Songs from the same moment go by their id**, so the same likes and plays give
+  the same songs in the same order.
+- **An artist can have any number of the songs.** The user chose each of them. The
+  queue keeps artists apart as on every station, and leaves out nothing for
+  that. When one artist has more than half of the songs, theirs follow each
+  other.
+
+## How long Rediscover lasts
+
+It has the liked songs less those heard in the last 60 days, and shows 100 of
+them. So it stays full as long as 100 liked songs are left that the user did not hear
+in 60 days, on any station. With fewer it gets shorter as they listen to it. Somebody
+with 300 songs like that, who hears ten of them a day:
+
+| Day | Songs on it |
+| --- | --- |
+| 1 to 21 | 100 |
+| 22 to 29 | 90, and ten fewer each day |
+| 30 to 61 | None: ten are left |
+| 62 to 90 | 20: the ten that are left, and each day ten that come back |
+
+The station that comes back is the same one, with its id, its history and what
+the user hid on it. There is no lower limit for one that exists, as mixes have:
+the issue wants 15, and a station that shrinks every day would only reach the
+lower limit a day later.
+
+A new server has none for 60 days.
+
+## A user who stopped, and is back
+
+Mixes end 30 days after the last play. For Rediscover that is the time when it
+gets full, and it should be there when the user opens the app again, not an hour
+after their first play. So the daily run also takes users who have not
+listened, when they have at least 15 likes that are old enough or a daily station
+that is still listed.
+
+Such a run takes the day without making mixes. If the user listens again that
+day, the next run makes the mixes, as before, and leaves Rediscover as it is.
+`daily_station_runs.listened` tells the two apart. It is why there is a
+migration.
+
+## What Rediscover plays
+
+As a mix: in the order of the day, and what was heard or skipped since then after
+the others. There is one difference. On a mix only plays on that mix count. Here
+all do, because a song that was heard an hour ago somewhere else is not one to
+rediscover. It stays on the station until the next day, as the songs of a day do
+not change.
+
+**In a search** its name finds it, or the start of it. "Rediscover" contains
+"disco", so "disco" does not find it, and "Rediscover" does not find the stations
+of the style Disco. If the user has no Rediscover, "play Rediscover" finds
+nothing, rather than playing Disco. A user's own station with the same
+name comes first.
+
+## Considered options for Rediscover
+
+- **Leave out plays of a few seconds.** See above: a skipped song would come first
+  again the next day.
+- **Count a like that is later than the last play.** A user who likes a song they
+  see in a list has not heard it.
+- **The earliest like.** It would show a song that was liked again yesterday.
+- **60 times 24 hours before the run.** A run at noon would have other songs than
+  one at 4.
+- **At most five songs per artist, as on a mix.** A mix draws from many songs. Here
+  it would hide what the user liked, and it is not the longest ago first.
+- **Take the day only for users who listened**, and work Rediscover out for the
+  others in every run. It needs no migration, but every hourly run would do it
+  again for everybody who has stopped.
+- **Keep the last one for users who stopped.** Songs they heard in their last
+  weeks would be missing, and a user with few likes would have none.
+
 ## Room for the next steps
 
 Stations from a personal playlist (#196) can be custom stations with a field of
 their own too. `Station.ofPlaylists` and `Request.refusePool` are the two places
 that say what such a station is not.
 
-Rediscover (#195) is a second sort of daily station: another value of
-`stations.daily` with no genre, and another `made_for_you.type`, which clients
-take for a daily station without knowing it. `likingOf` has what the user likes,
-and `MakeDailyStations` is where it would be made.
+A further sort of daily station is another value of `stations.daily` and of
+`made_for_you.type`, which clients take for a daily station without knowing it,
+and another step in `MakeDailyStations`. For Home (#197), daily stations are
+listed last and in order: the mixes, then Rediscover.
 
 ## Consequences
 
@@ -409,6 +521,16 @@ and `MakeDailyStations` is where it would be made.
 - Installed web players and Android apps show a mix among the user's own
   stations, with buttons to edit, enhance and delete. Those get the text of the
   409. Issues #197 to #199 change that.
+- Those clients say "All genres" on Rediscover, as on every custom station
+  without a genre.
+- On the data copy with made-up users who have 5,000 likes and 3,000 plays each,
+  Rediscover takes about 10 ms for each user once a day. The run for 50 of them
+  took 30 to 37 s with it and 30 to 34 s without, nearly all of it for the mixes.
+  When all 50 have stopped listening it takes 2 s. Its queue takes 13 ms, and in
+  a station list (about 150 ms) it makes no difference that can be measured.
+- After a rollback to a version from before migration 048 without its down
+  migration, Rediscover is listed with an empty `type` until the next day's run,
+  and then no more. The down migration deletes it.
 - After a rollback to a version from before migration 047 without its down
   migration, mixes are custom stations that play nothing. The down migration
   deletes them.

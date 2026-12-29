@@ -12,7 +12,8 @@
 // to fifty songs that sound like it.
 //
 // Daily stations are personal too, and made by OwnWave: MakeDailyStations
-// chooses their songs once a day from what the user likes. Nobody edits them.
+// chooses their songs once a day from what the user likes. They are the daily
+// mixes, of one genre each, and Rediscover. Nobody edits them.
 //
 // Genre stations are made by Refresh: one shared station per station genre
 // (a genre or a style) with enough songs in the library. A genre station
@@ -100,8 +101,8 @@ type Station struct {
 	SimilarTrackCount *int         `json:"similar_track_count,omitempty"`
 	// Song is set on a song station only.
 	Song *SongRef `json:"song,omitempty"`
-	// MadeForYou is set on a daily station only. Its genres are then what it
-	// has songs of.
+	// MadeForYou is set on a daily station only. A mix's genres are then what it
+	// has songs of, and Rediscover has none.
 	MadeForYou *MadeForYou `json:"made_for_you,omitempty"`
 
 	AllPlaylists bool `json:"all_playlists"`

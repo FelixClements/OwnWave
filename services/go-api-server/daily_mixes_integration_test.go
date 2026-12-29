@@ -92,7 +92,7 @@ func (s *session) mixes() map[string]string {
 	s.f.t.Helper()
 	out := map[string]string{}
 	for _, st := range s.list() {
-		if st["made_for_you"] != nil {
+		if mark, ok := st["made_for_you"].(fields); ok && mark["type"] == "daily_mix" {
 			out[st["genres"].([]any)[0].(string)] = st["id"].(string)
 		}
 	}
@@ -379,6 +379,7 @@ func TestDailyMixesChangeOnceADay(t *testing.T) {
 
 	morning := time.Date(2030, 5, 10, 4, 0, 0, 0, time.UTC)
 	f.exec(`UPDATE listens SET started_at = $1`, morning.Add(-time.Hour))
+	f.exec(`UPDATE track_feedback SET created_at = $1`, morning.Add(-day)) // not songs to rediscover
 	require.Equal(t, 1, f.makeDaily(morning), "nobody makes mixes for a user who does not listen")
 	require.Empty(t, idle.list())
 	first := s.mixes()
