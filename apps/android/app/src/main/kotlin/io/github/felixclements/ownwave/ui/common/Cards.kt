@@ -23,7 +23,7 @@ internal class CardContent(
     val name: String,
     val kind: String,
     val about: String?,
-    val art: String,
+    val art: String?,
     val shape: Shape,
     val route: Route,
     val active: Boolean,
@@ -32,15 +32,25 @@ internal class CardContent(
     val what: String,
     /** Null when there is nothing to play. */
     val onPlay: (() -> Unit)?,
+    /** In place of [art]. */
+    val artwork: (@Composable () -> Unit)? = null,
+    /** It is not on the phone, and the server cannot be asked. */
+    val isAway: Boolean = false,
+    /** What [about] leads to, when that is not the page of the card. */
+    val onAbout: (() -> Unit)? = null,
+    private val startLabel: String? = null,
 ) {
     /** For a screen reader. */
     val description get() = listOfNotNull(name, kind.lowercase(), about).joinToString()
-    val playLabel get() = "${if (playing) "Pause" else "Play"} $what"
+    val playLabel get() = startLabel ?: "${if (playing) "Pause" else "Play"} $what"
+
+    /** Without the server. What plays already can still be paused. */
+    fun away(why: String) = if (active) this else CardContent(name, kind, why, art, shape, route, active, playing, what, onPlay = null, artwork, isAway = true, startLabel = startLabel)
 }
 
 /** The songs of a playlist, an artist or a release that no page has read yet: the player reads them when it starts. */
 @Composable
-internal fun unread(source: Source, name: String, kind: String, about: String?, art: String, shape: Shape, route: Route, what: String, playable: Boolean = true): CardContent {
+internal fun unread(source: Source, name: String, kind: String, about: String?, art: String?, shape: Shape, route: Route, what: String, playable: Boolean = true): CardContent {
     val player = LocalPlayer.current
     val active = player.isActive(source)
     val play = { player.playOrToggle(SongList(source, SongPage(emptyList(), at = 0, next = 0, more = true))) }
@@ -48,7 +58,7 @@ internal fun unread(source: Source, name: String, kind: String, about: String?, 
 }
 
 @Composable
-internal fun PlayableCard(result: CardContent, used: () -> Unit = {}) {
+internal fun PlayableCard(result: CardContent, minLines: Int = 1, used: () -> Unit = {}) {
     val nav = LocalNavigator.current
     MediaCard(
         art = result.art,
@@ -61,6 +71,10 @@ internal fun PlayableCard(result: CardContent, used: () -> Unit = {}) {
         highlight = result.active,
         shape = result.shape,
         description = result.description,
+        artwork = result.artwork,
+        isAway = result.isAway,
+        minLines = minLines,
+        onSubtitle = result.onAbout,
         overlay = result.onPlay?.let { play ->
             {
                 PlayButton(
@@ -70,7 +84,7 @@ internal fun PlayableCard(result: CardContent, used: () -> Unit = {}) {
                         used()
                         play()
                     },
-                    size = 44.dp,
+                    size = 48.dp,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
                 )
             }

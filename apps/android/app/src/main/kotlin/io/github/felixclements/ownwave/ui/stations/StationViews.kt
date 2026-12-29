@@ -81,7 +81,7 @@ fun StationCard(station: Station, subtitle: String? = null) {
     val active = player.isActive(station.id)
     val playing = player.isPlaying(station.id)
     MediaCard(
-        art = app.stationCover(station.id),
+        art = app.stationCover(station),
         name = station.name,
         subtitle = subtitle ?: "${label(station)} · ${Format.plural(station.trackCount, "track")}",
         onClick = { nav.push(Route.Station(station.id)) },

@@ -2,13 +2,14 @@ package io.github.felixclements.ownwave.data
 
 import io.github.felixclements.ownwave.api.models.ArtistPage
 import io.github.felixclements.ownwave.api.models.BrowseItem
+import io.github.felixclements.ownwave.api.models.Home
 import io.github.felixclements.ownwave.api.models.SearchHit
 import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.api.models.StationRequest
 import io.github.felixclements.ownwave.auth.Session
-import retrofit2.Response
 import java.io.IOException
 import java.util.UUID
+import retrofit2.Response
 
 /** The server rejects a longer text to search for. */
 const val MAX_SEARCH = 200
@@ -33,6 +34,16 @@ class StationRepository(private val apis: ApiFactory) {
         val q = query.trim().take(MAX_SEARCH)
         if (q.isEmpty()) return Result.success(emptyList())
         return call { apis.forServer(session.server).stations.searchStations(q) }.map { it.results }
+    }
+
+    /** What Home shows the user, as the server decides it. A server from before it had one answers with a 404. */
+    suspend fun home(session: Session): Result<Home> = apiBody { apis.forServer(session.server).stations.getHome() }
+
+    /** Home for a server without one. */
+    suspend fun olderHome(session: Session): Result<Home> {
+        val stations = apiBody { apis.forServer(session.server).stations.listStations() }.getOrElse { return Result.failure(it) }.stations
+        // Without what was played last there is still the rest.
+        return Result.success(homeOf(stations, recent(session).getOrDefault(emptyList())))
     }
 
     /** An artist with their songs by release, and the user's station of them. */

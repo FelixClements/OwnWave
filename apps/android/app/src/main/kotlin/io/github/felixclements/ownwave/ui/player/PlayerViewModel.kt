@@ -136,7 +136,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _loading = MutableStateFlow<ListStart?>(null)
     val loading: StateFlow<ListStart?> = _loading.asStateFlow()
 
-    /** The song whose station is on its way. */
+    /** The song or artist whose station is on its way. */
     private val _starting = MutableStateFlow<String?>(null)
     val starting: StateFlow<String?> = _starting.asStateFlow()
     private var start: Any? = null
@@ -201,18 +201,24 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
      * Makes the station of a song, or takes the one there is, and plays it. What plays goes on until
      * then. Asks once, also when it is pressed twice.
      */
-    fun startStation(songId: String) {
+    fun startStation(songId: String) = startStation(songId, Commands.ARG_TRACK_ID)
+
+    /** The same for the station of an artist. Its card says that it starts, and plays. */
+    fun startArtistStation(artistId: String) = startStation(artistId, Commands.ARG_ARTIST_ID)
+
+    private fun startStation(of: String, argument: String) {
         val c = controller ?: return
-        if (_starting.value == songId) return
+        if (_starting.value == of) return
         val mine = Any()
         start = mine
-        _starting.value = songId
+        _starting.value = of
+        val isQuiet = argument == Commands.ARG_ARTIST_ID
         viewModelScope.launch {
             val slow = launch {
                 delay(SLOW_MS)
-                say("Starting the station…", brief = true)
+                if (!isQuiet) say("Starting the station…", brief = true)
             }
-            val args = Bundle().apply { putString(Commands.ARG_TRACK_ID, songId) }
+            val args = Bundle().apply { putString(argument, of) }
             val result = runCatching { c.sendCustomCommand(Commands.START_STATION, args).await() }.getOrNull()
             slow.cancel()
             // Another station was started meanwhile: only that one has something to say.
@@ -220,7 +226,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             _starting.value = null
             val how = SongStart.entries.find { it.name == result?.extras?.getString(Commands.ARG_STARTED) }
             when {
-                how != null -> say(started(how, result?.extras?.getString(Commands.ARG_NAME).orEmpty()))
+                how != null -> if (!isQuiet || how == SongStart.EMPTY) say(started(how, result?.extras?.getString(Commands.ARG_NAME).orEmpty()))
                 // Not when something else was started: that is no error.
                 result == null || result.resultCode < 0 -> say(result?.sessionError?.message ?: "Could not start the station. Try again.")
             }

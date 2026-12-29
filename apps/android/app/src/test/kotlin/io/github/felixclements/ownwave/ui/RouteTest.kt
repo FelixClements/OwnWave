@@ -24,6 +24,8 @@ class RouteTest {
         }
         assertEquals(Route.Library, Route.decode("library"))
         assertEquals(Route.Downloads, Route.decode(Route.Downloads.encode()))
+        assertEquals(Route.GenreStations, Route.decode(Route.GenreStations.encode()))
+        assertEquals(Route.Stations, Route.decode(Route.Stations.encode()))
         assertEquals(Route.Search, Route.decode("search"))
     }
 

@@ -2,7 +2,9 @@
 
 Native client: Kotlin, Jetpack Compose, Media3. Plan and decisions: [docs/redesign/ANDROID.md](../../docs/redesign/ANDROID.md).
 
-Status: sign in, stations, lists of songs (library, liked, recently played, artists, releases, playlists), playlists of your own, saved releases and followed artists, artist and release pages, stations from an artist, a song or a playlist of your own, similar songs after a list, search with filters and recent searches, background playback with like and ban, Android Auto with stations and your own music, signed-in devices, downloads of stations and lists, use without a connection, and signed releases.
+Status: sign in, a Home made for you, stations, lists of songs (library, liked, recently played, artists, releases, playlists), playlists of your own, saved releases and followed artists, artist and release pages, stations from an artist, a song or a playlist of your own, similar songs after a list, search with filters and recent searches, background playback with like and ban, Android Auto with stations, your daily mixes and your own music, signed-in devices, downloads of stations and lists, use without a connection, and signed releases.
+
+Home shows what your server puts together for you: what you played last, your daily mixes and Rediscover, your stations, artists to start a station of, new releases and genre stations. Press the button on a card to play it, or the rest of the card to open it. Pull down to refresh. The rules are in [ADR 0015](../../docs/adr/0015-home.md).
 
 Stations, releases, playlists and liked songs have a **Download** switch on their page. A station keeps its next 100 songs (50 or 200 in **Settings**), plays them without a connection until all were heard, and then starts over. Once a day, and when something changes, the app brings downloads up to date: a station gets new songs for the played ones, and a list has what it has on the server. **Library > Downloads** shows all of them with their size and what failed, and plays or removes them. The app asks before a download of 1 GB or more.
 
@@ -33,6 +35,8 @@ Auto hides apps that were not installed from the Play Store until you allow them
 1. In the Android Auto settings on the phone, tap the version number about ten times to turn on developer mode.
 2. In the menu (three dots), open **Developer settings** and turn on **Unknown sources**.
 3. In Auto's **Customize launcher**, turn on OwnWave if it is off.
+
+It has the folders **Stations**, **Recently played**, **Your music** and **Made for you**, with your daily mixes and Rediscover. Genres are in **Your music**. Until you have a daily mix, **Genres** is there in place of **Made for you**. By voice, "play my daily mix on OwnWave" plays the first mix, "play daily mix techno" the one of that genre, and "play rediscover" your Rediscover.
 
 Some cars or head units block sideloaded apps anyway. Play Store distribution is not planned yet (see [ANDROID.md](../../docs/redesign/ANDROID.md#risks-and-open-questions)).
 

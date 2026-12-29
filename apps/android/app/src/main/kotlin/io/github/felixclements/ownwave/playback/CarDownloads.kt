@@ -6,6 +6,7 @@ import io.github.felixclements.ownwave.data.TopResult
 import io.github.felixclements.ownwave.data.topResult
 import io.github.felixclements.ownwave.downloads.DownloadList
 import io.github.felixclements.ownwave.downloads.Shelf
+import io.github.felixclements.ownwave.downloads.dailyType
 import io.github.felixclements.ownwave.downloads.shown
 import io.github.felixclements.ownwave.downloads.songsHere
 import io.github.felixclements.ownwave.ui.common.Format
@@ -15,7 +16,7 @@ import io.github.felixclements.ownwave.ui.common.Format
  * (ADR 0014). Only what can play is there, so nothing in it says that it cannot.
  *
  * ```
- * root          Stations, Your music
+ * root          Stations, Made for you, Your music
  * your-music    Liked songs, Playlists, Releases, as far as there is something in them
  * ```
  *
@@ -24,8 +25,9 @@ import io.github.felixclements.ownwave.ui.common.Format
 class CarDownloads(private val texts: CarTexts) {
     /** [seesYourMusic]: see [ControllerAccess]. */
     fun children(shelf: Shelf, node: String, seesYourMusic: Boolean): List<BrowseEntry> = when (node) {
-        MediaIds.ROOT -> listOfNotNull(folder(STATIONS, texts.stations), folder(CarTree.YOUR_MUSIC, texts.yourMusic).takeIf { seesYourMusic && yourMusic(shelf).isNotEmpty() })
+        MediaIds.ROOT -> listOfNotNull(folder(STATIONS, texts.stations), folder(CarTree.MADE_FOR_YOU, texts.madeForYou).takeIf { seesYourMusic && children(shelf, CarTree.MADE_FOR_YOU, true).isNotEmpty() }, folder(CarTree.YOUR_MUSIC, texts.yourMusic).takeIf { seesYourMusic && yourMusic(shelf).isNotEmpty() })
         CarTree.YOUR_MUSIC -> yourMusic(shelf)
+        CarTree.MADE_FOR_YOU -> shelf.entries { it.dailyType != null }
         CarTree.PLAYLISTS -> shelf.entries { it.source.type == Source.PERSONAL_PLAYLIST || it.source.type == Source.PLAYLIST }
         CarTree.RELEASES -> shelf.entries { it.source.type == Source.RELEASE }
         else -> shelf.entries { it.source.isStation }
@@ -42,6 +44,16 @@ class CarDownloads(private val texts: CarTexts) {
         val lists = if (seesYourMusic) found.playlists.mapNotNull { shelf.lists[it.id] } + found.releases.mapNotNull { shelf.lists[DownloadList.keyOf(Source.release(it.id, ""))] } else emptyList()
         return (stations + lists).mapNotNull { entry(shelf, it) }
     }
+
+    /** The daily stations that can play. */
+    fun daily(shelf: Shelf): List<DailyStation> = shelf.shown.mapNotNull { list ->
+        list.dailyType?.takeIf { shelf.songsHere(list).isNotEmpty() }?.let { DailyStation(list.source.id.orEmpty(), list.source.name, it, genre = null) }
+    }
+
+    /** What the user called exactly as they say, and that can play. */
+    fun named(shelf: Shelf, query: String, seesYourMusic: Boolean): PlayedFrom? = shelf.shown
+        .find { (it.source.isStation || seesYourMusic) && it.dailyType == null && DailyRequest.isNameOf(query, it.source.name) && shelf.songsHere(it).isNotEmpty() }
+        ?.let { PlayedFrom(it.source.type, it.source.id) }
 
     /** What to play for a voice request: the best match that can play, a station on a tie. */
     fun forVoice(shelf: Shelf, found: Found, seesYourMusic: Boolean): PlayedFrom? {

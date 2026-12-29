@@ -68,11 +68,14 @@ class PlayerHandle(
     /** Whether the whole of this list is being read, to shuffle it. */
     fun isShuffling(source: Source) = loadingRef.value.let { it != null && it.shuffle && source.samePage(it.list.source) }
 
-    /** The song whose station is on its way. */
+    /** The song or artist whose station is on its way. */
     val starting: String? get() = startingRef.value
 
     /** Plays the station of a song: that song, then songs that sound like it. */
     fun startStation(songId: String) = vm.startStation(songId)
+
+    /** Makes the station of an artist and plays it, also when the page is left meanwhile. */
+    fun startArtistStation(artistId: String) = vm.startArtistStation(artistId)
 
     fun toggle() = vm.togglePlay()
     fun next() = vm.next()

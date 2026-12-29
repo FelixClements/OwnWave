@@ -55,6 +55,7 @@ import io.github.felixclements.ownwave.MainActivity
 import io.github.felixclements.ownwave.R
 import io.github.felixclements.ownwave.api.apis.PlaybackApi.FeedbackListFeedback
 import io.github.felixclements.ownwave.api.models.CreditedArtist
+import io.github.felixclements.ownwave.api.models.HomeItem
 import io.github.felixclements.ownwave.api.models.Listen
 import io.github.felixclements.ownwave.api.models.QueueTrack
 import io.github.felixclements.ownwave.api.models.Station
@@ -68,6 +69,8 @@ import io.github.felixclements.ownwave.data.ResumePoint
 import io.github.felixclements.ownwave.data.SavedQueue
 import io.github.felixclements.ownwave.data.StationPreviews
 import io.github.felixclements.ownwave.data.bannedOrLiked
+import io.github.felixclements.ownwave.data.dailyOf
+import io.github.felixclements.ownwave.data.madeForYou
 import io.github.felixclements.ownwave.data.songPage
 import io.github.felixclements.ownwave.data.source
 import io.github.felixclements.ownwave.data.toSong
@@ -91,6 +94,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -122,7 +126,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   The others show the queue as it is then, but change none of this ([ControllerAccess]).
  * - What comes next, for a station, a list and the queued songs, is decided by [PlaybackQueue]. After a list
  *   songs can follow that sound like it, whoever started it ([SessionPlayer]).
- * - The app starts the station of a song with [Commands.START_STATION]. A song that plays then plays on.
+ * - The app starts the station of a song or an artist with [Commands.START_STATION]. The song, when it plays then, plays on.
  * - A downloaded song plays from its file ([DownloadsFirst]), without a request.
  * - While the server cannot be asked (`Reach`), what comes next and what a car shows are the downloads. A
  *   song that is not on the phone gives way to the next one that is ([PlaybackQueue.onAway]).
@@ -182,6 +186,7 @@ class PlaybackService : MediaLibraryService() {
             stationsByPlaylist = getString(R.string.auto_stations_by_playlist),
             unnamed = getString(R.string.downloads_unnamed),
             stations = getString(R.string.auto_stations),
+            madeForYou = getString(R.string.auto_made_for_you),
         )
     }
     private val carDownloads by lazy { CarDownloads(carTexts) }
@@ -190,6 +195,10 @@ class PlaybackService : MediaLibraryService() {
             carTexts,
             playlists = carList({ container.personalPlaylists.of(it).all.value }) { container.personalPlaylists.of(it).refresh() },
             releases = carList({ container.yourMusic.of(it).releases.now() }) { container.yourMusic.of(it).releases.refresh() },
+            daily = object : CarList<HomeItem> {
+                override fun now() = session?.let { container.home.of(it).daily() }
+                override suspend fun read() = session?.let { container.home.of(it).ready() } ?: false
+            },
             scope,
         )
     }
@@ -219,10 +228,10 @@ class PlaybackService : MediaLibraryService() {
         getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ownwave:similar").apply { setReferenceCounted(false) }
     }
 
-    /** The song whose station is being made. */
-    private var songStation: SongStation? = null
+    /** The song or artist whose station is being made. */
+    private var newStation: NewStation? = null
 
-    private class SongStation(val songId: String)
+    private class NewStation(val of: String)
 
     /** Names this play of the current song, see [playKey]. */
     private var currentPlay: String? = null
@@ -367,6 +376,10 @@ class PlaybackService : MediaLibraryService() {
                 coroutineScope {
                     tellCar(CarTree.PLAYLISTS, app.personalPlaylists.of(s).all.map { it?.map(CarTree::entry) })
                     tellCar(CarTree.RELEASES, app.yourMusic.of(s).releases.all.map { it?.map(CarTree::entry) })
+                    val daily = app.home.of(s).state.map { it.fresh }.distinctUntilChanged().map { it?.let(::dailyOf)?.map(CarTree::entry) }
+                    tellCar(CarTree.MADE_FOR_YOU, daily)
+                    // Its folder comes and goes with the first and the last of them.
+                    launch { daily.filterNotNull().collect { if (carTree.isRootOld()) listOf(MediaIds.ROOT, CarTree.YOUR_MUSIC).filter { it in browsed }.forEach(::browseChanged) } }
                 }
             }
         }
@@ -1136,7 +1149,7 @@ class PlaybackService : MediaLibraryService() {
                 Commands.BAN -> ban()
                 Commands.HIDE -> hide()
                 Commands.PLAY_LIST -> return playList(args.getInt(Commands.ARG_TOKEN))
-                Commands.START_STATION -> return startStation(args.getString(Commands.ARG_TRACK_ID).orEmpty())
+                Commands.START_STATION -> return startStation(args.getString(Commands.ARG_TRACK_ID), args.getString(Commands.ARG_ARTIST_ID))
                 in Commands.OWN_APP_ONLY -> return scope.future {
                     restored.join()
                     if (this@PlaybackService.session != null) fromPage(customCommand, args)
@@ -1176,17 +1189,18 @@ class PlaybackService : MediaLibraryService() {
             SessionResult(SessionError(SessionError.ERROR_UNKNOWN, problem))
         }
 
-        /** Pressed twice, or something else was started meanwhile: it is cancelled. */
-        private fun startStation(songId: String): ListenableFuture<SessionResult> {
-            if (songStation?.songId == songId) return Futures.immediateFuture(SessionResult(SessionError.INFO_CANCELLED))
-            val start = SongStation(songId).also { songStation = it }
+        /** Of a song, or of an artist. Pressed twice, or something else was started meanwhile: it is cancelled. */
+        private fun startStation(songId: String?, artistId: String?): ListenableFuture<SessionResult> {
+            val of = songId ?: artistId.orEmpty()
+            if (newStation?.of == of) return Futures.immediateFuture(SessionResult(SessionError.INFO_CANCELLED))
+            val start = NewStation(of).also { newStation = it }
             return scope.future {
                 try {
                     restored.join()
                     val s = this@PlaybackService.session ?: return@future SessionResult(SessionError.INFO_CANCELLED)
                     var name = ""
-                    val how = queue.startSongStation(songId) {
-                        val station = makeStation(s, songId).await().getOrThrow()
+                    val how = queue.startSongStation(songId.orEmpty()) {
+                        val station = makeStation(s, songId, artistId).await().getOrThrow()
                         name = station.name
                         station.id to station.song?.id
                     }
@@ -1201,18 +1215,22 @@ class PlaybackService : MediaLibraryService() {
                     )
                 } catch (e: IOException) {
                     // The server says why a song cannot have a station.
-                    val why = container.reach.current?.let { "${it.text} The station of a song needs your server." } ?: e.message.takeIf { (e as? ApiException)?.code in NO_STATION }
+                    val why = container.reach.current?.let { "${it.text} The station of ${if (songId != null) "a song" else "an artist"} needs your server." } ?: e.message.takeIf { (e as? ApiException)?.code in NO_STATION }
                     SessionResult(SessionError(SessionError.ERROR_UNKNOWN, why ?: "Could not start the station. Try again."))
                 } finally {
-                    if (songStation === start) songStation = null
+                    if (newStation === start) newStation = null
                 }
             }
         }
 
         /** In the app's scope: it is made all the same when something else is started, or the service ends. */
-        private fun makeStation(s: Session, songId: String): Deferred<Result<Station>> = container.appScope.async(Dispatchers.Main) {
-            container.stationRepository.createSongStation(s, songId).onSuccess { station ->
+        private fun makeStation(s: Session, songId: String?, artistId: String?): Deferred<Result<Station>> = container.appScope.async(Dispatchers.Main) {
+            val stations = container.stationRepository
+            val made = if (songId != null) stations.createSongStation(s, songId) else stations.createArtistStation(s, artistId.orEmpty())
+            made.onSuccess { station ->
                 if (this@PlaybackService.session != s) return@onSuccess
+                // Also when no page is open to hear of it.
+                container.home.of(s).stationSaved(station)
                 container.songStations.tryEmit(s to station)
                 lastSearch = null
                 browseTree.clear()
@@ -1242,6 +1260,15 @@ class PlaybackService : MediaLibraryService() {
             val query = request?.requestMetadata?.searchQuery
             if (query != null && query.isBlank()) continueList()?.let { return@future it }
             if (!query.isNullOrBlank() && container.reach.current != null) return@future playDownload(query, seesYourMusic(controller))
+            if (!query.isNullOrBlank()) {
+                val daily = try {
+                    dailyForVoice(query, seesYourMusic(controller))
+                } catch (e: IOException) {
+                    if (container.reach.current == null) throw e
+                    return@future playDownload(query, seesYourMusic(controller))
+                }
+                if (daily != null) return@future play(daily)
+            }
             request?.mediaId?.let(MediaIds::parseList)?.let { list ->
                 if (!seesYourMusic(controller)) throw SecurityException("${controller.packageName} has stations only")
                 return@future startList(list)
@@ -1282,13 +1309,55 @@ class PlaybackService : MediaLibraryService() {
 
         /** What a voice request finds without the server. */
         private suspend fun playDownload(query: String, seesYourMusic: Boolean): MediaSession.MediaItemsWithStartPosition {
-            val found = carDownloads.forVoice(container.downloads.loaded(), container.downloadSearch.find(query), seesYourMusic)
+            val shelf = container.downloads.loaded()
+            val request = DailyRequest.of(query)
+            val daily = request?.let { carDownloads.named(shelf, query, seesYourMusic) ?: it.choose(carDownloads.daily(shelf))?.let { mix -> PlayedFrom(Source.STATION, mix.id) } }
+            // Nothing else is "my daily mix".
+            val searches = request == null || request.genre.isNotEmpty()
+            val found = daily ?: if (searches) carDownloads.forVoice(shelf, container.downloadSearch.find(query), seesYourMusic) else null
             if (found == null) {
                 val problem = getString(R.string.auto_nothing_found, query)
                 queuedPlayer.problem(problem)
                 throw IOException(problem)
             }
-            return if (found.type == Source.STATION) startStationNow(found.id.orEmpty()) else startList(found)
+            return play(found)
+        }
+
+        private suspend fun play(found: PlayedFrom) = if (found.type == Source.STATION) startStationNow(found.id.orEmpty()) else startList(found)
+
+        /** The daily station that a voice request means, or what the user gave exactly that name. Null: it is about something else. */
+        private suspend fun dailyForVoice(query: String, seesYourMusic: Boolean): PlayedFrom? {
+            val request = DailyRequest.of(query) ?: return null
+            val s = session ?: throw IOException("Not signed in")
+            named(s, query, seesYourMusic)?.let { return it }
+            val home = container.home.of(s)
+            if (!home.ready() && home.daily() == null) {
+                // Without the server the downloads are looked through.
+                val problem = getString(R.string.auto_load_failed)
+                if (container.reach.verdict() == null) queuedPlayer.problem(problem)
+                throw IOException(problem)
+            }
+            val daily = home.daily().orEmpty().map { DailyStation(it.id.orEmpty(), it.title, it.madeForYou?.type.orEmpty(), it.genre?.name) }
+            request.choose(daily)?.let { return PlayedFrom(Source.STATION, it.id) }
+            // There can be a station of the genre.
+            if (request.genre.isNotEmpty()) return null
+            val problem = getString(if (request.rediscover) R.string.auto_no_rediscover else R.string.auto_no_daily_mix)
+            queuedPlayer.problem(problem)
+            throw IOException(problem)
+        }
+
+        /** A station, a playlist or a saved release that the user can call by just this name. */
+        private suspend fun named(s: Session, query: String, seesYourMusic: Boolean): PlayedFrom? = coroutineScope {
+            suspend fun <T> soon(read: suspend () -> T): T? = withTimeoutOrNull(NAMES_MS) { read() }
+            val stations = async { soon { container.stationRepository.stations(s).getOrNull() } }
+            val playlists = container.personalPlaylists.of(s)
+            val releases = container.yourMusic.of(s).releases
+            if (seesYourMusic) listOf(async { if (playlists.all.value == null) soon { playlists.refresh().join() } }, async { if (releases.now() == null) soon { releases.refresh().join() } }).awaitAll()
+            fun String.isIt() = DailyRequest.isNameOf(query, this)
+            stations.await()?.find { it.madeForYou == null && it.name.isIt() }?.let { return@coroutineScope PlayedFrom(Source.STATION, it.id) }
+            if (!seesYourMusic) return@coroutineScope null
+            playlists.all.value?.find { it.songCount > 0 && it.name.isIt() }?.let { PlayedFrom(Source.PERSONAL_PLAYLIST, it.id) }
+                ?: releases.now()?.find { it.title.isIt() }?.let { PlayedFrom(Source.RELEASE, it.id) }
         }
 
         /** Plays a list that a car shows from its first song, as its page in the app does. */
@@ -1377,6 +1446,7 @@ class PlaybackService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<MediaItem>> {
+            carTree.limit(browser, params?.extras?.getInt(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT))
             val extras = Bundle().apply {
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
@@ -1497,7 +1567,7 @@ class PlaybackService : MediaLibraryService() {
         if (container.reach.current != null) return here()
         lastSearch?.let { (q, entries) -> if (q == query) return Result.success(entries) }
         val found = container.stationRepository.searchStations(s, query)
-            .map(BrowseTree::searchEntries)
+            .map { carTree.ofToday(BrowseTree.searchEntries(it)) }
             .onSuccess { if (session == s) lastSearch = query to it }
         return if (found.isUnanswered()) here() else found
     }
@@ -1585,6 +1655,9 @@ class PlaybackService : MediaLibraryService() {
         const val PRELOAD_CHECK_MS = 100L
         const val MIN_REPEAT_S = 0.5
         const val TAG = "PlaybackService"
+
+        /** A voice request waits so long for the names of what the user has. */
+        const val NAMES_MS = 3_000L
 
         /** A little longer than the queue waits for similar songs. */
         const val WAIT_LOCK_MS = 12_000L

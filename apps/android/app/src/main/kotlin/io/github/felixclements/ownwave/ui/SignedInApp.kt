@@ -85,11 +85,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.felixclements.ownwave.R
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.container
+import io.github.felixclements.ownwave.data.HomeFeed
 import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.reach.Why
@@ -171,7 +173,12 @@ private fun ReportScrolled(isPast: () -> Boolean) {
 fun SignedInApp(session: Session) {
     val context = LocalContext.current
     val app = context.container
-    val appData = remember(session) { AppData(session, app.apiFactory.forServer(session.server), app.stationRepository, { app.downloads.touch(session.owner, Source.station(it)) }, app.reach::hurry) }
+    val home = remember(session) { app.home.of(session) }
+    val appData = remember(session) { AppData(session, app.apiFactory.forServer(session.server), app.stationRepository, { app.downloads.touch(session.owner, Source.station(it)) }, app.reach::hurry, home) }
+    LifecycleStartEffect(home) {
+        home.front(true)
+        onStopOrDispose { home.front(false) }
+    }
     val why = app.reach.why.collectAsStateWithLifecycle()
     val signIn = rememberSignInAgain(session)
     val allowNetwork = rememberLocalNetworkAccess(why.value == Why.NOT_ALLOWED, onAllowed = app.reach::hurry)
@@ -246,7 +253,7 @@ fun SignedInApp(session: Session) {
                 val route = nav.current
                 // A new page starts unscrolled.
                 LaunchedEffect(route) { scrolled.value = false }
-                pageStates.SaveableStateProvider(nav.keys.last()) { Page(route, session) }
+                pageStates.SaveableStateProvider(nav.keys.last()) { Page(route, session, home) }
                 TopBar(session, scrolled.value)
             }
             Column(Modifier.onSizeChanged { barsHeight = it.height }) {
@@ -274,14 +281,14 @@ fun SignedInApp(session: Session) {
 }
 
 @Composable
-private fun Page(route: Route, session: Session) {
+private fun Page(route: Route, session: Session, feed: HomeFeed) {
     when (route) {
-        Route.Home -> HomeScreen(session)
+        Route.Home -> HomeScreen(session, feed)
         Route.Search -> SearchScreen()
         Route.Library -> LibraryScreen(openTab(route))
         Route.Playlists -> PlaylistsScreen(session)
         Route.Admin -> when {
-            !session.isAdmin -> HomeScreen(session)
+            !session.isAdmin -> HomeScreen(session, feed)
             // What the admin typed stays when the server goes while this is open.
             showsDownloads(hasContent = true) -> Column {
                 TopSpacer()
@@ -290,6 +297,7 @@ private fun Page(route: Route, session: Session) {
             else -> AdminScreen(session)
         }
         Route.Stations -> StationsScreen()
+        Route.GenreStations -> StationsScreen(genresOnly = true)
         Route.Settings -> SettingsScreen(session)
         Route.Downloads -> DownloadsScreen()
         is Route.Station -> StationScreen(route.id, session)

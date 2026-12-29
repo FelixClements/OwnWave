@@ -30,8 +30,15 @@ import java.util.UUID
 /** A station from a song with fewer songs repeats quickly. */
 private const val FEW_SONGS = 10
 
+/** Nobody can change, delete or enhance a daily station: it is another one tomorrow. */
+internal fun canChange(s: Station, isAdmin: Boolean) = s.madeForYou == null && (!s.shared || isAdmin)
+
+/** Its songs come in an order of their own, and not shuffled each time. */
+internal fun hasOrder(s: Station) = s.song != null || s.madeForYou != null
+
 /** What the page of a station calls it. */
 fun stationKind(s: Station): String = when {
+    s.madeForYou != null -> "Made for you"
     s.artist != null -> "Your artist station"
     s.song != null -> "Your song station"
     s.personalPlaylist != null -> "Your playlist station"

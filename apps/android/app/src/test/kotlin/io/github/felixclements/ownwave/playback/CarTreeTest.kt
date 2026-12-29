@@ -1,22 +1,25 @@
 package io.github.felixclements.ownwave.playback
 
 import io.github.felixclements.ownwave.api.models.BrowseItem
+import io.github.felixclements.ownwave.api.models.HomeItem
 import io.github.felixclements.ownwave.api.models.PersonalPlaylist
 import io.github.felixclements.ownwave.api.models.SavedRelease
 import io.github.felixclements.ownwave.artwork.ArtworkUris
+import io.github.felixclements.ownwave.data.FakeHome
+import java.io.IOException
+import java.time.OffsetDateTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.IOException
-import java.time.OffsetDateTime
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CarTreeTest {
@@ -43,6 +46,8 @@ class CarTreeTest {
 
     private val releases = Kept(listOf(release(1), release(2)))
     private val playlists = Kept(listOf(playlist(1), playlist(2)))
+    /** Nobody has daily stations, unless a test says so. */
+    private val daily = Kept(emptyList<HomeItem>())
     private var now = 0L
 
     private fun folder(id: String, title: String) = BrowseItem(id = id, title = title, browsable = true, playable = false)
@@ -65,7 +70,7 @@ class CarTreeTest {
         return if (online) Result.success(BrowseTree.entries(server[node] ?: throw AssertionError(node))) else Result.failure(IOException("offline"))
     }
 
-    private fun CoroutineScope.tree() = CarTree(CarTexts("Your music", "Liked songs", "Playlists", "Releases", "Stations by playlist"), playlists, releases, this) { now }
+    private fun CoroutineScope.tree() = CarTree(CarTexts("Your music", "Liked songs", "Playlists", "Releases", "Stations by playlist", madeForYou = "Made for you"), playlists, releases, daily, this) { now }
 
     private suspend fun CarTree.titles(node: String, page: Int = 0, size: Int = Int.MAX_VALUE, browser: Any = "car") =
         children(node, browser, page, size, ::fromServer).getOrThrow().map { it.title }
@@ -203,8 +208,126 @@ class CarTreeTest {
         assertEquals(listOf("Release 8"), tree.titles(CarTree.RELEASES, 1, 1))
     }
 
+    // --- Made for you ----------------------------------------------------------------------------
+
+    private val techno = FakeHome.mix(id(20), "Techno", listOf("Oxia", "Vela"))
+    private val rediscover = FakeHome.rediscover(id(21))
+
+    private suspend fun CarTree.ids(node: String, browser: Any = "car", size: Int = Int.MAX_VALUE) =
+        children(node, browser, 0, size, ::fromServer).getOrThrow().map { it.mediaId }
+
+    @Test fun `with daily stations the root has them as its fourth folder, and the genres are in your music`() = runTest {
+        daily.there = listOf(techno, rediscover)
+        val tree = backgroundScope.tree()
+        assertEquals(listOf("stations", "recent", "your-music", "made-for-you"), tree.ids("root"))
+        assertEquals(listOf("Stations", "Recently played", "Your music", "Made for you"), tree.titles("root"))
+        assertEquals(listOf("list:liked", "your-music:playlists", "your-music:releases", "genres", "playlists"), tree.ids("your-music"))
+        assertEquals(listOf("Techno"), tree.titles("genres"))
+    }
+
+    @Test fun `made for you has the daily stations in the order of the server, with the cover of today`() = runTest {
+        daily.there = listOf(rediscover, techno)
+        val entries = backgroundScope.tree().children("made-for-you", "car", 0, 100, ::fromServer).getOrThrow()
+        assertEquals(
+            listOf(
+                BrowseEntry("station:${id(21)}", "Rediscover", "Songs you liked and have not heard for a while", browsable = false, playable = true, "${ArtworkUris.station(id(21))}?v=2026-12-29"),
+                BrowseEntry("station:${id(20)}", "Techno daily mix", "Oxia, Vela", browsable = false, playable = true, "${ArtworkUris.station(id(20))}?v=2026-12-29"),
+            ),
+            entries,
+        )
+        assertEquals("the server has no such folder", emptyList<String>(), asked)
+    }
+
+    @Test fun `everything of the server can still be reached with every limit of a car`() = runTest {
+        for (limit in listOf(1, 2, 3, 4, 5, 10, null, 0)) for (mixes in listOf(emptyList(), listOf(techno))) {
+            daily.held = null
+            daily.there = mixes
+            val tree = backgroundScope.tree()
+            tree.limit("car", limit)
+            val root = tree.ids("root")
+            assertTrue("$limit: $root", root.size <= (limit?.takeIf { it > 0 } ?: 4))
+            val found = mutableListOf<String>()
+            suspend fun open(node: String): Unit = tree.children(node, "car", 0, Int.MAX_VALUE, ::fromServer).getOrThrow().forEach { found += it.mediaId; if (it.browsable) open(it.mediaId) }
+            open("root")
+            assertEquals("$limit", emptyList<String>(), server.values.flatten().map { it.id } - found.toSet())
+            assertEquals("$limit", mixes.isNotEmpty(), "made-for-you" in found)
+            val folders = found.filter { !it.startsWith("station:") }
+            assertEquals("no folder is there twice", folders.distinct(), folders)
+        }
+    }
+
+    @Test fun `a car with room has all folders in the root, and one with less keeps the stations first`() = runTest {
+        daily.there = listOf(techno)
+        val tree = backgroundScope.tree()
+        tree.limit("wide", 8)
+        tree.limit("narrow", 2)
+        tree.limit("three", 3)
+        assertEquals(listOf("stations", "recent", "your-music", "made-for-you", "genres"), tree.ids("root", "wide"))
+        assertEquals(listOf("list:liked", "your-music:playlists", "your-music:releases", "playlists"), tree.ids("your-music", "wide"))
+        assertEquals(listOf("stations", "your-music"), tree.ids("root", "narrow"))
+        assertEquals(listOf("list:liked", "your-music:playlists", "your-music:releases", "recent", "made-for-you", "genres", "playlists"), tree.ids("your-music", "narrow"))
+        assertEquals(listOf("stations", "recent", "your-music"), tree.ids("root", "three"))
+        tree.clear()
+        assertEquals("another user has the same car", listOf("stations", "your-music"), tree.ids("root", "narrow"))
+    }
+
+    /** A car that comes back opens the folder it had open. */
+    @Test fun `your music has the genres also when nobody asked for the root`() = runTest {
+        daily.there = listOf(techno)
+        daily.held = daily.there
+        val tree = backgroundScope.tree()
+        assertTrue("genres" in tree.ids("your-music"))
+        online = false
+        assertEquals("nothing but what is known", listOf("list:liked", "your-music:playlists", "your-music:releases", "playlists"), backgroundScope.tree().ids("your-music"))
+    }
+
+    @Test fun `the root does not wait long for the daily stations, and says when it is another one`() = runTest {
+        daily.there = listOf(techno)
+        daily.gate = CompletableDeferred()
+        val tree = backgroundScope.tree()
+        assertFalse(tree.isRootOld())
+        assertEquals(listOf("stations", "recent", "your-music", "genres"), tree.ids("root"))
+        assertEquals(CarTree.FIRST_READ_MS, currentTime)
+        assertFalse(tree.isRootOld())
+        daily.held = daily.there
+        assertTrue(tree.isRootOld())
+        assertEquals(listOf("stations", "recent", "your-music", "made-for-you"), tree.ids("root"))
+        assertFalse(tree.isRootOld())
+        daily.held = emptyList()
+        assertTrue(tree.isRootOld())
+        assertEquals("no empty folder", listOf("stations", "recent", "your-music", "genres"), tree.ids("root"))
+    }
+
+    @Test fun `when the daily stations cannot be read the rest is there, and the folder says so`() = runTest {
+        daily.online = false
+        val tree = backgroundScope.tree()
+        assertEquals(listOf("stations", "recent", "your-music", "genres"), tree.ids("root"))
+        assertTrue(tree.children("made-for-you", "car", 0, 10, ::fromServer).isFailure)
+        repeat(5) { tree.ids("root") }
+        assertEquals("a car asks for the root on every change of its screen", 2, daily.reads)
+    }
+
+    @Test fun `a daily station has the cover of today in the other folders too`() = runTest {
+        daily.held = listOf(FakeHome.mix(id(9), "Techno"))
+        val cover = backgroundScope.tree().children("stations", "car", 0, 10, ::fromServer).getOrThrow().single().artworkUri
+        assertEquals("${ArtworkUris.station(id(9))}?v=2026-12-29", cover)
+    }
+
+    /** What a car, a shortcut or a saved session has from version 0.2.0 or 0.3.0. */
+    @Test fun `ids from before still open and play what they did`() = runTest {
+        daily.there = listOf(techno)
+        val tree = backgroundScope.tree()
+        for (node in listOf("root", "stations", "recent", "genres", "playlists", "genre:techno", "playlist:${id(8)}", "your-music", "your-music:playlists", "your-music:releases")) {
+            assertTrue(node, tree.children(node, "car", 0, 10, ::fromServer).isSuccess)
+            assertTrue(node, BrowseTree.isNode(node) || CarTree.isYourMusic(node))
+        }
+        // A daily station has the id that it has in the folder with all stations.
+        assertEquals(id(20), MediaIds.parseStation(tree.ids("made-for-you").single()))
+        assertEquals(PlayedFrom(Source.RELEASE, id(1)), MediaIds.parseList(tree.ids("your-music:releases").first()))
+    }
+
     @Test fun `only nodes of the app are its own`() {
-        assertTrue(listOf("your-music", "your-music:playlists", "your-music:releases").all(CarTree::isYourMusic))
+        assertTrue(listOf("your-music", "your-music:playlists", "your-music:releases", "made-for-you").all(CarTree::isYourMusic))
         assertFalse(listOf("root", "stations", "playlists", "your-music:x", "your-music:releases:1", "list:liked", "").any(CarTree::isYourMusic))
     }
 }

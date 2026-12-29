@@ -111,6 +111,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -167,7 +168,7 @@ fun Art(url: String?, name: String, modifier: Modifier = Modifier, shape: Shape 
 private const val COVERS_MS = 2_000L
 
 @Composable
-private fun Cover(url: String) {
+internal fun Cover(url: String) {
     val why = LocalWhy.current.value
     var tries by remember(url) { mutableIntStateOf(0) }
     var isMissing by remember(url) { mutableStateOf(false) }
@@ -263,7 +264,7 @@ fun OwButton(
         } else if (icon != null) {
             Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
         }
-        Text(text, color = fg, fontSize = if (small) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text, color = fg, fontSize = if (small) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -782,9 +783,19 @@ fun MediaCard(
     shape: Shape = RoundedCornerShape(6.dp),
     /** For a screen reader, when the name does not tell what it is. */
     description: String? = null,
+    /** In place of [art]. */
+    artwork: (@Composable () -> Unit)? = null,
+    /** It cannot play now. */
+    isAway: Boolean = false,
+    /** A card that is as high as those beside it has room for so many lines below its name. */
+    minLines: Int = 1,
+    /** What the text below the name leads to, when that is not where the card does. */
+    onSubtitle: (() -> Unit)? = null,
     overlay: @Composable (androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
 ) {
+    // Large text needs more lines to say the same.
+    val isLarge = minLines > 1 && LocalDensity.current.fontScale >= LARGE_TEXT
     Column(
         modifier
             .fillMaxWidth()
@@ -795,7 +806,9 @@ fun MediaCard(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box {
-            Art(art, name, Modifier.fillMaxWidth().aspectSquare().shadow(8.dp, shape), shape)
+            Box(Modifier.alpha(if (isAway) 0.35f else 1f)) {
+                artwork?.invoke() ?: Art(art, name, Modifier.fillMaxWidth().aspectSquare().shadow(8.dp, shape), shape)
+            }
             overlay?.invoke(this)
         }
         Column {
@@ -803,15 +816,29 @@ fun MediaCard(
                 name,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
-                color = if (highlight) Ow.Accent else Ow.Ink,
-                maxLines = 1,
+                color = if (highlight) Ow.Accent else if (isAway) Ow.Muted else Ow.Ink,
+                maxLines = if (isLarge) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            subtitle?.let { Text(it, fontSize = 13.sp, color = Ow.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            subtitle?.let {
+                Text(
+                    it,
+                    fontSize = 13.sp,
+                    color = Ow.Muted,
+                    minLines = minLines,
+                    maxLines = if (isLarge) 4 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textDecoration = if (onSubtitle != null) TextDecoration.Underline else null,
+                    modifier = if (onSubtitle != null) Modifier.clickable(role = Role.Button, onClick = onSubtitle) else Modifier,
+                )
+            }
         }
         footer?.invoke()
     }
 }
+
+/** From this font size on, cards have more lines and pages fewer columns. */
+const val LARGE_TEXT = 1.3f
 
 fun Modifier.aspectSquare() = aspectRatio(1f)
 

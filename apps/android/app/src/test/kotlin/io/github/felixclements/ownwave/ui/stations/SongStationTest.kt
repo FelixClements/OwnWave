@@ -1,13 +1,17 @@
 package io.github.felixclements.ownwave.ui.stations
 
 import io.github.felixclements.ownwave.api.models.CreditedArtist
+import io.github.felixclements.ownwave.api.models.MadeForYou
 import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.api.models.StationSong
 import io.github.felixclements.ownwave.ui.common.stationLabel
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Test
+import java.time.LocalDate
 import java.time.OffsetDateTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 /** A station from a song, wherever a station shows (ADR 0013). */
 class SongStationTest {
@@ -30,6 +34,23 @@ class SongStationTest {
         assertEquals("Station", stationKind(station().copy(shared = true)))
         assertEquals("Genre station", stationKind(station().copy(kind = Station.Kind.GENRE)))
         assertEquals("Style station", stationKind(station().copy(kind = Station.Kind.GENRE, parentGenre = "house")))
+    }
+
+    @Test fun `a daily station is made for the user, and nobody can change it`() {
+        val daily = station().copy(madeForYou = MadeForYou("daily_mix", LocalDate.parse("2026-12-29")))
+        // A type that a later server adds is a daily station too.
+        for (s in listOf(daily, daily.copy(madeForYou = daily.madeForYou?.copy(type = "new_music")))) {
+            assertEquals("Made for you", stationLabel(s) { it })
+            assertEquals("Made for you", stationKind(s))
+            assertFalse(canChange(s, isAdmin = false))
+            assertFalse(canChange(s, isAdmin = true))
+            assertTrue(hasOrder(s))
+        }
+        assertTrue(canChange(station(), isAdmin = false))
+        assertFalse(canChange(station().copy(shared = true), isAdmin = false))
+        assertTrue(canChange(station().copy(shared = true), isAdmin = true))
+        assertFalse(hasOrder(station()))
+        assertTrue(hasOrder(station(song)))
     }
 
     @Test fun `says that it plays on without its song`() {

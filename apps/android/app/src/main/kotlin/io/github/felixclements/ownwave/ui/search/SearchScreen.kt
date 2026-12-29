@@ -267,7 +267,7 @@ fun SearchScreen(text: String = "") {
                     item(key = "offline") { Text(onlyDownloads, fontSize = 14.sp, color = Ow.Muted, modifier = Modifier.padding(horizontal = PagePad).padding(bottom = 16.dp)) }
                 }
                 fun playlistCards(playlists: List<PersonalPlaylistHit>) = cardGrid(playlists, key = { "playlist-${it.id}" }) { hit ->
-                    if (offline) downloaded(hit)?.let { PlayableCard(it, used) } else PlaylistCard(hit, used)
+                    if (offline) downloaded(hit)?.let { PlayableCard(it, used = used) } else PlaylistCard(hit, used)
                 }
                 when (val filter = input.filter) {
                     null -> if (ready && !fromStations.failed && !fromLibrary.failed && counts.values.all { it == 0 }) {

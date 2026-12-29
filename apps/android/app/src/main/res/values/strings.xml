@@ -158,6 +158,9 @@
     <!-- Android Auto -->
     <string name="auto_sign_in">Sign in to OwnWave on your phone</string>
     <string name="auto_your_music">Your music</string>
+    <string name="auto_made_for_you">Made for you</string>
+    <string name="auto_no_daily_mix">There is no daily mix for you yet. OwnWave makes them from what you play and like.</string>
+    <string name="auto_no_rediscover">There is no Rediscover for you today. OwnWave makes it from songs you liked and have not heard for a while.</string>
     <string name="auto_liked_songs">Liked songs</string>
     <string name="auto_playlists">Playlists</string>
     <string name="auto_releases">Releases</string>
@@ -174,6 +177,7 @@
     <string name="offline_signed_out">Your sign-in has ended. Your downloads play.</string>
     <string name="offline_turn_off">Turn off</string>
     <string name="offline_not_here">Not on this phone</string>
+    <string name="offline_to_try">Needs your server</string>
     <string name="offline_not_here_hint">What you downloaded still plays.</string>
     <string name="offline_song_away">This song is not on this phone. It plays again when your server can be reached.</string>
     <string name="offline_song_mark">Not on this phone</string>

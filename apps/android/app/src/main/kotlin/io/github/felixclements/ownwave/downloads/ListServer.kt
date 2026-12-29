@@ -112,12 +112,15 @@ class ListRequests(private val apis: ApiFactory) : ListServer {
         ask({ apis.ofSession(session).library.listTracks(MAX_PAGE, 0, song.title) }) { page -> page.tracks.find { it.id == song.id }?.releaseId }
 }
 
+/** Before the type of a daily station, at the end of its [StationNow.rules]. */
+internal const val DAILY = "daily:"
+
 private fun now(station: Station) = StationNow(
     station.id,
     station.name,
     station.trackCount,
-    // The playlist is only there for a station that has one: any other text for the others would read them all again.
-    with(station) { listOf(allPlaylists, if (allPlaylists) "" else playlistIds.sorted(), genres.sorted(), enhance, similarSongs, artist?.id, song?.id) + listOfNotNull(personalPlaylist?.id) }.joinToString(";"),
+    // The playlist and the kind of daily station are only there for a station that has one: any other text for the others would read them all again.
+    with(station) { listOf(allPlaylists, if (allPlaylists) "" else playlistIds.sorted(), genres.sorted(), enhance, similarSongs, artist?.id, song?.id) + listOfNotNull(personalPlaylist?.id, madeForYou?.let { DAILY + it.type }) }.joinToString(";"),
     station.updatedAt.toInstant().toEpochMilli(),
 )
 

@@ -49,6 +49,16 @@ val Shelf.allHere: List<Song> get() = songs.values.filter { it.file != null && !
 fun Shelf.songsOn(releaseId: String): List<Song> = allHere.filter { it.releaseId == releaseId }
 fun Shelf.songsBy(artistId: String): List<Song> = allHere.filter { song -> song.artists.any { it.id == artistId } }
 
+/** What can start without the server, by [DownloadList.keyOf]: lists with a song here, and the releases and artists of all songs that are. */
+fun Shelf.startable(): Set<String> {
+    val keys = shown.filter { songsHere(it).isNotEmpty() }.mapTo(HashSet()) { it.key }
+    for (song in allHere) {
+        song.releaseId?.let { keys += DownloadList.keyOf(Source.release(it, "")) }
+        song.artists.forEach { keys += DownloadList.keyOf(Source.artist(it.id, "")) }
+    }
+    return keys
+}
+
 /** What the user downloaded, the last first. */
 val Shelf.shown: List<DownloadList> get() = lists.values.filter { it.source != Downloads.InPlayer }.reversed()
 

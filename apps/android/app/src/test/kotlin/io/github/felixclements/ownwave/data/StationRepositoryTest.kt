@@ -68,6 +68,28 @@ class StationRepositoryTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test fun `a server without Home says so with a 404`() = runTest {
+        enqueue(404, "404 page not found")
+        assertEquals(404, (repo.home(session).exceptionOrNull() as ApiException).code)
+        assertEquals("/api/home", server.takeRequest().url.encodedPath)
+        assertEquals("it is asked once", 1, server.requestCount)
+    }
+
+    @Test fun `Home of an older server is made of its stations and what was played last`() = runTest {
+        enqueue(200, """{"stations":[$artistStation]}""")
+        enqueue(500, "{}")
+        val home = repo.olderHome(session).getOrThrow()
+        assertEquals("without what was played last there is still the rest", listOf("your_stations"), home.sections.map { it.type })
+        assertEquals(listOf("/api/stations", "/api/browse"), List(2) { server.takeRequest().url.encodedPath })
+
+        enqueue(200, """{"stations":[$artistStation]}""")
+        enqueue(200, """{"id":"recent","title":"Recently played","items":[{"id":"station:$station","title":"x","browsable":false,"playable":true,"station_id":"$station"}]}""")
+        assertEquals(listOf("jump_back_in", "your_stations"), repo.olderHome(session).getOrThrow().sections.map { it.type })
+
+        enqueue(500, "{}")
+        assertTrue(repo.olderHome(session).isFailure)
+    }
+
     @Test fun `search trims the query and parses hits`() = runTest {
         enqueue(
             200,

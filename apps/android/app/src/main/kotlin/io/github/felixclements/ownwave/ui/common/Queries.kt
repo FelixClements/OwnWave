@@ -7,6 +7,7 @@ import io.github.felixclements.ownwave.api.models.Playlist
 import io.github.felixclements.ownwave.api.models.ReleasePage
 import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.data.apiBody
+import io.github.felixclements.ownwave.data.startedFrom
 import io.github.felixclements.ownwave.ui.library.LocalYourMusic
 import java.util.UUID
 
@@ -45,17 +46,12 @@ fun rememberGenreNames(): (String) -> String {
     return { id -> names[id] ?: id.replace('_', ' ') }
 }
 
-/** "Techno, House", "All genres", "Artist station", "Song station" or "Playlist station". */
+/** "Techno, House", "All genres", "Made for you", "Artist station", "Song station" or "Playlist station". */
 @Composable
 fun rememberStationGenreLabel(): (Station) -> String {
     val name = rememberGenreNames()
     return { stationLabel(it, name) }
 }
 
-fun stationLabel(s: Station, genreName: (String) -> String): String = when {
-    s.artist != null -> "Artist station"
-    s.song != null -> "Song station"
-    s.personalPlaylist != null -> "Playlist station"
-    s.genres.isEmpty() -> "All genres"
-    else -> s.genres.joinToString(", ", transform = genreName)
-}
+fun stationLabel(s: Station, genreName: (String) -> String): String =
+    startedFrom(s) ?: if (s.genres.isEmpty()) "All genres" else s.genres.joinToString(", ", transform = genreName)

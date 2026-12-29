@@ -13,6 +13,7 @@ Detail for [Phase 5 of the redesign plan](PLAN.md#phase-5-android-app).
 | PR 3: Android Auto | ✅ Merged: [PR #89](https://github.com/FelixClements/OwnWave/pull/89). Build, 52 unit tests and lint pass. The smoke test `AutoBrowseSmokeTest` (platform `MediaBrowser`, the same path as Auto) passed against the real server: 4 tabs with the Auto hints, stations with readable covers, genres and playlists, search, and voice. Still to check: the DHU or a car (it was not installed), thumbs in Auto, and resume after the app was stopped. |
 | PR 4: signed release | ✅ Merged: [PR #90](https://github.com/FelixClements/OwnWave/pull/90). The release workflow, signing from secrets, the devices list in Settings (7 tests, 59 in all) and the install steps. A signed `assembleRelease` with R8 was built and checked locally with a throwaway key. Release keystore and secrets created 2026-12-04; the workflow is now `.github/workflows/release.yml` on tags `v*` and also tags the server images. First release: `v0.1.0`. |
 | Playing lists | ✅ Built ([issue #183](https://github.com/FelixClements/OwnWave/issues/183), [ADR 0010](../adr/0010-playback-queue.md#how-the-android-app-does-it)). See [Playing a list](#playing-a-list-issue-183). |
+| Home, "Made for you" in Auto, voice for daily mixes | ✅ Built ([issue #199](https://github.com/FelixClements/OwnWave/issues/199), [ADR 0015](../adr/0015-home.md#in-the-android-app)). See [Home](#home-issue-199). Still to check: the DHU or a car. |
 | Artist pages and artist stations | ✅ Built ([issue #167](https://github.com/FelixClements/OwnWave/issues/167), [ADR 0009](../adr/0009-artist-stations.md)). See [Artists](#artists-issue-167). |
 
 ### Picking this up later
@@ -22,7 +23,7 @@ Detail for [Phase 5 of the redesign plan](PLAN.md#phase-5-android-app).
 - **Without a server:** a small proxy between the emulator and a dev server, which refuses, hangs or answers 502, shows more than flight mode does, and counts requests. `adb shell cmd connectivity airplane-mode enable` is flight mode.
 - **The permission for the home network** needs an emulator with Android 17 (`system-images;android-37.0;google_apis;x86_64`). There `10.0.2.2` counts as an address in the home network, and nothing answers from it without the permission. `adb shell pm clear` and `pm revoke … android.permission.ACCESS_LOCAL_NETWORK` begin anew.
 - **Bars smoke test:** `BarsSmokeTest` checks the icons of the status bar and the navigation bar in both themes. It runs like the next one and needs no sign-in.
-- **Auto smoke test:** sign in on the emulator, then `./gradlew :app:installDebug :app:installDebugAndroidTest` and `adb shell am instrument -w io.github.felixclements.ownwave.test/androidx.test.runner.AndroidJUnitRunner`. Do not use `connectedDebugAndroidTest`: it uninstalls the app afterwards and so deletes the sign-in (this happened once, which left an unused device token on the server).
+- **Auto smoke test:** sign in on the emulator, then `./gradlew :app:installDebug :app:installDebugAndroidTest` and `adb shell am instrument -w io.github.felixclements.ownwave.test/androidx.test.runner.AndroidJUnitRunner`. Do not use `connectedDebugAndroidTest`: it uninstalls the app afterwards and so deletes the sign-in (this happened once, which left an unused device token on the server). Wait a minute between two runs: the server gives 60 songs a minute, and then answers 429.
 - **Versions:** they are pinned in `apps/android/gradle/libs.versions.toml`. Notes from the scaffold:
   - `kotlinx-coroutines` is 1.10.2 because 1.12.0 could not be resolved from Maven Central.
   - openapi-generator is 7.26.0 because 7.27.0 was too new.
@@ -120,7 +121,11 @@ apps/android/
   ✅   StreamResolver.kt      ownwave://track/<id> -> https URL with current quality
   ✅   Commands.kt            LIKE / BAN session commands, PLAY_LIST / BAN_CHANGED for the app itself
   ✅   BrowseTree.kt          /api/browse -> browse entries (Auto): node check, 60 s cache, paging, search picks
-  ✅   CarTree.kt             that tree with "Your music" in it, for car hosts and the app; pure Kotlin
+  ✅   CarTree.kt             that tree with "Your music" and "Made for you" in it, for car hosts and the app; pure Kotlin
+  ✅   DailyRequest.kt        "play my daily mix" and the like; pure Kotlin
+  ✅ data/HomeSections.kt    what of GET /api/home the app can show, and a Home for older servers; pure Kotlin
+  ✅ data/HomeFeed.kt        the Home of a session: when to ask, and what may move on the page; pure Kotlin
+  ✅ ui/home/                HomeScreen, and HomeCards (a card for each type of item)
   ✅ data/SongLists.kt       the pages of a list, for the screens and the player
   ✅ artwork/ArtworkUris.kt   content://…artwork/<kind>/<id> <-> api/<kind>/<id>/cover
   ✅ artwork/ArtworkProvider.kt  content:// proxy for covers (Auto, notification, phone UI)
@@ -199,9 +204,9 @@ The rules are in [ADR 0010](../adr/0010-playback-queue.md). How it was built:
 How it was built:
 
 - **Browse:** `onGetChildren` passes the node id to `/api/browse` unchanged. `BrowseTree` refuses unknown node ids locally, so they never reach the server as 404s (CrowdSec counts 404s). It caches each node for 60 s, because Auto asks again on every screen change, and failures are not cached. Folders are browsable, and stations are playable `station:<id>` items. Paging is done locally and cannot overflow when Auto asks for `Int.MAX_VALUE` items.
-- **Root hints:** folders show as lists and stations as a grid. `android.media.browse.SEARCH_SUPPORTED` turns on Auto's search button. The server root has 4 tabs (Stations, Recently played, Genres, Playlists), and Auto shows no more. Since #191 the app puts "Your music" there and the server's Playlists into it ([ADR 0012](../adr/0012-your-music.md#android-auto)).
+- **Root hints:** folders show as lists and stations as a grid. `android.media.browse.SEARCH_SUPPORTED` turns on Auto's search button. The server root has 4 tabs (Stations, Recently played, Genres, Playlists), and Auto shows no more. Since #191 the app puts "Your music" there and the server's Playlists into it ([ADR 0012](../adr/0012-your-music.md#android-auto)). Since #199 "Made for you" is there for who has daily stations, and Genres is in "Your music" then. `CarTree.limit` takes the number of folders that the car shows from the root hints ([ADR 0015](../adr/0015-home.md#android-auto)).
 - **Signed out:** browse and search return `ERROR_SESSION_AUTHENTICATION_EXPIRED` with "Sign in to OwnWave on your phone", which Auto shows.
-- **Voice:** a `searchQuery` in `onSetMediaItems` plays the first playable hit of `/api/search/stations`. An empty query ("play OwnWave") goes on with the list that played last, or else plays the last station, or the most recent one. The activity also has the `MEDIA_PLAY_FROM_SEARCH` filter (lint requires it) and sends the query to the service through a `MediaController`.
+- **Voice:** a `searchQuery` in `onSetMediaItems` plays the first playable hit of `/api/search/stations`. An empty query ("play OwnWave") goes on with the list that played last, or else plays the last station, or the most recent one. The activity also has the `MEDIA_PLAY_FROM_SEARCH` filter (lint requires it) and sends the query to the service through a `MediaController`. Requests for a daily station go through `DailyRequest` first ([ADR 0015](../adr/0015-home.md#voice)).
 - **Resume:** a `ResumePoint` (station or list, track and its metadata, position) is saved on every track change and pause, and every 10 s. `onPlaybackResumption` gives only that track at its position, so it starts at once. The queue reads the rest while it plays. When `isForPlayback` is false, nothing is fetched. A `MediaButtonReceiver` lets a Bluetooth play button start it. Sign-out clears the point.
 - **Without the server** (issue #204): `CarDownloads` answers from the downloads, in the same tree, and voice and search look through them. When `Reach` changes, the folders that were opened are announced with `notifyChildrenChanged`. Only browsers that subscribe the way of `MediaBrowserCompat` hear of that, as a car does: a plain platform `MediaBrowser` gets the children once.
 - **Artwork:** every cover, including track covers in the notification and the phone UI, is a `content://` URI from `ArtworkProvider`. The provider allows 4 fetches at a time, so a grid of covers does not burst the server. Only `stations`, `playlists`, `tracks`, `releases` and `personal-playlists` with plain ids are allowed, and the last only for the app itself and car hosts. It serves only `image/*` responses. A 204 or 404 gets a generated placeholder PNG. The session's bitmap loader reads `content://` through `DefaultDataSource`.
@@ -220,12 +225,22 @@ The original plan:
 ### Phone UI
 
 - **Login.** ✅
-- **Home:** Jump back in (`browse?node=recent`), Genre stations, Your stations. Each card shows the cover and the track count, and a tap plays it. ✅ Partly done in PR 1:
+- **Home:** Jump back in (`browse?node=recent`), Genre stations, Your stations. Each card shows the cover and the track count, and a tap plays it. Replaced in [issue #199](#home-issue-199). ✅ Partly done in PR 1:
   - Done: a grid with "Stations" (custom) and "Genre stations", covers from `/api/stations/{id}/cover`, song counts, pull-to-refresh, and sign out in the menu.
   - ✅ PR 2: "Jump back in" (up to 6 recent stations) and tap to play.
 - **Mini player and now playing:** cover, title and artist, like and ban, progress, the next items in the queue. ✅ PR 2 (the next 5 items).
 - **Settings:** quality on Wi-Fi and on mobile data, signed-in devices (`GET/DELETE /api/me/devices`, with the current one marked), sign out. ✅ PR 2: quality and sign out. ✅ PR 4: the devices list. This device comes first and is marked; the others can be signed out after a confirm. A 404 counts as already signed out.
 - The UI talks to the service through `MediaController`. It never holds its own player.
+
+### Home (issue #199)
+
+The rules are in [ADR 0015](../adr/0015-home.md#in-the-android-app). How it was built:
+
+- `HomeFeed` belongs to the session, like `AppData`, and holds two answers: the one that shows and the newest. While the user is at the page, a newer answer only changes the cards that are there (`inPlace`). The page, the car and voice read the same feed, so the car needs no request of its own for the daily stations.
+- `sectionsOf` leaves out the types and items that the app does not know. The generated models read `type` as text, so a new one never fails the whole answer.
+- `homeCard` makes what a card shows, plays and opens for each type of item. Playing goes through the same functions as the page of that thing.
+- `homeOf` makes a Home from `/api/stations` and `/api/browse?node=recent` for a server that has no `/api/home`.
+- The cover of a daily station has the day in its address (`?day=` on the page, `?v=` in `ArtworkUris`), so Coil, OkHttp and the car load it again each day.
 
 ### Artists (issue #167)
 
@@ -260,7 +275,8 @@ The original plan:
   - ✅ Downloads: `DownloadsTest` (a server, a phone, a disk and an Android that starts jobs, with a clock that is not real), `DownloadsFileTest`, `DownloadRequestsTest` (the requests, and the whole way to a file, against `MockWebServer`), and `FileOrStreamTest`.
   - ✅ Stations and lists to download: `StationOrderTest`, `DownloadedStationTest` and `DownloadedListTest` (refreshing, with a server that changes, fails and forgets), `ListRequestsTest` (against `MockWebServer`), `StationSongsTest` (with and without an answer), `DownloadSwitchesTest`, and `DownloadMarksTest`.
   - ✅ Without the server: `ReachTest` (a clock and a server that are not real), `ReachInterceptorTest` (against `MockWebServer`), `OfflineQueueTest` (the connection goes and comes during stations and lists), `CarDownloadsTest`, `TextSearchTest`, `DownloadSearchTest`, `ShowsDownloadsTest`, and the ended session in `SessionStoreTest` and `AccountRepositoryTest`.
-- **Smoke test (manual):** `AutoBrowseSmokeTest`, 8 tests against a signed-in device (see "Picking this up later"). It is not run in CI.
+  - ✅ Home: `HomeSectionsTest` (unknown types, a new user, an older server), `HomeFeedTest` (when it asks and what moves, with a clock that is not real), `HomeColumnsTest`, `DailyRequestTest`, and the folder "Made for you" in `CarTreeTest` and `CarDownloadsTest`.
+- **Smoke test (manual):** `AutoBrowseSmokeTest`, 12 tests against a signed-in device (see "Picking this up later"). It is not run in CI.
 - **Manual:** emulator or phone through the T3 device panel. Android Auto through the Desktop Head Unit (DHU, in the SDK extras) with "unknown sources" turned on in Auto's developer settings.
 - `openapi_test.go` already keeps the spec complete. The Android build checks that the spec still generates and compiles against the app.
 

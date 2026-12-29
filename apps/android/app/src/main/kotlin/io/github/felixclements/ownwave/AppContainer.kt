@@ -15,6 +15,7 @@ import io.github.felixclements.ownwave.auth.SessionStore
 import io.github.felixclements.ownwave.auth.TokenCipher
 import io.github.felixclements.ownwave.data.Answer
 import io.github.felixclements.ownwave.data.ApiFactory
+import io.github.felixclements.ownwave.data.HomeFeed
 import io.github.felixclements.ownwave.data.Net
 import io.github.felixclements.ownwave.data.PlaybackRepository
 import io.github.felixclements.ownwave.data.RecentSearches
@@ -147,6 +148,13 @@ class AppContainer(context: Context) {
     val stationRepository = StationRepository(apis)
     val playbackRepository = PlaybackRepository(apis)
 
+    private val homeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** What Home shows, and the daily stations for Android Auto and voice. */
+    val home = OfUser(sessionStore.state, homeScope, { session, scope ->
+        HomeFeed(scope, canAsk = { reach.current == null }, { stationRepository.home(session) }, { stationRepository.olderHome(session) })
+    }, HomeFeed::end)
+
     /** The likes, bans and hides that the server took or refused, for what shows them. */
     val answered = MutableSharedFlow<Answered>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -168,6 +176,10 @@ class AppContainer(context: Context) {
         // The server refused it: the song is as it was before.
         if (switch?.what == Report.What.BAN && !it.accepted) downloads.setBanned(it.owner, switch.trackId, !switch.on)
         if (it.report is Report.Switch) answered.tryEmit(it)
+        // Home goes by what the user played, likes and banned.
+        if (it.accepted && (it.report is Report.Play || switch?.what == Report.What.LIKE || switch?.what == Report.What.BAN)) {
+            homeScope.launch { sessionStore.current?.takeIf { s -> s.owner == it.owner }?.let { s -> home.of(s).changed() } }
+        }
     }
 
     init {
@@ -239,7 +251,7 @@ class AppContainer(context: Context) {
         YourMusic(apis.forServer(session.server).yourMusicRequests(), scope) { personalPlaylists.of(session).say(it) }
     }, YourMusic::end)
 
-    /** The stations that the player had made from a song, with whose they are, for the pages that show stations. */
+    /** The stations that the player had made from a song or an artist, with whose they are, for the pages that show stations. */
     val songStations = MutableSharedFlow<Pair<Session, Station>>(extraBufferCapacity = 8)
 
     /** Set by the player: its last report has to go out while the token still works. */
