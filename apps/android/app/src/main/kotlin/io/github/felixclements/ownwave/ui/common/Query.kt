@@ -17,10 +17,12 @@ import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.data.ApiException
 import io.github.felixclements.ownwave.data.ApiFactory
+import io.github.felixclements.ownwave.data.HomeFeed
 import io.github.felixclements.ownwave.data.StationRepository
 import io.github.felixclements.ownwave.reach.NotAsked
 import io.github.felixclements.ownwave.ui.offline.LocalWhy
 import java.net.URLEncoder
+import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +41,7 @@ class AppData(
     private val stationChanged: (id: String) -> Unit = {},
     /** Tries at once whether the server is back. */
     val hurry: () -> Unit = {},
+    private val home: HomeFeed? = null,
 ) {
     internal val version = MutableStateFlow(0)
     internal val cache = ConcurrentHashMap<String, Any>()
@@ -49,6 +52,7 @@ class AppData(
     @Suppress("UNCHECKED_CAST")
     fun stationSaved(s: Station) {
         stationChanged(s.id)
+        home?.stationSaved(s)
         cache["station:${s.id}"] = s
         cache.computeIfPresent("stations") { _, v ->
             val list = v as List<Station>
@@ -61,6 +65,7 @@ class AppData(
     @Suppress("UNCHECKED_CAST")
     fun stationDeleted(id: String) {
         stationChanged(id)
+        home?.stationDeleted(id)
         cache.remove("station:$id")
         cache.remove("queue:$id")
         cache.computeIfPresent("stations") { _, list -> (list as List<Station>).filter { it.id != id } }
@@ -69,13 +74,17 @@ class AppData(
 
     /** The user has the playlists with these [ids]: a station of another one was deleted with it. */
     fun playlistsAre(ids: Set<String>) {
+        home?.playlistsAre(ids)
         val stations = cache.values.flatMap { (it as? List<*> ?: listOf(it)).filterIsInstance<Station>() }
         stations.filter { station -> station.personalPlaylist?.let { it.id !in ids } == true }.forEach { stationDeleted(it.id) }
     }
 
     private fun url(path: String) = session.server.newBuilder().addPathSegments(path).build().toString()
 
-    fun stationCover(id: String) = url("api/stations/$id/cover")
+    fun stationCover(station: Station) = stationCover(station.id, station.madeForYou?.date)
+
+    /** A daily station has another cover every [day], and Coil keeps one by its address. */
+    fun stationCover(id: String, day: LocalDate? = home?.dayOf(id)) = url("api/stations/$id/cover") + day?.let { "?day=$it" }.orEmpty()
     fun trackCover(id: String) = url("api/tracks/$id/cover")
 
     /** With the [version] in the address, a change of the playlist gives it another cover. */

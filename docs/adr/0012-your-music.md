@@ -385,6 +385,8 @@ Playlists                         Liked songs   (plays)
   cover of a personal playlist is for these two only as well, and has the version in its
   address.
 - **Voice search finds stations only** ([ADR 0011](0011-search-results.md)).
+- **Since issue #199 "Made for you" is at the top for who has daily stations**, and Genres
+  is in "Your music" then ([ADR 0015](0015-home.md#android-auto)).
 
 ## Considered options
 

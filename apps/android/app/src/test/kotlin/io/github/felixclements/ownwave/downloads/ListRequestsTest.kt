@@ -71,6 +71,18 @@ class ListRequestsTest {
         assertNotEquals(one.rules, stationNow(station(genres = """"house"""")).rules)
     }
 
+    @Test fun `a daily station says what it is, and the others have the rules they had`() = runBlocking {
+        val mix = stationNow(station().replace("}", ""","made_for_you":{"type":"daily_mix","date":"2026-12-29"}}"""))
+        val next = stationNow(station(updated = "2026-12-28T02:00:00Z").replace("}", ""","made_for_you":{"type":"daily_mix","date":"2026-12-30"}}"""))
+        fun list(now: StationNow, source: Source = Source.station(id)) = DownloadList(source, listOf("a"), mark = now.mark)
+        assertEquals("daily_mix", list(mix).dailyType)
+        assertNull(list(stationNow(station())).dailyType)
+        assertNull("a download of version 0.3.0", DownloadList(Source.station(id), listOf("a")).dailyType)
+        assertNull(list(mix, Source.release(id, "R")).dailyType)
+        assertEquals("the same station the next day", mix.rules, next.rules)
+        assertNotEquals("with other songs", mix.mark, next.mark)
+    }
+
     @Test fun `the station of a playlist is found by the playlist, and the others have the rules they had`() = runBlocking {
         val plain = stationNow(station())
         // Of a download from an earlier version of the app: another text would read all stations again.

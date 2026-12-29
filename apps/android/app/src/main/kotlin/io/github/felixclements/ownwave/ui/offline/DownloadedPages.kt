@@ -32,6 +32,7 @@ import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.downloads.DownloadList
 import io.github.felixclements.ownwave.downloads.DownloadsState
 import io.github.felixclements.ownwave.downloads.ListStatus
+import io.github.felixclements.ownwave.downloads.dailyType
 import io.github.felixclements.ownwave.downloads.known
 import io.github.felixclements.ownwave.downloads.shown
 import io.github.felixclements.ownwave.downloads.songsOf
@@ -101,7 +102,7 @@ private fun songsHere(status: ListStatus): String {
 }
 
 @Composable
-internal fun DownloadedCard(here: OnPhone, used: () -> Unit = {}) = PlayableCard(downloadedCard(here), used)
+internal fun DownloadedCard(here: OnPhone, used: () -> Unit = {}) = PlayableCard(downloadedCard(here), used = used)
 
 @Composable
 internal fun downloadedCard(here: OnPhone): CardContent {
@@ -109,13 +110,13 @@ internal fun downloadedCard(here: OnPhone): CardContent {
     val downloads = LocalContext.current.container.downloads
     val source = here.list.source
     val name = here.list.name()
-    val kind = kindOf(source)?.let { stringResource(it) }.orEmpty()
+    val kind = kindOf(here.list)?.let { stringResource(it) }.orEmpty()
     val active = playsOn(source.played(), player.state)
     return CardContent(
         name = name,
         kind = kind,
         about = listOfNotNull(kind.takeIf { it.isNotEmpty() && source.type in KINDS }, songsHere(here.status)).joinToString(" · "),
-        art = LocalAppData.current.coverOf(source).orEmpty(),
+        art = LocalAppData.current.coverOf(here.list),
         shape = RoundedCornerShape(6.dp),
         route = source.route() ?: Route.Downloads,
         active = active,
@@ -150,7 +151,9 @@ internal fun DownloadedHome(state: LazyListState) {
             lists == null -> item(key = "spin") { Spinner() }
             lists.isEmpty() -> item(key = "empty") { NothingHere() }
             else -> {
-                val (stations, others) = lists.partition { it.list.source.isStation }
+                val (daily, lasting) = lists.partition { it.list.dailyType != null }
+                val (stations, others) = lasting.partition { it.list.source.isStation }
+                section("daily", R.string.auto_made_for_you, daily)
                 section("stations", R.string.offline_stations, stations)
                 section("lists", R.string.offline_lists, others)
             }
@@ -167,16 +170,16 @@ private fun LazyListScope.section(key: String, title: Int, lists: List<OnPhone>)
 }
 
 /** Songs that are on the phone, or of a list that is, as a page shows them. */
-private data class SongsHere(val name: String, val songs: List<Song>, val status: ListStatus, val isDownload: Boolean)
+private data class SongsHere(val name: String, val songs: List<Song>, val status: ListStatus, val list: DownloadList? = null)
 
 /** The songs as they are now. Without the list itself, those of a release or an artist that came with other lists. */
 private fun DownloadsState.songsOf(source: Source): SongsHere? {
     val list = shelf.lists[DownloadList.keyOf(source)]
-    if (list != null) return SongsHere(list.source.name, shelf.songsOf(list), shelf.statusOf(list), isDownload = true)
+    if (list != null) return SongsHere(list.source.name, shelf.songsOf(list), shelf.statusOf(list), list)
     val songs = shelf.known(source) ?: return null
     val first = songs.first()
     val name = if (source.type == Source.ARTIST) first.artists.first { it.id == source.id }.name else first.album.orEmpty()
-    return SongsHere(name, songs, ListStatus(songs.size, songs.size), isDownload = false)
+    return SongsHere(name, songs, ListStatus(songs.size, songs.size))
 }
 
 /**
@@ -199,13 +202,13 @@ internal fun DownloadedPage(source: Source, state: LazyListState, retry: () -> U
     val named = source.copy(name = songs.name.ifEmpty { stringResource(R.string.downloads_unnamed) })
     val list = remember(songs) { SongList.whole(named.played(), songs.songs) }
     val rows = rememberSongRows(list)
-    val cover = app.coverOf(source)
+    val cover = songs.list?.let(app::coverOf) ?: app.coverOf(source)
     LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
         item(key = "hero") {
             HeroHeader(
                 color = rememberArtColor(cover, named.name),
                 art = { Art(cover, named.name, Modifier.fillMaxWidth().aspectSquare()) },
-                kind = stringResource(kindOf(source) ?: R.string.offline_artist),
+                kind = stringResource(songs.list?.let(::kindOf) ?: kindOf(source) ?: R.string.offline_artist),
                 title = named.name,
                 titleSize = if (named.name.length > LONG_TITLE) 24.sp else 36.sp,
                 meta = { Text(songsHere(songs.status), fontSize = 14.sp, textAlign = TextAlign.Center) },
@@ -223,7 +226,7 @@ internal fun DownloadedPage(source: Source, state: LazyListState, retry: () -> U
         item(key = "head") {
             Column(Modifier.padding(horizontal = PagePad)) {
                 if (source.type == Source.PERSONAL_PLAYLIST) PlaylistStationButton(source.id.orEmpty(), named.name, station = null, rememberMutation())
-                if (songs.isDownload) DownloadSwitch(named, Modifier.padding(vertical = 8.dp))
+                if (songs.list != null) DownloadSwitch(named, Modifier.padding(vertical = 8.dp))
             }
         }
         songRows(songs.songs, if (source.isStation) null else rows, named)

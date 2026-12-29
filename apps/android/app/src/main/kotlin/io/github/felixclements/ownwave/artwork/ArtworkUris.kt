@@ -1,6 +1,7 @@
 package io.github.felixclements.ownwave.artwork
 
 import io.github.felixclements.ownwave.playback.ControllerAccess
+import java.time.LocalDate
 
 /**
  * Cover URIs that Android Auto (and the notification) can load without the Bearer token.
@@ -18,7 +19,8 @@ object ArtworkUris {
     private val VERSION = Regex("[A-Za-z0-9._-]{1,64}")
     private val SERVER_PATH = Regex("/?api/([a-z]+)/([^/]+)/cover")
 
-    fun station(id: String): String? = of("stations", id)
+    /** The cover of a daily station is another one every [day]. */
+    fun station(id: String, day: LocalDate? = null): String? = of("stations", id)?.let { uri -> day?.let { "$uri?v=$it" } ?: uri }
 
     fun track(id: String): String? = of("tracks", id)
 

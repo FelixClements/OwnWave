@@ -115,6 +115,10 @@ fun Chosen.over(queue: List<Song>, stationId: String): List<Song> {
 /** The rules of a station come first, so that [rulesOf] finds them again. */
 val StationNow.mark get() = "$rules|$changedAt|$pool"
 private fun rulesOf(mark: String) = mark.substringBefore('|')
+
+/** What a daily station is ([Daily][io.github.felixclements.ownwave.data.Daily]), and null for every other list. */
+val DownloadList.dailyType: String? get() = rulesOf(mark).substringAfterLast(';').takeIf { source.isStation && it.startsWith(DAILY) }?.removePrefix(DAILY)
+
 internal val DownloadList.changedAt get() = mark.substringAfter('|').substringBefore('|').toLongOrNull() ?: 0
 
 /** The downloaded station of a personal playlist, whose id its rules end with. */

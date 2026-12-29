@@ -442,7 +442,8 @@ A3. **"Only downloads" is a switch of this phone**, in Settings and on the page 
     out. A song that streams when it is switched on ends with what was loaded of it.
 
 A4. **A page shows the downloads when it has nothing of its own.** Pages are not stored.
-    - A page that is open keeps what it shows. One that opens shows what is on the
+    - A page that is open keeps what it shows. Cards on Home that cannot play say so
+      ([ADR 0015](0015-home.md#in-the-android-app)). One that opens shows what is on the
       phone: Home the stations and then the lists, the Library, Playlists, a station, a
       list, and of an artist or a release the songs that are here. Search looks through the
       downloads. The Admin pages and the genres need the server, and say so.
@@ -486,7 +487,7 @@ A7. **Search finds in the downloads what the server would find among them**, in 
     lists are found by name. The page says that only the downloads were searched.
 
 A8. **A car shows the downloads in the tree that it knows** (`CarDownloads`): stations
-    first, then "Your music". Songs that are not here are left out, and so is a list with
+    first, then "Made for you" with the daily ones, then "Your music". Songs that are not here are left out, and so is a list with
     none here. When the server goes away or comes back, the folders that were opened
     are announced as changed. A voice request searches the downloads.
 

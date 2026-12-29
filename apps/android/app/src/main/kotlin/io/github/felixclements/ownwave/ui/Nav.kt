@@ -19,6 +19,9 @@ sealed interface Route {
     data object Playlists : Route
     data object Admin : Route
     data object Stations : Route
+
+    /** All stations, with those of the genres chosen. */
+    data object GenreStations : Route
     data object Settings : Route
     data object Downloads : Route
     data class Station(val id: String) : Route
@@ -42,6 +45,7 @@ sealed interface Route {
         Playlists -> "playlists"
         Admin -> "admin"
         Stations -> "stations"
+        GenreStations -> "stations/genre"
         Settings -> "settings"
         Downloads -> "downloads"
         is Station -> "station/$id"
@@ -71,6 +75,7 @@ sealed interface Route {
             s == "playlists" -> Playlists
             s == "admin" -> Admin
             s == "stations" -> Stations
+            s == "stations/genre" -> GenreStations
             s == "settings" -> Settings
             s == "downloads" -> Downloads
             else -> Home

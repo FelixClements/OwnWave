@@ -125,9 +125,9 @@ private fun Filter.matches(s: Station) = when (this) {
 
 /** apps/web/src/pages/Stations.tsx */
 @Composable
-fun StationsScreen() {
+fun StationsScreen(genresOnly: Boolean = false) {
     val stations = rememberStations()
-    var filter by rememberSaveable { mutableStateOf(Filter.All) }
+    var filter by rememberSaveable { mutableStateOf(if (genresOnly) Filter.Genre else Filter.All) }
     var creating by rememberSaveable { mutableStateOf(false) }
     val all = stations.data.orEmpty()
     val list = all.filter(filter::matches)
@@ -265,7 +265,7 @@ fun StationScreen(id: String, session: Session) {
     DisposableEffect(id) { onDispose { StationPreviews.remove(session.server, id) } }
     val playlists = rememberPlaylists().data.orEmpty()
     val genreLabel = rememberStationGenreLabel()
-    val color = rememberArtColor(app.stationCover(id), station.data?.name ?: id)
+    val color = rememberArtColor(station.data?.let(app::stationCover) ?: app.stationCover(id), station.data?.name ?: id)
     val save = rememberMutation()
     val del = rememberMutation()
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -290,7 +290,9 @@ fun StationScreen(id: String, session: Session) {
     val genreStation = s.kind == Station.Kind.GENRE
     /** It plays one thing, and similar songs if the user wants them. */
     val ofOne = s.artist != null || s.personalPlaylist != null
-    val canChange = !s.shared || session.isAdmin
+    val isDaily = s.madeForYou != null
+    val canChange = canChange(s, session.isAdmin)
+    val hasOrder = hasOrder(s)
     val names = if (s.allPlaylists) emptyList() else s.playlistIds.mapNotNull { pid -> playlists.find { it.id == pid } }
     // Each with what it plays from: the user can have queued songs from elsewhere.
     val from = Source.station(s.id).copy(name = s.name)
@@ -311,13 +313,13 @@ fun StationScreen(id: String, session: Session) {
         item(key = "hero") {
             HeroHeader(
                 color = color,
-                art = { Art(app.stationCover(s.id), s.name, Modifier.fillMaxWidth().aspectSquare()) },
+                art = { Art(app.stationCover(s), s.name, Modifier.fillMaxWidth().aspectSquare()) },
                 kind = stationKind(s),
                 title = s.name,
                 meta = {
                     val text = buildAnnotatedString {
                         if (!ofOne && s.song == null) {
-                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(genreLabel(s)) }
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(if (isDaily) "New every day" else genreLabel(s)) }
                             append("  •  ")
                         }
                         append(Format.plural(s.trackCount, "track"))
@@ -368,7 +370,7 @@ fun StationScreen(id: String, session: Session) {
                         onClick = { player.playOrToggle(s.id, s.name) },
                     )
                     // A song station starts with its song, and then those most like it.
-                    if (!active && s.song == null) OwIconButton(Icons.Default.Refresh, "Shuffle the preview", preview.refresh)
+                    if (!active && !hasOrder) OwIconButton(Icons.Default.Refresh, "Shuffle the preview", preview.refresh)
                     if (canChange && ofOne) {
                         val similar = s.similarSongs == true
                         OwButton(
@@ -405,7 +407,7 @@ fun StationScreen(id: String, session: Session) {
                 DownloadSwitch(from, Modifier.padding(vertical = 8.dp))
                 Text(
                     buildAnnotatedString {
-                        append(if (active) "Now playing and up next" else "Coming up when you press play" + if (s.song == null) " (shuffled each time)" else "")
+                        append(if (active) "Now playing and up next" else "Coming up when you press play" + if (hasOrder) "" else " (shuffled each time)")
                         if (shown in 1 until s.trackCount) {
                             withStyle(SpanStyle(fontWeight = FontWeight.Normal)) { append(" · showing $shown of ${Format.plural(s.trackCount, "track")}") }
                         }

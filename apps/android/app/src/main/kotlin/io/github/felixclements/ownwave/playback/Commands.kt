@@ -53,8 +53,8 @@ object Commands {
     val REPEAT = SessionCommand("io.github.felixclements.ownwave.REPEAT", Bundle.EMPTY)
 
     /**
-     * Only for this app itself: makes the station of the song [ARG_TRACK_ID], or takes the one there is,
-     * and plays it. Its result comes when that plays, with how ([ARG_STARTED], a [SongStart]) and the
+     * Only for this app itself: makes the station of the song [ARG_TRACK_ID] or of the artist
+     * [ARG_ARTIST_ID], or takes the one there is, and plays it. Its result comes when that plays, with how ([ARG_STARTED], a [SongStart]) and the
      * name of the station ([ARG_NAME]), or with the reason that it does not.
      */
     val START_STATION = SessionCommand("io.github.felixclements.ownwave.START_STATION", Bundle.EMPTY)
@@ -63,6 +63,7 @@ object Commands {
 
     const val ARG_TOKEN = "token"
     const val ARG_TRACK_ID = "track_id"
+    const val ARG_ARTIST_ID = "artist_id"
     const val ARG_BANNED = "banned"
     const val ARG_STATION_ID = "station_id"
     const val ARG_ON = "on"

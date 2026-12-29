@@ -130,7 +130,8 @@ private fun station(hit: SearchHit): CardContent {
     return CardContent(
         hit.title, "Station", reason(hit).takeIf { hit.reason != SearchHit.Reason.STATION }, LocalAppData.current.stationCover(id), RoundedCornerShape(6.dp), Route.Station(id),
         player.isActive(id), player.isPlaying(id), hit.title,
-    ) { player.playOrToggle(id, hit.title) }
+        onPlay = { player.playOrToggle(id, hit.title) },
+    )
 }
 
 /** A search does not say which version of a playlist it found, which its cover needs. The list of playlists does. */
@@ -157,16 +158,16 @@ private fun release(r: ReleaseHit) = unread(
 // --- Cards ------------------------------------------------------------------------------------------
 
 @Composable
-internal fun StationHitCard(hit: SearchHit, used: () -> Unit) = PlayableCard(station(hit), used)
+internal fun StationHitCard(hit: SearchHit, used: () -> Unit) = PlayableCard(station(hit), used = used)
 
 @Composable
-internal fun PlaylistCard(p: PersonalPlaylistHit, used: () -> Unit) = PlayableCard(playlist(p), used)
+internal fun PlaylistCard(p: PersonalPlaylistHit, used: () -> Unit) = PlayableCard(playlist(p), used = used)
 
 @Composable
-internal fun ArtistCard(a: Artist, used: () -> Unit) = PlayableCard(artist(a), used)
+internal fun ArtistCard(a: Artist, used: () -> Unit) = PlayableCard(artist(a), used = used)
 
 @Composable
-internal fun ReleaseCard(r: ReleaseHit, used: () -> Unit) = PlayableCard(release(r), used)
+internal fun ReleaseCard(r: ReleaseHit, used: () -> Unit) = PlayableCard(release(r), used = used)
 
 @Composable
 internal fun CardPlace() = Box(Modifier.padding(12.dp).fillMaxWidth().aspectSquare().clip(CARD).background(Ow.Card))
@@ -297,7 +298,7 @@ internal fun TopCard(top: TopResult?, rows: SongRows, used: () -> Unit, download
 }
 
 @Composable
-private fun BoxScope.TopContent(art: String, shape: Shape, name: String, active: Boolean, kind: String, about: @Composable () -> Unit) {
+private fun BoxScope.TopContent(art: String?, shape: Shape, name: String, active: Boolean, kind: String, about: @Composable () -> Unit) {
     Column(Modifier.matchParentSize().padding(20.dp), verticalArrangement = Arrangement.SpaceBetween) {
         Art(art, name, Modifier.size(TOP_ART).shadow(8.dp, shape), shape)
         // Not under the play button.

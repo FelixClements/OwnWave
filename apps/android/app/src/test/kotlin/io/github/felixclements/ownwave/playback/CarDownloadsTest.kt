@@ -8,7 +8,9 @@ import io.github.felixclements.ownwave.downloads.Kept
 import io.github.felixclements.ownwave.downloads.Shelf
 import io.github.felixclements.ownwave.downloads.Turn
 import io.github.felixclements.ownwave.downloads.lastStation
+import io.github.felixclements.ownwave.downloads.startable
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,7 +25,7 @@ class CarDownloadsTest {
     private var turns = emptyMap<String, Map<String, Turn>>()
     private val shelf get() = Shelf(songs, lists.associateBy { it.key }, turns = turns)
     private fun download(source: Source, vararg songs: Int) = DownloadList(source, songs.map(::id)).also { lists += it }
-    private val car = CarDownloads(CarTexts("Your music", "Liked songs", "Playlists", "Releases", "Stations by playlist", "No name"))
+    private val car = CarDownloads(CarTexts("Your music", "Liked songs", "Playlists", "Releases", "Stations by playlist", "No name", madeForYou = "Made for you"))
     private fun children(node: String, seesYourMusic: Boolean = true) = car.children(shelf, node, seesYourMusic)
 
     private fun all() {
@@ -50,6 +52,38 @@ class CarDownloadsTest {
         assertEquals("2 songs", children(CarTree.PLAYLISTS).first().subtitle)
         assertEquals(listOf("list:release:${id(14)}"), children(CarTree.RELEASES).map { it.mediaId })
         assertEquals(ArtworkUris.release(id(14)), children(CarTree.RELEASES).single().artworkUri)
+    }
+
+    private fun daily(n: Int, name: String, type: String, vararg songs: Int) =
+        DownloadList(Source.station(id(n)).copy(name = name), songs.map(::id), mark = "false;;[];false;null;null;null;daily:$type|5|50").also { lists += it }
+
+    @Test fun `downloaded daily stations have their folder, before your music, and are with the stations too`() {
+        all()
+        daily(20, "Techno daily mix", "daily_mix", 1)
+        daily(21, "Rediscover", "rediscover", 3)
+        assertEquals(listOf("stations", "made-for-you", "your-music"), children("root").map { it.mediaId })
+        assertEquals(listOf("station:${id(20)}"), children("made-for-you").map { it.mediaId })
+        assertTrue("station:${id(20)}" in children("stations").map { it.mediaId })
+        assertEquals(listOf("stations"), children("root", seesYourMusic = false).map { it.mediaId })
+    }
+
+    @Test fun `no folder for daily stations that have no song here`() {
+        all()
+        daily(21, "Rediscover", "rediscover", 3)
+        assertEquals(listOf("stations", "your-music"), children("root").map { it.mediaId })
+        assertEquals(emptyList<String>(), children("made-for-you").map { it.mediaId })
+    }
+
+    @Test fun `voice finds the daily stations that can play`() {
+        all()
+        daily(20, "Techno daily mix", "daily_mix", 1)
+        daily(21, "Rediscover", "rediscover", 3)
+        assertEquals(listOf(DailyStation(id(20), "Techno daily mix", "daily_mix", null)), car.daily(shelf))
+        download(Source.personalPlaylist(id(22), "My daily mix"), 3)
+        assertNull("nothing of it is here", car.named(shelf, "my daily mix", true))
+        download(Source.personalPlaylist(id(23), "My Daily Mix"), 1)
+        assertEquals(PlayedFrom(Source.PERSONAL_PLAYLIST, id(23)), car.named(shelf, "play my daily mix", true))
+        assertNull(car.named(shelf, "play my daily mix", false))
     }
 
     @Test fun `every list that shows can be started`() {
@@ -93,5 +127,17 @@ class CarDownloadsTest {
         assertEquals(last.source.id, shelf.lastStation())
         turns = mapOf(first.key to mapOf(id(1) to Turn(5, true)))
         assertEquals(first.source.id, shelf.lastStation())
+    }
+
+    @Test fun `a card of Home can start what has a song here, and nothing else`() {
+        all()
+        val keys = shelf.startable()
+        fun has(source: Source) = DownloadList.keyOf(source) in keys
+        assertTrue(has(Source.station(id(10))) && has(Source.playlist(id(13), "another name")) && has(Source.personalPlaylist(id(12), "")))
+        assertFalse("no song of it is here", has(Source.station(id(11))))
+        assertFalse("not downloaded", has(Source.station(id(19))))
+        // The release of the songs here, though only the playlists were downloaded.
+        assertTrue(has(Source.release(id(90), "Album")))
+        assertFalse(has(Source.release(id(15), "Not here")))
     }
 }

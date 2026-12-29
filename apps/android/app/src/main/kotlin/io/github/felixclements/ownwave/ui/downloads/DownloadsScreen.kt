@@ -40,6 +40,7 @@ import io.github.felixclements.ownwave.downloads.DownloadList
 import io.github.felixclements.ownwave.downloads.DownloadedSong
 import io.github.felixclements.ownwave.downloads.DownloadsState
 import io.github.felixclements.ownwave.downloads.ListStatus
+import io.github.felixclements.ownwave.downloads.dailyType
 import io.github.felixclements.ownwave.downloads.hasFailed
 import io.github.felixclements.ownwave.downloads.shown
 import io.github.felixclements.ownwave.downloads.statusOf
@@ -140,10 +141,10 @@ private fun ListRow(list: DownloadList, status: ListStatus, state: DownloadsStat
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Art(LocalAppData.current.coverOf(source), name, Modifier.size(48.dp))
+            Art(LocalAppData.current.coverOf(list), name, Modifier.size(48.dp))
             Column(Modifier.weight(1f)) {
                 Text(name, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                kindOf(source)?.let { Note(stringResource(it)) }
+                kindOf(list)?.let { Note(stringResource(it)) }
                 Note(listHint(status, state.status))
             }
         }
@@ -160,6 +161,8 @@ private fun ListRow(list: DownloadList, status: ListStatus, state: DownloadsStat
     }
 }
 
+internal fun kindOf(list: DownloadList): Int? = if (list.dailyType != null) R.string.auto_made_for_you else kindOf(list.source)
+
 internal fun kindOf(source: Source): Int? = when (source.type) {
     Source.STATION -> R.string.downloads_kind_station
     Source.RELEASE -> R.string.downloads_kind_release
@@ -168,6 +171,10 @@ internal fun kindOf(source: Source): Int? = when (source.type) {
     Source.LIKED -> null
     else -> R.string.downloads_kind_recovered
 }
+
+/** The cover of a daily station has the day in its address, which nobody knows without the server: that of its first song is on the phone. */
+internal fun AppData.coverOf(list: DownloadList): String? =
+    list.songs.firstOrNull()?.takeIf { list.dailyType != null }?.let(::trackCover) ?: coverOf(list.source)
 
 internal fun AppData.coverOf(source: Source): String? {
     val id = source.id ?: return null

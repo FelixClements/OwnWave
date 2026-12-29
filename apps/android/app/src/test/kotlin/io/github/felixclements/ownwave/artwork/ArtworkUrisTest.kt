@@ -1,5 +1,6 @@
 package io.github.felixclements.ownwave.artwork
 
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -20,6 +21,12 @@ class ArtworkUrisTest {
     @Test fun `content uri segments map back to the server path`() {
         assertEquals("api/stations/$id/cover", ArtworkUris.serverPath(listOf("stations", id)))
         assertEquals("api/tracks/$id/cover", ArtworkUris.serverPath(listOf("tracks", id)))
+    }
+
+    @Test fun `the cover of a daily station follows the day`() {
+        assertEquals("$base/stations/$id?v=2026-12-29", ArtworkUris.station(id, LocalDate.parse("2026-12-29")))
+        assertEquals("$base/stations/$id", ArtworkUris.station(id))
+        assertEquals("the provider passes it on", "2026-12-29", ArtworkUris.version("2026-12-29"))
     }
 
     @Test fun `anything else is refused`() {
