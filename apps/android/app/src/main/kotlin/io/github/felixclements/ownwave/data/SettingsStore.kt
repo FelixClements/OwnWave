@@ -83,6 +83,13 @@ class SettingsStore(private val dataStore: DataStore<Preferences>, scope: Corout
         dataStore.edit { it[ASKED_TO_NOTIFY] = true }
     }
 
+    /** Whether the app has asked by itself to be let into the home network. After that only a button does. Null until it was read. */
+    val askedForLocalNetwork: StateFlow<Boolean?> = dataStore.data.map { it[ASKED_FOR_LOCAL_NETWORK] ?: false }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    suspend fun setAskedForLocalNetwork() {
+        dataStore.edit { it[ASKED_FOR_LOCAL_NETWORK] = true }
+    }
+
     /** Whether songs that sound like it follow a list. Null until it was read: the player starts with what the user chose. */
     val playOn: StateFlow<Boolean?> = dataStore.data.map { it[PLAY_ON] ?: true }.stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -107,6 +114,7 @@ class SettingsStore(private val dataStore: DataStore<Preferences>, scope: Corout
         val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
         val ONLY_DOWNLOADS = booleanPreferencesKey("only_downloads")
         val ASKED_TO_NOTIFY = booleanPreferencesKey("asked_to_notify")
+        val ASKED_FOR_LOCAL_NETWORK = booleanPreferencesKey("asked_for_local_network")
 
         /** The tabs of the Library that are sorted by name. */
         val BY_NAME = stringSetPreferencesKey("library_by_name")

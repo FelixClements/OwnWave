@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LOOKAHEAD, PlayerEngine, type AudioLike } from './engine';
+import { LOOKAHEAD, PlayerEngine, type AudioLike, type Trouble } from './engine';
 import { ListenTracker } from './listens';
 
 class FakeAudio implements AudioLike {
@@ -7,6 +7,10 @@ class FakeAudio implements AudioLike {
   currentTime = 0;
   duration = NaN;
   paused = true;
+  ended = false;
+  error?: unknown;
+  networkState?: number;
+  readyState?: number;
   volume = 1;
   preload: '' | 'none' | 'metadata' | 'auto' = '';
   loads = 0;
@@ -202,6 +206,397 @@ describe('PlayerEngine', () => {
     a.emit('error');
     expect(events.onError).toHaveBeenCalledWith(expect.objectContaining({ id: '1' }), expect.any(Error));
     expect(engine.current?.id).toBe('2');
+  });
+
+  describe('a pause that did not come from the player', () => {
+    /** The browser stops an element: when the page goes into its back/forward cache, or a headset is unplugged. */
+    const stop = (el: FakeAudio) => {
+      el.paused = true;
+      el.emit('pause');
+    };
+
+    it('needs one press on Play to go on', () => {
+      const { a, engine, events } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5'));
+      a.at(50);
+      stop(a);
+      expect(engine.playing).toBe(false);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      a.play.mockClear();
+      engine.toggle();
+      expect(a.play).toHaveBeenCalledTimes(1);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(true);
+      expect(a.currentTime).toBe(50);
+    });
+
+    it('is noticed too when the browser says nothing', () => {
+      const { a, engine, events } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5'));
+      a.at(50);
+      a.paused = true;
+      engine.recheck();
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      engine.toggle();
+      expect(a.paused).toBe(false);
+    });
+
+    it('changes nothing when the song plays on, or was paused before', () => {
+      const { a, engine, events } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5'));
+      events.onPlaying.mockClear();
+      engine.recheck();
+      expect(engine.playing).toBe(true);
+      expect(events.onPlaying).not.toHaveBeenCalled();
+      engine.pause();
+      engine.recheck();
+      engine.toggle();
+      expect(a.paused).toBe(false);
+    });
+
+    it('ends a crossfade, and Play goes on with the song that was coming in', () => {
+      const { a, b, engine, events } = setup();
+      engine.setVolume(0.8);
+      engine.setCrossfade(5);
+      engine.load(tracks('1', '2', '3', '4', '5'));
+      a.at(196);
+      vi.advanceTimersByTime(1000);
+      expect(engine.current?.id).toBe('2');
+      stop(b);
+      stop(a);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      vi.advanceTimersByTime(5000);
+      expect(b.volume).toBeCloseTo(0.8);
+      a.play.mockClear();
+      b.play.mockClear();
+      engine.toggle();
+      expect(b.play).toHaveBeenCalledTimes(1);
+      expect(a.play).not.toHaveBeenCalled(); // the old one does not come back
+    });
+
+    it('is not the one at the end of a song, nor a late word of an earlier one', () => {
+      const { a, engine } = setup();
+      engine.load(tracks('1', '2', '3', '4', '5'));
+      a.ended = true;
+      stop(a);
+      expect(engine.playing).toBe(true); // 'ended' follows
+      a.ended = false;
+      a.paused = false;
+      a.emit('pause'); // it plays again since
+      expect(engine.playing).toBe(true);
+    });
+  });
+
+  describe('when a song does not come', () => {
+    type Internals = { active: FakeAudio; standby: FakeAudio };
+    /** An engine whose server is `why` for each song, and what it asked for. */
+    function doubting(why: Trouble | ((id: string) => Trouble) = 'none') {
+      const audio = [new FakeAudio(), new FakeAudio()] as [FakeAudio, FakeAudio];
+      const server = { why: typeof why === 'function' ? why : () => why };
+      const asked: string[] = [];
+      const loaded: string[] = [];
+      const events = {
+        onTrack: vi.fn(),
+        onPlaying: vi.fn(),
+        onEnd: vi.fn(),
+        onGiveUp: vi.fn(),
+        onAway: vi.fn(),
+        onTrouble: vi.fn(async (t: T) => {
+          asked.push(t.id);
+          return server.why(t.id);
+        }),
+      };
+      const engine = new PlayerEngine<T>((t) => (loaded.push(t.id), `/api/stream/${t.id}`), events, audio);
+      const inside = engine as unknown as Internals;
+      return {
+        engine,
+        events,
+        server,
+        asked,
+        loaded,
+        active: () => inside.active,
+        standby: () => inside.standby,
+        /** The active one plays, at this second. */
+        at: (seconds: number) => {
+          inside.active.emit('playing');
+          inside.active.at(seconds);
+        },
+        /** Errors come, and so do the answers why. */
+        fails: async (el: FakeAudio) => {
+          el.emit('error');
+          await vi.advanceTimersByTimeAsync(0);
+        },
+      };
+    }
+    const list = { more: false };
+
+    it('stops at the place where the stream broke off when the server is away, and Play goes on there', async () => {
+      const { engine, events, active, at, fails, asked, loaded, server } = doubting('away');
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      at(100);
+      const before = loaded.length;
+      await fails(active());
+      expect(engine.playing).toBe(false);
+      expect(events.onPlaying).toHaveBeenLastCalledWith(false);
+      expect(events.onAway).toHaveBeenCalledTimes(1);
+      expect(events.onEnd).toHaveBeenCalledTimes(1);
+      expect(engine.current?.id).toBe('1');
+      expect(engine.position).toBe(100);
+      expect(active().src).toBe(''); // the browser stops asking too
+      active().emit('error'); // which says so
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(asked).toEqual(['1']);
+      expect(loaded).toHaveLength(before);
+
+      server.why = () => 'none';
+      engine.toggle();
+      expect(active().src).toBe('/api/stream/1');
+      expect(active().currentTime).toBe(100);
+      expect(active().paused).toBe(false);
+      expect(engine.playing).toBe(true);
+    });
+
+    it('stops at the next song when only that one could not be loaded', async () => {
+      const { engine, events, active, standby, at, fails, server } = doubting('away');
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      at(10);
+      expect(standby().src).toBe('/api/stream/2');
+      await fails(standby());
+      expect(engine.playing).toBe(true); // the song that plays is here
+      expect(events.onAway).not.toHaveBeenCalled();
+      active().emit('ended');
+      expect(engine.current?.id).toBe('2');
+      expect(active().src).toBe('/api/stream/2');
+      expect(active().loads + active().play.mock.calls.length).toBeGreaterThan(0);
+      await fails(active());
+      expect(engine.playing).toBe(false);
+      expect(engine.current?.id).toBe('2');
+      expect(events.onAway).toHaveBeenCalledTimes(1);
+      expect(events.onGiveUp).not.toHaveBeenCalled();
+      server.why = () => 'none';
+      engine.toggle();
+      expect(active().paused).toBe(false);
+      expect(active().src).toBe('/api/stream/2');
+    });
+
+    it('plays the next song when the server is back by then', async () => {
+      const { engine, active, standby, at, fails } = doubting('away');
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      at(10);
+      await fails(standby());
+      active().emit('ended');
+      at(1);
+      expect(engine.current?.id).toBe('2');
+      expect(engine.playing).toBe(true);
+    });
+
+    it('loads the next song ahead a second time near the end, and not more often', async () => {
+      const { engine, standby, at, fails, loaded, asked } = doubting('away');
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      at(10);
+      await fails(standby());
+      for (let s = 11; s < 180; s++) at(s);
+      expect(loaded).toEqual(['1', '2']);
+      for (let s = 180; s < 200; s++) {
+        at(s);
+        if (standby().src) await fails(standby());
+      }
+      expect(loaded).toEqual(['1', '2', '2']);
+      expect(asked).toEqual(['2', '2']);
+    });
+
+    it('does not fade into a song that is not there', async () => {
+      const { engine, active, standby, at, fails } = doubting('away');
+      engine.setCrossfade(5);
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      at(10);
+      await fails(standby());
+      at(181); // the second try
+      await fails(standby());
+      at(196);
+      vi.advanceTimersByTime(3000);
+      expect(engine.current?.id).toBe('1');
+      expect(active().volume).toBe(1);
+
+      // Nor into one that still loads.
+      const slow = doubting();
+      slow.engine.setCrossfade(5);
+      slow.engine.load(tracks('1', '2', '3'), 0, true, list);
+      slow.at(10);
+      Object.assign(slow.standby(), { networkState: 2, readyState: 0 });
+      slow.at(196);
+      expect(slow.engine.current?.id).toBe('1');
+      Object.assign(slow.standby(), { readyState: 4 });
+      slow.at(196.5);
+      expect(slow.engine.current?.id).toBe('2');
+    });
+
+    it('passes over a song that the server does not have, without asking for it again', async () => {
+      const { engine, events, active, standby, at, fails, loaded, asked } = doubting((id) => (id === '2' ? 'broken' : 'none'));
+      engine.load(tracks('1', '2', '3', '4'), 0, true, list);
+      at(10);
+      await fails(standby());
+      for (let s = 11; s < 200; s++) at(s);
+      active().emit('ended');
+      expect(engine.current?.id).toBe('3');
+      expect(active().paused).toBe(false);
+      expect(events.onAway).not.toHaveBeenCalled();
+      expect(loaded).toEqual(['1', '2', '3']);
+      expect(asked).toEqual(['2']);
+    });
+
+    it('stops after three songs in a row that the server does not have', async () => {
+      const { engine, events, active, standby, at, fails, asked } = doubting((id) => (id === '1' ? 'none' : 'broken'));
+      engine.load(tracks('1', '2', '3', '4', '5', '6'), 0, true, list);
+      at(10);
+      await fails(standby());
+      active().emit('ended'); // 2 is passed over
+      await fails(active()); // 3
+      await fails(active()); // 4
+      expect(engine.playing).toBe(false);
+      expect(engine.current?.id).toBe('4');
+      expect(events.onGiveUp).toHaveBeenCalledTimes(1);
+      expect(asked).toEqual(['2', '3', '4']);
+    });
+
+    it('loads a stream that broke off once more when the server is there', async () => {
+      const { engine, events, active, at, fails, loaded } = doubting('none');
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      at(100);
+      await fails(active());
+      expect(engine.current?.id).toBe('1');
+      expect(active().currentTime).toBe(100);
+      expect(active().paused).toBe(false);
+      expect(events.onAway).not.toHaveBeenCalled();
+      at(101);
+      await fails(active()); // the file is damaged there
+      expect(engine.current?.id).toBe('2');
+      expect(loaded.filter((id) => id === '1')).toHaveLength(2);
+    });
+
+    it('asks when nothing arrives for a while, as the browser tries on without a word', async () => {
+      const { engine, events, active, at, asked } = doubting('away');
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      at(100);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(asked).toEqual([]); // it plays
+      active().emit('waiting');
+      for (let i = 0; i < 10; i++) {
+        await vi.advanceTimersByTimeAsync(3000);
+        active().emit('progress'); // slow, but something comes
+      }
+      expect(asked).toEqual([]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(asked).toEqual(['1']);
+      expect(engine.playing).toBe(false);
+      expect(engine.position).toBe(100);
+      expect(events.onAway).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits on for a slow song that the server has, and asks less and less', async () => {
+      const { engine, events, at, asked } = doubting('none');
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(engine.playing).toBe(true);
+      expect(engine.current?.id).toBe('1');
+      expect(asked.length).toBeLessThanOrEqual(5);
+      at(1);
+      expect(events.onAway).not.toHaveBeenCalled();
+    });
+
+    it('does not ask while it is paused', async () => {
+      const { engine, asked, at, active } = doubting('away');
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      at(5);
+      active().emit('waiting');
+      engine.pause();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(asked).toEqual([]);
+    });
+
+    it('says nothing when the user paused before the answer', async () => {
+      const { engine, events, active, at } = doubting('away');
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      at(100);
+      active().emit('error');
+      engine.pause();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events.onAway).not.toHaveBeenCalled();
+      engine.play();
+      expect(active().currentTime).toBe(100);
+      expect(active().src).toBe('/api/stream/1');
+    });
+
+    it('forgets the question when something else is started', async () => {
+      const { engine, events, active, at } = doubting('away');
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      at(100);
+      active().emit('error');
+      engine.load(tracks('7', '8', '9'), 0, true, list);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events.onAway).not.toHaveBeenCalled();
+      expect(engine.current?.id).toBe('7');
+      expect(engine.playing).toBe(true);
+    });
+
+    it('takes a source that was emptied or replaced on purpose for no failure', async () => {
+      const { engine, active, standby, at, asked } = doubting('away');
+      engine.load(tracks('1', '2', '3'), 0, true, list);
+      standby().emit('error'); // it was emptied
+      at(10);
+      standby().error = null; // the word of what was there before
+      standby().emit('error');
+      active().error = null;
+      active().emit('error');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked).toEqual([]);
+      active().emit('ended');
+      expect(engine.current?.id).toBe('2');
+      expect(engine.playing).toBe(true);
+    });
+
+    it('stops a station too, instead of running through its songs', async () => {
+      const { engine, events, active, at, fails, asked } = doubting('away');
+      engine.load(tracks('1', '2', '3', '4', '5', '6'));
+      at(10);
+      engine.next();
+      await fails(active());
+      expect(engine.current?.id).toBe('2');
+      expect(asked).toEqual(['2']);
+      expect(events.onAway).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts only the seconds that were heard', async () => {
+      let ms = 0;
+      const tracker = new ListenTracker(() => ms);
+      const heard: [number, string][] = [];
+      const audio = [new FakeAudio(), new FakeAudio()] as [FakeAudio, FakeAudio];
+      const engine = new PlayerEngine<T>(
+        (t) => t.id,
+        {
+          onTrack: (t) => tracker.song(t.id, { type: 'library' }),
+          onSound: (on) => tracker.sound(on),
+          onEnd: (reason) => {
+            const l = tracker.end(reason);
+            if (l) heard.push([l.seconds_heard, l.end_reason]);
+          },
+          onTrouble: async () => 'away',
+        },
+        audio,
+      );
+      engine.load(tracks('1', '2'), 0, true, list);
+      audio[0].emit('playing');
+      ms += 30_000;
+      audio[0].at(30);
+      audio[0].emit('error');
+      ms += 8000; // until the answer
+      await vi.advanceTimersByTimeAsync(0);
+      expect(heard).toEqual([[30, 'stopped']]);
+      engine.play();
+      audio[0].emit('playing');
+      ms += 12_000;
+      engine.next();
+      expect(heard).toEqual([[30, 'stopped'], [12, 'next']]);
+    });
   });
 
   describe('when the station plays all its tracks again', () => {

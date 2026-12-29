@@ -134,7 +134,7 @@ function UserMenu({ onShortcuts }: { onShortcuts: () => void }) {
   if (!user) return null;
   const item = 'flex w-full items-center gap-3 rounded px-3 py-2.5 text-left text-sm hover:bg-line';
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative shrink-0">
       <button
         type="button"
         aria-haspopup="menu"
@@ -146,7 +146,7 @@ function UserMenu({ onShortcuts }: { onShortcuts: () => void }) {
         {user.username[0]}
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-10 z-40 w-52 rounded-md bg-raised p-1 shadow-lift">
+        <div role="menu" className="absolute right-0 top-12 z-40 max-h-[calc(100dvh-11.5rem)] w-52 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md bg-raised p-1 shadow-lift md:top-10">
           <div className="px-3 py-2 text-[12px] text-muted">Signed in as {user.username}</div>
           <button role="menuitem" type="button" className={item} onClick={() => (setOpen(false), navigate('/settings'))}>
             <Settings className="h-4 w-4" /> Settings
@@ -160,7 +160,7 @@ function UserMenu({ onShortcuts }: { onShortcuts: () => void }) {
           <button role="menuitem" type="button" className={clsx(item, 'hidden md:flex')} onClick={() => (setOpen(false), onShortcuts())}>
             <Keyboard className="h-4 w-4" /> Keyboard shortcuts
           </button>
-          <button role="menuitem" type="button" className={clsx(item, 'border-t border-line')} onClick={() => void logout()}>
+          <button role="menuitem" type="button" className={clsx(item, 'border-t border-line')} onClick={logout}>
             <LogOut className="h-4 w-4" /> Log out
           </button>
         </div>
@@ -174,8 +174,9 @@ function TopBar({ scrolled, onShortcuts }: { scrolled: boolean; onShortcuts: () 
   const navigate = useNavigate();
   return (
     <div className={clsx('sticky top-0 z-30 flex h-16 items-center justify-between px-4 transition-colors md:px-8', scrolled && 'bg-panel/95 backdrop-blur')}>
-      <div className="flex items-center gap-2">
-        <span className="md:hidden">
+      <div className="flex min-w-0 items-center gap-2">
+        {/* With large text on a small phone the logo gives way, not the account. */}
+        <span className="min-w-0 overflow-hidden md:hidden">
           <Logo className="scale-90" />
         </span>
         <IconButton label="Back" className="hidden bg-black/50 text-ink md:inline-flex" onClick={() => navigate(-1)}>

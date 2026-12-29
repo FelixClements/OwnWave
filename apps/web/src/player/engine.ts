@@ -24,8 +24,13 @@ export interface AudioLike {
   currentTime: number;
   readonly duration: number;
   readonly paused: boolean;
+  readonly ended: boolean;
   volume: number;
   preload: '' | 'none' | 'metadata' | 'auto';
+  /** Null once another source is in: the event of an error can come after that. */
+  readonly error?: unknown;
+  readonly networkState?: number;
+  readonly readyState?: number;
   play(): Promise<void>;
   pause(): void;
   load(): void;
@@ -34,6 +39,9 @@ export interface AudioLike {
 }
 
 export type Repeat = 'off' | 'all' | 'one';
+
+/** Why a track does not play: the server is away for now, it answers but cannot play this one, or it has nothing against it. */
+export type Trouble = 'away' | 'broken' | 'none';
 
 export type EngineEvents<T> = {
   /** A track became the current one; `index` is where the source is. */
@@ -54,6 +62,10 @@ export type EngineEvents<T> = {
   /** Similar songs played, and there are no more, or getting them failed. The list is over. */
   onNoMoreSimilar?: (failed: boolean) => void;
   onError?: (track: T, error: unknown) => void;
+  /** An audio element does not say why it fails. Without this, a track that fails is passed over. */
+  onTrouble?: (track: T) => Promise<Trouble>;
+  /** Stopped, because the server is away. play() goes on at the same place. */
+  onAway?: () => void;
   /** The current track or what comes after it changed. */
   onChange?: () => void;
   /** Stopped, because nothing it tried could be played. */
@@ -93,6 +105,15 @@ const RESTART_AFTER = 3;
 const PRELOAD_AFTER = 3;
 /** A list stops when this many tracks in a row cannot be played. */
 const GIVE_UP_AFTER = 3;
+/** Without a sound or any data for this long, in seconds, something may be wrong. */
+const SILENT_FOR = 5;
+/** The next track that could not be loaded ahead gets a second try this long before its turn. */
+const SECOND_TRY = 15;
+/** A track that broke off is loaded once more, and again only if it got this much further. */
+const FURTHER = 10;
+/** HTMLMediaElement.NETWORK_LOADING and HAVE_FUTURE_DATA. */
+const LOADING = 2;
+const CAN_PLAY = 3;
 /** A list that is over waits this long for similar songs, in seconds. */
 const WAIT_FOR_SIMILAR = 10;
 
@@ -149,6 +170,15 @@ export class PlayerEngine<T extends EngineTrack> {
   private finished = false;
   private wantPlaying = false;
   private sound = false;
+  /** The question why the current track is silent, and whether it failed for sure. */
+  private doubt: { failed: boolean } | null = null;
+  /** Runs while the current track should make a sound and does not; `silentFor` is how long. */
+  private silence: ReturnType<typeof setTimeout> | null = null;
+  private silentFor = SILENT_FOR;
+  /** Where the current track had its second try. */
+  private triedAt: number | null = null;
+  /** The next track, if loading it ahead failed. */
+  private missed: { track: T; tries: number; broken: boolean } | null = null;
   private readonly detach: (() => void)[] = [];
 
   constructor(
@@ -163,12 +193,12 @@ export class PlayerEngine<T extends EngineTrack> {
       this.listen(el, 'ended', () => el === this.active && this.onEnded());
       this.listen(el, 'loadedmetadata', () => el === this.active && this.onMetadata());
       this.listen(el, 'play', () => el === this.active && this.events.onPlaying?.(true));
-      this.listen(el, 'pause', () => el === this.active && !this.fading && this.events.onPlaying?.(false));
       // 'play' only says that it wants to; 'playing' that it does.
       this.listen(el, 'playing', () => el === this.active && this.setSound(true));
       this.listen(el, 'waiting', () => el === this.active && this.setSound(false));
-      this.listen(el, 'pause', () => el === this.active && this.setSound(false));
-      this.listen(el, 'error', () => el === this.active && this.onError());
+      this.listen(el, 'pause', () => el === this.active && this.onPause());
+      this.listen(el, 'progress', () => el === this.active && this.silence && this.watch());
+      this.listen(el, 'error', () => el.error !== null && (el === this.active ? this.onError() : this.onMissed()));
     }
   }
 
@@ -596,20 +626,22 @@ export class PlayerEngine<T extends EngineTrack> {
     if (!this.current) return;
     this.untouched = false;
     this.finished = false;
-    this.wantPlaying = true;
     const { unloaded } = this;
     if (unloaded) {
       this.failed.clear();
       this.failures = 0;
       this.put(this.current, unloaded.at);
     }
+    this.wantPlaying = true;
     void Promise.resolve(this.active.play()).catch((e) => this.handlePlayError(e));
     this.events.onPlaying?.(true);
+    this.watch();
     if (unloaded) this.goOn();
   }
 
   pause() {
     this.wantPlaying = false;
+    this.trust();
     this.stopFade();
     this.active.pause();
     this.events.onPlaying?.(false);
@@ -673,6 +705,8 @@ export class PlayerEngine<T extends EngineTrack> {
     this.active.pause();
     this.standby.pause();
     this.detach.forEach((d) => d());
+    // A song that is still loading would go on with it.
+    this.active.src = this.standby.src = '';
   }
 
   private handlePlayError(e: unknown) {
@@ -730,6 +764,17 @@ export class PlayerEngine<T extends EngineTrack> {
       this.show(0); // still nothing the user wants to hear
       return;
     }
+    const missed = this.missed?.track === track && this.standbyFor !== track ? this.missed : null;
+    this.missed = null;
+    this.triedAt = missed && 0;
+    if (missed?.broken && autoplay) {
+      this.unloaded = null;
+      this.standbyFor = null;
+      this.wantPlaying = true;
+      this.events.onTrack?.(track, this.at);
+      this.passOver(track);
+      return;
+    }
     if (this.standbyFor === track) {
       this.unloaded = null;
       this.startAt = null;
@@ -750,6 +795,7 @@ export class PlayerEngine<T extends EngineTrack> {
   /** Shows the current track paused at this position; play() loads it. */
   private show(position: number) {
     this.wantPlaying = false;
+    this.trust(true);
     this.unloaded = { at: position };
     this.untouched = position === 0;
     this.standbyFor = null;
@@ -761,6 +807,7 @@ export class PlayerEngine<T extends EngineTrack> {
 
   /** Loads a track into the active element, to start at this position. */
   private put(track: T, position: number) {
+    this.trust(true);
     this.unloaded = null;
     this.active.pause();
     this.active.src = this.urlFor(track);
@@ -831,6 +878,24 @@ export class PlayerEngine<T extends EngineTrack> {
     this.go(this.wantPlaying);
   }
 
+  private onPause() {
+    this.setSound(false);
+    // The event comes after the fact: a song that was put in since may play by now.
+    if (this.active.paused && !this.fading) this.events.onPlaying?.(false);
+    this.recheck();
+  }
+
+  /**
+   * The browser can pause the song by itself: when it keeps the page to come
+   * back to, or when a headset is unplugged. Then the player is paused, as if
+   * the user had done it, so that one press on Play goes on. Not every browser
+   * tells it with an event.
+   */
+  recheck() {
+    const { active } = this;
+    if (this.wantPlaying && this.current && !this.unloaded && active.paused && !active.ended) this.pause();
+  }
+
   private onEnded() {
     const track = this.current;
     if (this.repeat !== 'one' || !track) {
@@ -846,6 +911,92 @@ export class PlayerEngine<T extends EngineTrack> {
   private onError() {
     const track = this.current;
     if (!track || this.unloaded) return;
+    if (!this.events.onTrouble) {
+      this.passOver(track);
+      return;
+    }
+    this.setSound(false);
+    this.askWhy(track, true);
+  }
+
+  /** The next track could not be loaded ahead. It is tried again, unless the server says that it cannot play it. */
+  private onMissed() {
+    const track = this.standbyFor;
+    if (!track) return; // it was emptied
+    this.standbyFor = null;
+    const tries = this.missed?.track === track ? this.missed.tries + 1 : 1;
+    const missed = { track, tries, broken: false };
+    this.missed = missed;
+    void this.events.onTrouble?.(track).then((why) => {
+      missed.broken = why === 'broken';
+    });
+  }
+
+  /** Finds out why the current track is silent. `failed`: it will not go on by itself. */
+  private askWhy(track: T, failed: boolean) {
+    if (this.doubt) {
+      this.doubt.failed ||= failed;
+      return;
+    }
+    const doubt = (this.doubt = { failed });
+    void this.events.onTrouble!(track).then((why) => {
+      if (this.doubt !== doubt) return;
+      this.doubt = null;
+      if (why === 'broken') this.passOver(track);
+      else if (why === 'away' || (doubt.failed && !this.wantPlaying)) this.stopHere();
+      else this.tryAgain(track, doubt.failed);
+    });
+  }
+
+  /** The server has the track, so what broke may be whole again. */
+  private tryAgain(track: T, failed: boolean) {
+    const at = this.startAt ?? this.position;
+    if (!failed && this.silentFor === SILENT_FOR) {
+      // It may only be slow.
+    } else if (!failed || this.triedAt === null || at > this.triedAt + FURTHER) {
+      this.triedAt = at;
+      this.put(track, at);
+      this.play();
+    } else {
+      this.passOver(track);
+      return;
+    }
+    this.silentFor *= 2;
+    this.watch();
+  }
+
+  /** The server is away: other tracks would fail too, so this one waits at its place for play(). */
+  private stopHere() {
+    const at = this.startAt ?? this.position;
+    const wanted = this.wantPlaying;
+    this.leave('stopped');
+    this.pause();
+    this.unloaded = { at };
+    this.active.src = ''; // the browser would go on asking for the rest
+    this.events.onTime?.(at, this.duration);
+    if (wanted) this.events.onAway?.();
+  }
+
+  /** While the current track should make a sound and does not. Browsers try on for long without an error. */
+  private watch() {
+    if (this.silence) clearTimeout(this.silence);
+    this.silence = null;
+    if (!this.events.onTrouble || !this.wantPlaying || this.sound || this.unloaded || !this.current) return;
+    this.silence = setTimeout(() => {
+      this.silence = null;
+      if (this.wantPlaying && !this.sound && this.current) this.askWhy(this.current, false);
+    }, this.silentFor * 1000);
+  }
+
+  /** Ends the watch and the question. An error still needs its answer, unless the track is `gone`. */
+  private trust(gone = false) {
+    if (this.silence) clearTimeout(this.silence);
+    this.silence = null;
+    if (gone || !this.doubt?.failed) this.doubt = null;
+  }
+
+  /** The current track cannot be played. */
+  private passOver(track: T) {
     const tried = this.failures > 0;
     this.failed.add(track.id);
     this.failures++;
@@ -862,12 +1013,20 @@ export class PlayerEngine<T extends EngineTrack> {
 
   private leave(reason: EndReason) {
     this.sound = false;
+    this.silentFor = SILENT_FOR;
+    this.trust(true);
     if (this.current) this.events.onEnd?.(reason);
   }
 
   private setSound(on: boolean) {
     this.sound = on;
     this.events.onSound?.(on);
+    if (on) {
+      this.silentFor = SILENT_FOR;
+      this.trust();
+    } else {
+      this.watch();
+    }
   }
 
   /**
@@ -889,6 +1048,8 @@ export class PlayerEngine<T extends EngineTrack> {
     const next = this.upNext;
     if (!next || !this.current || this.standbyFor === next || this.fading || this.unloaded) return;
     if (this.list && !now && this.position < PRELOAD_AFTER) return;
+    const { missed } = this;
+    if (missed?.track === next && (missed.broken || missed.tries > 1 || this.duration - this.position > this.crossfade + SECOND_TRY)) return;
     this.standby.pause();
     this.standby.src = this.urlFor(next);
     this.standby.load();
@@ -914,12 +1075,20 @@ export class PlayerEngine<T extends EngineTrack> {
     if (!this.settling) this.preloadNext();
     this.askInTime();
     if (this.crossfade > 0 && this.repeat !== 'one' && !this.fading && dur > 0 && this.wantPlaying) {
-      if (dur - pos <= this.crossfade && this.upNext && dur > this.crossfade * 2) this.startFade();
+      if (dur - pos <= this.crossfade && this.upNext && dur > this.crossfade * 2) {
+        this.preloadNext(true);
+        if (this.canFade) this.startFade();
+      }
     }
   }
 
+  /** Whether the next track is there, as far as the browser says. One that it does not load ahead may start late. */
+  private get canFade(): boolean {
+    const { networkState, readyState = CAN_PLAY } = this.standby;
+    return this.standbyFor === this.upNext && !(networkState === LOADING && readyState < CAN_PLAY);
+  }
+
   private startFade() {
-    this.preloadNext(true);
     const from = this.active;
     const to = this.standby;
     const steps = Math.max(1, Math.round((this.crossfade * 1000) / RAMP_STEP_MS));

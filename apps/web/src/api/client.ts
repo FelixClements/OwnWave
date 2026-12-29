@@ -17,6 +17,17 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn;
 }
 
+/** Counts the users that left: what was asked before that is for nobody any more. */
+let left = 0;
+/**
+ * Nobody hears of the answers that are still on their way: not of a list, not
+ * of an error, and not of a 401 that would sign out the next user. Requests
+ * with `keepalive` outlive their user, as they do their page.
+ */
+export function forgetRequests() {
+  left++;
+}
+
 const errors: Middleware = {
   async onResponse({ response }) {
     if (response.ok) return response;
@@ -32,7 +43,14 @@ export const api = createClient<paths>({
   baseUrl: typeof window !== 'undefined' ? window.location.origin : '',
   credentials: 'include',
   // Looked up per request, so a replaced global fetch (tests) is used.
-  fetch: (req) => globalThis.fetch(req),
+  fetch: async (req) => {
+    const before = left;
+    const gone = () => before !== left && !req.keepalive;
+    const answer = await globalThis.fetch(req).catch((e: unknown) => {
+      if (!gone()) throw e;
+    });
+    return answer && !gone() ? answer : new Promise<never>(() => {});
+  },
 });
 api.use(errors);
 

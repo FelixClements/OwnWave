@@ -74,7 +74,7 @@ fun showsDownloads(page: Query<*>): Boolean = showsDownloads(page.data != null, 
 
 /** That the app is offline, and why, above the player on every page. A screen reader says it once, when it changes. */
 @Composable
-fun OfflineLine(onSignIn: () -> Unit) {
+fun OfflineLine(onSignIn: () -> Unit, onAllow: () -> Unit) {
     val app = LocalContext.current.container
     val why = LocalWhy.current.value
     // Always there: what comes together with its text is not said.
@@ -92,6 +92,7 @@ fun OfflineLine(onSignIn: () -> Unit) {
         val (text, action) = when (why) {
             Why.ONLY_DOWNLOADS -> R.string.offline_turn_off to { app.appScope.launch { app.settingsStore.setOnlyDownloads(false) }; Unit }
             Why.SIGNED_OUT -> R.string.login_submit to onSignIn
+            Why.NOT_ALLOWED -> R.string.local_network_allow to onAllow
             else -> return@Row
         }
         OwButton(stringResource(text), action, Modifier.padding(end = PagePad), small = true)
@@ -111,6 +112,7 @@ fun OnlyDownloadsSwitch() {
 private val Why.line get() = when (this) {
     Why.NO_NETWORK -> R.string.offline_no_network
     Why.SERVER_AWAY -> R.string.offline_server_away
+    Why.NOT_ALLOWED -> R.string.offline_not_allowed
     Why.ONLY_DOWNLOADS -> R.string.offline_only_downloads
     Why.SIGNED_OUT -> R.string.offline_signed_out
 }

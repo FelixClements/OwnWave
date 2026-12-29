@@ -153,12 +153,16 @@ Bringing it to what the server has now, once a day and after a change. Songs not
 _Avoid_: sync, reload (that is a page)
 
 **Offline** (of the app):
-The app cannot or may not ask the server, and goes on with its downloads. It has a reason: no connection, the server is away, or "Only downloads" is on.
+The app cannot or may not ask the server, and goes on with its downloads. It has a reason: no connection, the server is away, the app is not allowed on the home network, or "Only downloads" is on.
 _Avoid_: disconnected, airplane mode (that is one cause of it)
 
 **Server away**:
 The phone has a network, and no answer of OwnWave comes through it: it is refused, nothing comes back, or something in front of the server answers.
 _Avoid_: server down (it may only be out of reach)
+
+**Not allowed on the home network**:
+The server is at an address in the home network, and Android 17 or newer keeps the app from it because the user has not given the permission for it. It looks like a server that is away, but the user can end it.
+_Avoid_: blocked, server away (that is when nobody knows more)
 
 **Only downloads**:
 The switch with which the user keeps the app offline, to save data. Likes, plays and new downloads are still sent and fetched.

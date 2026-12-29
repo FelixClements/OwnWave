@@ -545,7 +545,8 @@ export function SearchPage() {
 
   return (
     <div className="pt-1">
-      <div className="sticky top-3 z-30 -mt-14 mb-8 ml-0 max-w-md md:ml-24">
+      {/* It lies over the top bar, and leaves the account button free. */}
+      <div className="sticky top-3 z-30 -mt-14 mb-8 ml-0 mr-12 max-w-md md:ml-24">
         <label className="flex h-12 items-center gap-3 rounded-full bg-raised px-4 ring-ink focus-within:ring-2">
           <SearchIcon className="h-5 w-5 text-muted" aria-hidden />
           <input

@@ -7,7 +7,7 @@ import { quoted } from '@/lib/format';
 import { showMessage } from '@/lib/message';
 import { feedbackPages, fetchQueue, keys, songPages, useFeedback, useHideTrack, useSaveStation } from '@/lib/queries';
 import { getSettings, streamQuality, useSettings } from '@/lib/settings';
-import { PlayerEngine, playCounts, type Repeat } from './engine';
+import { PlayerEngine, playCounts, type Repeat, type Trouble } from './engine';
 import { ListenTracker } from './listens';
 import { forgetQueue, onForgotten, saveQueue, savedQueue, savedSong, type SavedQueue } from './saved';
 import { ListReader, leftOut, similarSource, stationSource, type ListSong, type PlayerSong, type SongList, type Source } from './source';
@@ -147,6 +147,29 @@ export function streamUrl(trackId: string): string {
   return `/api/stream/${encodeURIComponent(trackId)}?${q}`;
 }
 
+/** The server has this long to begin with its answer: it may have to convert the song first. */
+const ANSWER_MS = 10_000;
+/** Answers that are not about the song: too many requests, and a proxy that does not reach the server. */
+const NOT_NOW = [401, 429, 502, 503, 504];
+
+/** Asks for the song once more, only for the status of the answer: an audio element keeps that to itself. */
+async function whyNot({ id }: Pick<Track, 'id'>): Promise<Trouble> {
+  const s = getSettings();
+  try {
+    const { response } = await api.GET('/api/stream/{id}', {
+      params: { path: { id }, query: { quality: streamQuality(s), normalize: s.normalize } },
+      parseAs: 'stream',
+      cache: 'no-store',
+      signal: AbortSignal.timeout?.(ANSWER_MS),
+    });
+    void response.body?.cancel().catch(() => {});
+    // The page of a proxy or of a Wi-Fi that wants a login is no song.
+    return response.headers.get('Content-Type')?.startsWith('text/html') ? 'away' : 'none';
+  } catch (e) {
+    return e instanceof ApiError && !NOT_NOW.includes(e.status) ? 'broken' : 'away';
+  }
+}
+
 export const coverUrl = (trackId: string) => `/api/tracks/${encodeURIComponent(trackId)}/cover`;
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
@@ -239,6 +262,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       onNeedSimilar: (answer) => void findSimilar(answer),
       // The music went on by itself for a while, so silence needs a reason. At the end of a list it does not.
       onNoMoreSimilar: (failed) => showMessage(failed ? 'Playback stopped: could not load more similar songs' : 'Playback stopped: there are no more similar songs'),
+      onTrouble: whyNot,
+      onAway: () => showMessage('Playback stopped: OwnWave does not answer. Press Play to try again.'),
       onGiveUp: () => showMessage('Playback stopped: these songs could not be played'),
     });
   }
@@ -469,7 +494,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // rest of it is a listen of its own: no second is lost or sent twice.
   useEffect(() => {
     const leave = () => void report(listens.end('stopped'));
-    const comeBack = (e: PageTransitionEvent) => e.persisted && engine?.sounding && listens.sound(true);
+    const comeBack = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      engine?.recheck();
+      if (engine?.sounding) listens.sound(true);
+    };
     window.addEventListener('pagehide', leave);
     window.addEventListener('pageshow', comeBack);
     setBeforeLogout(() => {
@@ -682,6 +711,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     ms.playbackState = state.playing ? 'playing' : 'paused';
   }, [state.track, state.playing]);
+  // The next user starts with an empty player.
+  useEffect(
+    () => () => {
+      time.set(0, 0);
+      document.title = 'OwnWave';
+      if (!('mediaSession' in navigator)) return;
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = 'none';
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!engine || !('mediaSession' in navigator)) return;
@@ -693,13 +733,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       ['previoustrack', () => engine.previous()],
       ['seekto', (d) => d.seekTime != null && engine.seek(d.seekTime)],
     ];
-    for (const [action, fn] of handlers) {
-      try {
-        ms.setActionHandler(action, fn);
-      } catch {
-        // unsupported action
+    const set = (on: boolean) => {
+      for (const [action, fn] of handlers) {
+        try {
+          ms.setActionHandler(action, on ? fn : null);
+        } catch {
+          // unsupported action
+        }
       }
-    }
+    };
+    set(true);
+    return () => set(false);
   }, [engine]);
 
   const value = useMemo<PlayerValue>(

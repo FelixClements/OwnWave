@@ -19,6 +19,13 @@ Downloads come only over Wi-Fi unless that is switched off in **Settings**, in O
 
 Needs Android 9 or newer.
 
+### Permissions
+
+The app asks for two, and only when it needs them:
+
+- **Nearby devices** (`ACCESS_LOCAL_NETWORK`), on Android 17 and newer: for a server at an address in your home network. Android keeps apps away from there without it. A server on the internet or behind a VPN does not need it. If you refused it, the app says so above the player and on the sign-in page, and **Allow** there leads to the right place. Your downloads play without it.
+- **Notifications**, on Android 13 and newer: to show how far downloads are. They go on without it.
+
 ### Android Auto
 
 Auto hides apps that were not installed from the Play Store until you allow them:

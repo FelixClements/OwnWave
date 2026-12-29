@@ -365,7 +365,7 @@ function SettingsNav({ pages }: { pages: Page[] }) {
             <span className="block truncate text-sm">{user.username}</span>
             <span className="block text-[11px] text-faint">{user.is_admin ? 'Admin' : 'Listener'}</span>
           </span>
-          <button type="button" aria-label="Log out" title="Log out" onClick={() => void logout()} className="rounded p-1 text-faint hover:bg-card hover:text-ink">
+          <button type="button" aria-label="Log out" title="Log out" onClick={logout} className="rounded p-1 text-faint hover:bg-card hover:text-ink">
             <LogOut className="h-4 w-4" />
           </button>
         </div>

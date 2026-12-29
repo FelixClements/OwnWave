@@ -111,4 +111,14 @@ class AccountRepositoryTest {
         assertNull(server.takeRequest().headers["Authorization"])
         assertEquals(emptyList<Session>(), unauthorized)
     }
+
+    @Test fun aServerThatThePhoneKeepsTheAppFromIsNotAsked() = runTest {
+        val asked = mutableListOf<String>()
+        val kept = AccountRepository(ApiFactory(OkHttpClient()), allowHttp = true) { asked += it.toString(); true }
+        assertEquals(LoginResult.NotAllowed, kept.login(base(), "felix", "pw", "Pixel"))
+        assertEquals(listOf(base()), asked)
+        assertEquals("the password went nowhere", 0, server.requestCount)
+        // What is no address at all is said first.
+        assertEquals(LoginResult.InvalidUrl, kept.login("not a url", "felix", "pw", "Pixel"))
+    }
 }

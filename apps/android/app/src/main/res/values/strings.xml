@@ -14,6 +14,13 @@
     <string name="login_error_not_ownwave">The server did not answer like OwnWave. A login gate in front of it may block apps.</string>
     <string name="login_error_server">The server had a problem.</string>
     <string name="login_error_network">Could not reach the server.</string>
+    <string name="local_network_not_allowed">Your server is in your home network, and OwnWave is not allowed there.</string>
+    <string name="local_network_allow">Allow</string>
+    <string name="local_network_ask">Reach your server at home?</string>
+    <string name="local_network_why">Your server is in your home network. Android calls what is there “nearby devices”, and asks before an app may connect to them. OwnWave connects only to your server.</string>
+    <string name="local_network_settings">Allow it in the settings</string>
+    <string name="local_network_settings_how">Android does not ask again. In the settings of OwnWave, open “Permissions”, then “Nearby devices”, and choose “Allow”.</string>
+    <string name="local_network_open_settings">Open settings</string>
 
     <string name="menu">Menu</string>
     <string name="sign_out_user">Sign out %1$s</string>
@@ -162,6 +169,7 @@
     <string name="auto_load_failed">Can\'t reach OwnWave right now</string>
     <string name="offline_no_network">No connection. Your downloads play.</string>
     <string name="offline_server_away">Your server does not answer. Your downloads play.</string>
+    <string name="offline_not_allowed">OwnWave is not allowed on your home network. Your downloads play.</string>
     <string name="offline_only_downloads">“Only downloads” is on.</string>
     <string name="offline_signed_out">Your sign-in has ended. Your downloads play.</string>
     <string name="offline_turn_off">Turn off</string>

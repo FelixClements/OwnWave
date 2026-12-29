@@ -55,6 +55,7 @@ private fun SignInAgain(session: Session, onLater: () -> Unit) {
         factory = viewModelFactory { initializer { LoginViewModel(app.accountRepository, app.sessionStore, session.server.toString(), session.username) } },
     )
     val state by vm.state.collectAsStateWithLifecycle()
+    val allowNetwork = rememberLocalNetworkAccess(state.needsNetwork, onAllowed = vm::submit)
     OwDialog(
         stringResource(R.string.sign_in_again),
         onDismiss = onLater,
@@ -69,6 +70,7 @@ private fun SignInAgain(session: Session, onLater: () -> Unit) {
             OwTextField(state.username, vm::onUsername, label = stringResource(R.string.login_username), keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next)
             OwTextField(state.password, vm::onPassword, label = stringResource(R.string.login_password), password = true, imeAction = ImeAction.Go, onDone = vm::submit)
             ErrorText(state.error?.let { stringResource(it) })
+            if (state.needsNetwork) OwButton(stringResource(R.string.local_network_allow), allowNetwork, small = true)
         }
     }
 }

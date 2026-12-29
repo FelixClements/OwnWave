@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ArtistPage, Listen, QueueTrack, Station, Track } from '@/api/types';
 import { TestAudio, admin, fakeApi, genreStation, genres, playlist, renderAt, signedIn, station, type Handler } from './test-app';
@@ -1123,6 +1123,28 @@ describe('App', () => {
       await press('Next');
       await new Promise((r) => setTimeout(r, 20));
       expect(sent()).toHaveLength(3);
+    });
+
+    it('needs one press to go on after the page came back, and counts the time before and after it once', async () => {
+      const { sent, press } = await playing();
+      hear(20);
+      // Chromium stops the song and says so, before or after it keeps the page.
+      const audio = playingAudio();
+      pageEvent('pagehide', true);
+      act(() => audio.pause());
+      skew += 3_600_000;
+      act(() => pageEvent('pageshow', true));
+      await press('Play');
+      expect(audio.paused).toBe(false);
+      expect(screen.getAllByRole('button', { name: 'Pause' }).length).toBeGreaterThan(0);
+      hear(10);
+      await press('Next');
+      await waitFor(() => expect(sent()).toHaveLength(2));
+      const [before, after] = sent().map((l) => l.seconds_heard);
+      expect(before).toBeGreaterThanOrEqual(20);
+      expect(before).toBeLessThan(25);
+      expect(after).toBeGreaterThanOrEqual(10);
+      expect(after).toBeLessThan(15);
     });
 
     it('signing out reports the song while the server still knows the user', async () => {

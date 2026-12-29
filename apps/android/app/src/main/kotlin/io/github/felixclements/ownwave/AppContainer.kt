@@ -47,6 +47,7 @@ import io.github.felixclements.ownwave.outbox.OutboxFile
 import io.github.felixclements.ownwave.outbox.Report
 import io.github.felixclements.ownwave.outbox.owner
 import io.github.felixclements.ownwave.playback.Source
+import io.github.felixclements.ownwave.reach.LocalNetwork
 import io.github.felixclements.ownwave.reach.Probe
 import io.github.felixclements.ownwave.reach.Reach
 import io.github.felixclements.ownwave.reach.ReachInterceptor
@@ -111,8 +112,17 @@ class AppContainer(context: Context) {
 
     private val currentNetwork = context.currentNetwork()
 
+    private val localNetwork = LocalNetwork.of(context, appScope)
+
     /** Whether the server can be asked. Everything that asks it goes by this. */
-    val reach = Reach(appScope, currentNetwork, settingsStore.onlyDownloads, sessionStore.isExpired, probe = Probe { sessionStore.current?.server })
+    val reach = Reach(
+        appScope,
+        currentNetwork,
+        settingsStore.onlyDownloads,
+        sessionStore.isExpired,
+        isKept = { sessionStore.current?.let { localNetwork.keepsFrom(it.server) } == true },
+        probe = Probe { sessionStore.current?.server },
+    )
 
     /**
      * Shared by Retrofit, Coil, ExoPlayer and the artwork provider.
@@ -132,7 +142,7 @@ class AppContainer(context: Context) {
     val apiFactory = ApiFactory(httpClient)
     private val apis = apiFactory
 
-    val accountRepository = AccountRepository(apis, allowHttp = BuildConfig.DEBUG)
+    val accountRepository = AccountRepository(apis, allowHttp = BuildConfig.DEBUG) { localNetwork.keepsFrom(it) && !Probe { it }() }
     val deviceRepository = DeviceRepository(apis)
     val stationRepository = StationRepository(apis)
     val playbackRepository = PlaybackRepository(apis)
@@ -166,7 +176,7 @@ class AppContainer(context: Context) {
             var before: Why? = null
             reach.why.collect {
                 // What waited out a long pause of its own need not any more.
-                if (before == Why.SERVER_AWAY && it == null) {
+                if (before?.isNoAnswer == true && it == null) {
                     outbox.hurry()
                     downloads.hurry()
                 }
