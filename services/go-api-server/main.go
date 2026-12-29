@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the image has no time zones
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -129,11 +130,17 @@ func main() {
 		slog.Info("soullite integration on", "url", soulLite.BaseURL())
 	}
 
+	timeZone, err := time.LoadLocation(envString("OWNWAVE_TIMEZONE", "UTC"))
+	if err != nil {
+		log.Fatalf("config: OWNWAVE_TIMEZONE: %v", err)
+	}
+
 	h := NewHandler(db, Config{
 		MusicDir:          musicDir,
 		FFmpegPath:        ffmpegPath,
 		PythonURL:         pythonURL,
 		RecentHours:       envInt("STATION_RECENT_HOURS", 24),
+		TimeZone:          timeZone,
 		TranscodeCacheDir: envString("TRANSCODE_CACHE_DIR", "/cache/transcodes"),
 		TranscodeCacheMB:  envInt("TRANSCODE_CACHE_MB", 10240),
 		CoverCacheDir:     envString("COVER_CACHE_DIR", "/cache/covers"),
@@ -163,7 +170,8 @@ func main() {
 	// Checking hourly picks up stale playlists soon after a restart and
 	// matches files added by a library scan within the hour.
 	// The hourly pass also refreshes the genre stations, which catches up
-	// on anything a missed pipeline notice left behind.
+	// on anything a missed pipeline notice left behind, and the first one of
+	// a day makes the daily stations.
 	go func() {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()

@@ -1,4 +1,4 @@
-// Package stations owns stations. There are four sorts.
+// Package stations owns stations. There are five sorts.
 //
 // Custom stations are made by hand: admins make shared ones, everyone else
 // personal ones. A custom station's pool is one or more synced Spotify
@@ -10,6 +10,9 @@
 //
 // Song stations are personal, at most one per user and song: the song and up
 // to fifty songs that sound like it.
+//
+// Daily stations are personal too, and made by OwnWave: MakeDailyStations
+// chooses their songs once a day from what the user likes. Nobody edits them.
 //
 // Genre stations are made by Refresh: one shared station per station genre
 // (a genre or a style) with enough songs in the library. A genre station
@@ -47,8 +50,8 @@ var ErrForbidden = errors.New("only admins change shared stations")
 // station, e.g. a custom station that duplicates one.
 var ErrConflict = errors.New("station conflict")
 
-// Station kinds. An artist station is custom, with its artist set, and a song
-// station with its song set.
+// Station kinds. An artist station is custom, with its artist set, a song
+// station with its song set and a daily station with MadeForYou set.
 const (
 	KindCustom = "custom"
 	KindGenre  = "genre"
@@ -66,9 +69,9 @@ type Definition struct {
 	// ArtistID: an artist station's pool, every song that credits this
 	// artist. Playlists and genres play no part.
 	ArtistID string `json:"-"`
-	// SongStationID: a song station's pool, which is stored with it.
-	// Playlists and genres play no part.
-	SongStationID string `json:"-"`
+	// StoredWith: the pool of a song station or a daily one, which is stored
+	// with the station of this id. Playlists and genres play no part.
+	StoredWith string `json:"-"`
 	// AllPlaylists: the pool is every playlist, including ones added
 	// later; PlaylistIDs is then ignored.
 	AllPlaylists bool     `json:"all_playlists"`
@@ -97,6 +100,9 @@ type Station struct {
 	SimilarTrackCount *int         `json:"similar_track_count,omitempty"`
 	// Song is set on a song station only.
 	Song *SongRef `json:"song,omitempty"`
+	// MadeForYou is set on a daily station only. Its genres are then what it
+	// has songs of.
+	MadeForYou *MadeForYou `json:"made_for_you,omitempty"`
 
 	AllPlaylists bool `json:"all_playlists"`
 	// PlaylistIDs are the playlists the station plays; for AllPlaylists
@@ -107,15 +113,19 @@ type Station struct {
 	// genres most of its songs have; it is listed under them. Empty otherwise.
 	MainGenres []string `json:"main_genres"`
 	// Enhance is the same as SimilarSongs on an artist station, and always on
-	// for a song station.
+	// for a song station and a daily one.
 	Enhance    bool      `json:"enhance"`
 	TrackCount int       `json:"track_count"`
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // ListedGenres are the genres (or styles) the station is listed under when
-// browsing: its genres, or else its main genres.
+// browsing: its genres, or else its main genres. A daily station is listed
+// under none: genre pages have what everyone can play and what a user made.
 func (s Station) ListedGenres() []string {
+	if s.MadeForYou != nil {
+		return nil
+	}
 	if len(s.Genres) > 0 {
 		return s.Genres
 	}
@@ -123,10 +133,10 @@ func (s Station) ListedGenres() []string {
 }
 
 // ofPlaylists reports whether the station plays the songs of playlists. The
-// others are genre stations and those a user started from one thing, such as
-// an artist or a song.
+// others are genre stations, daily ones and those a user started from one
+// thing, such as an artist or a song.
 func (s Station) ofPlaylists() bool {
-	return s.Kind == KindCustom && s.Artist == nil && s.Song == nil
+	return s.Kind == KindCustom && s.Artist == nil && s.Song == nil && s.MadeForYou == nil
 }
 
 // Definition returns what the station plays.
@@ -135,8 +145,8 @@ func (s Station) Definition() Definition {
 	if s.Artist != nil {
 		d.ArtistID = s.Artist.ID
 	}
-	if s.Song != nil {
-		d.SongStationID = s.ID
+	if s.Song != nil || s.MadeForYou != nil {
+		d.StoredWith = s.ID
 	}
 	return d
 }

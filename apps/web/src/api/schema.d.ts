@@ -737,7 +737,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The user's stations and the shared ones (shared first) */
+        /**
+         * The user's stations and the shared ones (shared first)
+         * @description The daily stations OwnWave makes for the user (see made_for_you) come
+         *     last, the one they like most first.
+         */
         get: operations["listStations"];
         put?: never;
         /**
@@ -826,12 +830,14 @@ export interface paths {
          * @description A genre station only changes its name; the refresh then keeps it. An
          *     artist station only changes its name and similar_songs, and a song
          *     station only its name; enhance is accepted and changes nothing there.
+         *     409 for a daily station (see made_for_you), which nobody can change.
+         *     The text can be shown to the user.
          */
         put: operations["updateStation"];
         post?: never;
         /**
          * Delete a custom station
-         * @description Genre stations are not deleted (409); exclude the genre instead.
+         * @description Genre stations are not deleted (409); exclude the genre instead. Nor are the daily stations OwnWave makes for the user (409).
          */
         delete: operations["deleteStation"];
         options?: never;
@@ -862,6 +868,11 @@ export interface paths {
          *     A song station opens with its song when it is started, and after that
          *     the song takes its turn like the others. Songs never played on it come
          *     first here too, those most like the song before the rest.
+         *
+         *     A daily station (see made_for_you) has an order of its own for the
+         *     day. What the user heard or skipped on it since it was made comes
+         *     after the others, least recent first. When the next day's songs are
+         *     there, the queue has those, under the same station id.
          */
         get: operations["getQueue"];
         put?: never;
@@ -919,7 +930,7 @@ export interface paths {
         };
         /**
          * Cover art for a station (its playlist's cover, or one of its tracks')
-         * @description A station made from exactly one playlist uses that playlist's cover when it has one; otherwise the cover art of one of its tracks (for an artist station, one of the artist's songs; for a song station, the song). 204 when there is none; 404 only for an unknown station.
+         * @description A station made from exactly one playlist uses that playlist's cover when it has one; otherwise the cover art of one of its tracks (for an artist station, one of the artist's songs; for a song station, the song; for a daily station, the first of its songs that has any, so it changes when they do). 204 when there is none; 404 only for an unknown station.
          */
         get: operations["getStationCover"];
         put?: never;
@@ -957,7 +968,9 @@ export interface paths {
         /**
          * Stations to play for a (voice) query
          * @description Strips request words ("play … radio on OwnWave"), then ranks
-         *     stations by name, genre, playlist, then artist share. Up to 10.
+         *     stations by name, genre, playlist, then artist share. Up to 10. The
+         *     daily stations made for the user come after the others, unless the
+         *     query says "daily".
          */
         get: operations["searchStations"];
         put?: never;
@@ -2212,7 +2225,7 @@ export interface components {
             /** @description Played by everyone, changed by admins only */
             shared: boolean;
             /**
-             * @description genre = made and kept up to date by OwnWave, one per station genre or style; custom = made by hand, artist stations (see artist) and song stations (see song) included
+             * @description genre = made and kept up to date by OwnWave, one per station genre or style; custom = made by hand, artist stations (see artist), song stations (see song) and daily stations (see made_for_you) included
              * @enum {string}
              */
             kind: "custom" | "genre";
@@ -2226,17 +2239,19 @@ export interface components {
             similar_track_count?: number;
             /** @description Set on a song station only, which plays this song and songs that sound like it. It has no playlists or genres */
             song?: components["schemas"]["StationSong"];
+            /** @description Set only on a daily station: a personal station OwnWave makes for this user, with other songs every day. Nobody can change or delete it. It has no playlists */
+            made_for_you?: components["schemas"]["MadeForYou"];
             /** @description Set on a style station: the genre its style belongs to */
             parent_genre?: string;
             /** @description Plays every playlist, including ones added later */
             all_playlists: boolean;
             /** @description For all_playlists stations, every playlist now */
             playlist_ids: string[];
-            /** @description Station genre or style ids; empty = every genre */
+            /** @description Station genre or style ids; empty = every genre. On a daily mix, its genre */
             genres: string[];
             /** @description For a station of chosen playlists without genres: the genres at least 20% of its songs have as their main genre (at most 3, most songs first); it is listed under them. Empty otherwise */
             main_genres: string[];
-            /** @description Also plays library songs that sound like its playlists; off = only the playlists' tracks. On an artist station the same as similar_songs; always true on a song station */
+            /** @description Also plays library songs that sound like its playlists; off = only the playlists' tracks. On an artist station the same as similar_songs; always true on a song station and a daily station */
             enhance: boolean;
             /** @description Tracks it plays for this user (bans excluded) */
             track_count: number;
@@ -2251,6 +2266,16 @@ export interface components {
             artist?: string;
             /** @description false: the song has left the library. The station plays the songs like it that are still there, and the song again when it returns */
             in_library: boolean;
+        };
+        /** @description What a daily station is */
+        MadeForYou: {
+            /** @description `daily_mix`: songs of one genre, those the user likes and others like them that they have not heard. Plain text, because later versions add types: treat one you do not know as a daily station all the same */
+            type: string;
+            /**
+             * Format: date
+             * @description The day its songs are for. A day starts at 4 in the morning, in the server's time zone
+             */
+            date: string;
         };
         StationRequest: {
             /** @description Needed to create a station; an artist or song station takes the name of the artist or song without */

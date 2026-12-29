@@ -106,7 +106,7 @@ func (h *Handler) GetPlaylistCover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if img == nil {
-		writeNoCover(w)
+		writeNoCover(w, coverCacheControl)
 		return
 	}
 	w.Header().Set("Content-Type", mediaType)

@@ -19,7 +19,7 @@ func (a *sqlArgs) add(v any) string {
 // playlists (of every playlist for AllPlaylists), with Enhance also of their
 // library picks, and when it has genres, songs with one of them among their
 // station genres or as their style. For artist stations see artistSongs, for
-// song stations songStationSongs.
+// song stations and daily ones storedSongs.
 func (d Definition) where(args *sqlArgs) string {
 	if d.Library {
 		// A best copy is a track with no track_copies row. Spelled through
@@ -32,8 +32,8 @@ func (d Definition) where(args *sqlArgs) string {
 	if d.ArtistID != "" {
 		return d.artistSongs(args)
 	}
-	if d.SongStationID != "" {
-		return d.songStationSongs(args)
+	if d.StoredWith != "" {
+		return d.storedSongs(args)
 	}
 	matches, picks := "", ""
 	if !d.AllPlaylists {

@@ -120,7 +120,7 @@ func (s *Service) Similar(ctx context.Context, userID string, req SimilarRequest
 		if err := infos.load(ctx, found); err != nil {
 			return SimilarSongs{}, err
 		}
-		names, err := s.namesLeftOut(ctx, out, found)
+		names, err := namesLeftOut(ctx, s.pool, out, found)
 		if err != nil {
 			return SimilarSongs{}, err
 		}
@@ -185,12 +185,12 @@ func (s *Service) leftOut(ctx context.Context, userID string, trackIDs []string,
 
 // namesLeftOut returns the names of the songs left out that share an artist
 // with one of those found, so that no other edit of them comes either.
-func (s *Service) namesLeftOut(ctx context.Context, out map[string]bool, found []string) (playlists.SongNames, error) {
+func namesLeftOut(ctx context.Context, q querier, out map[string]bool, found []string) (playlists.SongNames, error) {
 	ids := make([]string, 0, len(out))
 	for id := range out {
 		ids = append(ids, id)
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT t.title, a.name FROM tracks t JOIN artists a ON a.id = t.artist_id
 		WHERE t.id = ANY($1::uuid[]) AND t.id IN (
 			SELECT o.track_id FROM track_credits o JOIN track_credits f ON f.artist_id = o.artist_id

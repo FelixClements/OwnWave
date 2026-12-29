@@ -50,7 +50,7 @@ func (h *Handler) GetReleaseCover(w http.ResponseWriter, r *http.Request) {
 		writeReleaseError(w, r, "release cover", err)
 		return
 	}
-	h.writeFirstCover(w, r, "release cover", ids)
+	h.writeFirstCover(w, r, "release cover", ids, wholeDay)
 }
 
 func writeReleaseError(w http.ResponseWriter, r *http.Request, op string, err error) {

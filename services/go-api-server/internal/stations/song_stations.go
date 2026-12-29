@@ -51,28 +51,29 @@ var (
 	errSongFixed = fmt.Errorf("%w: a station's song does not change; create another station", ErrInvalid)
 )
 
-// stationSongs is a FROM item with the songs of the song stations `stations s`:
-// song_id, and place, which is 0 for the station's own song and then goes by
-// similarity. A song is there twice when two of its files are.
+// stationSongs is a FROM item with the songs of the song stations and daily
+// stations `stations s`: song_id, and place, which is 0 for a song station's
+// own song and then goes by similarity, or the song's place on a daily one. A
+// song is there twice when two of its files are.
 const stationSongs = `LATERAL (
 	SELECT so.song_id, f.place FROM (
 		SELECT s.song_track_id AS id, 0 AS place
-		UNION ALL SELECT u.id, u.place FROM unnest(s.similar_ids) WITH ORDINALITY AS u(id, place)
+		UNION ALL SELECT u.id, u.place FROM unnest(s.similar_ids || s.daily_songs) WITH ORDINALITY AS u(id, place)
 	) f JOIN songs so ON so.track_id = f.id
 ) f`
 
-// songStationSongs is Definition.where for a song station.
-func (d Definition) songStationSongs(args *sqlArgs) string {
-	return `t.id IN (SELECT f.song_id FROM stations s CROSS JOIN ` + stationSongs + ` WHERE s.id = ` + args.add(d.SongStationID) + `::uuid)`
+// storedSongs is Definition.where for a song station and a daily one.
+func (d Definition) storedSongs(args *sqlArgs) string {
+	return `t.id IN (SELECT f.song_id FROM stations s CROSS JOIN ` + stationSongs + ` WHERE s.id = ` + args.add(d.StoredWith) + `::uuid)`
 }
 
-// countSongStations counts the songs of all the user's song stations at once:
-// a user can have hundreds.
-func (s *Service) countSongStations(ctx context.Context, userID string) (map[string]int, error) {
+// countStored counts the songs of all the user's song stations and daily ones
+// at once: a user can have hundreds.
+func (s *Service) countStored(ctx context.Context, userID string) (map[string]int, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT s.id::text, COUNT(DISTINCT t.id)
 		FROM stations s CROSS JOIN `+stationSongs+` JOIN tracks t ON t.id = f.song_id
-		WHERE s.user_id = $1::uuid AND s.song_track_id IS NOT NULL
+		WHERE s.user_id = $1::uuid AND (s.song_track_id IS NOT NULL OR s.daily IS NOT NULL)
 		  AND `+notBanned("$1")+` AND `+notHidden("$1", "s.id")+`
 		GROUP BY s.id
 	`, userID)
@@ -91,18 +92,25 @@ func (s *Service) countSongStations(ctx context.Context, userID string) (map[str
 // skips after it.
 const goesOnFor = 10 * time.Minute
 
-// songQueue is Queue for a song station.
-func (s *Service) songQueue(ctx context.Context, userID string, st Station) ([]QueueTrack, error) {
+// storedSongs returns the songs stored with a station, and the place of each.
+func (s *Service) storedSongs(ctx context.Context, stationID string) (place map[string]int, songs []string, err error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT f.song_id::text, MIN(f.place) FROM stations s CROSS JOIN `+stationSongs+` WHERE s.id = $1::uuid GROUP BY 1
-	`, st.ID)
+	`, stationID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	place, songs := map[string]int{}, []string{}
+	place, songs = map[string]int{}, []string{}
 	var id string
 	var at int
-	if _, err := pgx.ForEachRow(rows, []any{&id, &at}, func() error { place[id], songs = at, append(songs, id); return nil }); err != nil {
+	_, err = pgx.ForEachRow(rows, []any{&id, &at}, func() error { place[id], songs = at, append(songs, id); return nil })
+	return place, songs, err
+}
+
+// songQueue is Queue for a song station.
+func (s *Service) songQueue(ctx context.Context, userID string, st Station) ([]QueueTrack, error) {
+	place, songs, err := s.storedSongs(ctx, st.ID)
+	if err != nil {
 		return nil, err
 	}
 	items, err := s.readSongs(ctx, `FALSE`, `h.station_id = $2::uuid`,

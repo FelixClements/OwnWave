@@ -92,7 +92,7 @@ func (h *Handler) GetArtistCover(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, r, "artist cover", err)
 		return
 	}
-	h.writeFirstCover(w, r, "artist cover", ids)
+	h.writeFirstCover(w, r, "artist cover", ids, wholeDay)
 }
 
 // artist reads the {id} artist as the user may see them, answering the request

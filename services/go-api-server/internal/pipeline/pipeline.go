@@ -4,7 +4,8 @@
 // groups copies of a song, updates the credited artists, moves saved releases
 // along with their songs, matches playlist tracks to local files, rebuilds
 // playlist picks, refreshes the genre stations and brings the song stations in
-// line with the neighbour lists.
+// line with the neighbour lists. The first run of a day also makes the daily
+// stations, whatever started it and however the other steps went.
 //
 // NOTIFY only wakes the runner: the state it acts on is all in the
 // database, so a missed notice is caught up by the next run.
@@ -100,6 +101,12 @@ type SongStations interface {
 	SyncSongStations(ctx context.Context) (int, error)
 }
 
+// DailyStations keeps the stations that are made for each user once a day.
+type DailyStations interface {
+	// MakeDailyStations makes those of the users who have none for today yet.
+	MakeDailyStations(ctx context.Context, now time.Time) (int, error)
+}
+
 type Runner struct {
 	pool    *pgxpool.Pool
 	library Library
@@ -107,18 +114,19 @@ type Runner struct {
 	saves   Saves
 	refresh Refresher
 	songs   SongStations
+	daily   DailyStations
 	kick    chan string
 }
 
 func New(pool *pgxpool.Pool, library *playlists.Service, credits *artists.Service, refresh *stations.Service) *Runner {
-	return &Runner{pool: pool, library: library, artists: credits, saves: personal.NewService(pool), refresh: refresh, songs: refresh, kick: make(chan string, 1)}
+	return &Runner{pool: pool, library: library, artists: credits, saves: personal.NewService(pool), refresh: refresh, songs: refresh, daily: refresh, kick: make(chan string, 1)}
 }
 
 // Run groups copies, updates the credited artists and saved releases and
 // matches pending playlist tracks (when match is set, as the background runs
 // do; requests stay quick without), rebuilds the picks of playlists that
-// changed, refreshes the genre stations, brings the song stations in line (when
-// match is set) and logs the run. Concurrent runs are
+// changed, refreshes the genre stations, brings the song stations in line and
+// makes the daily stations (both when match is set) and logs the run. Concurrent runs are
 // serialised by each step's lock.
 func (r *Runner) Run(ctx context.Context, trigger string, match bool) (Run, error) {
 	run := Run{Trigger: trigger, StartedAt: time.Now(), Changes: []stations.Change{}}
@@ -149,6 +157,11 @@ func (r *Runner) Run(ctx context.Context, trigger string, match bool) (Run, erro
 	}
 	if err == nil && match {
 		_, err = r.songs.SyncSongStations(ctx)
+	}
+	if match {
+		// Also when a step before failed: what plays and the genres are there.
+		_, dailyErr := r.daily.MakeDailyStations(ctx, time.Now())
+		err = errors.Join(err, dailyErr)
 	}
 	now := time.Now()
 	run.FinishedAt = &now

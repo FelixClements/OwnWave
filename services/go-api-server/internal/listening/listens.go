@@ -109,15 +109,35 @@ func (s *Service) RecordListens(ctx context.Context, userID string, listens []Li
 	return invalid, err
 }
 
-// Skipped is an SQL predicate on a row of listens and its row of tracks (at
-// the given aliases): the listen was a skip. It ended with next or removed
-// before the point where a play counts, which is 30 seconds or half the
-// song, whichever is shorter. Without a known length it is 30 seconds.
+// CountsAfter is SQL for the seconds after which a play of the song counts: 30,
+// or half the song if that is shorter. Without a known length it is 30.
 //
-// This is the only place with the rule. It is SQL, as the taste predicates
-// of the stations package are, because its readers count skips in queries.
-func Skipped(listen, track string) string {
+// This is the only place with the rule, and the predicates below are the only
+// ones that say how a listen ended. They are SQL, as the taste predicates of
+// the stations package are, because their readers use them in queries.
+func CountsAfter(track string) string {
 	// LEAST ignores a NULL.
-	return `(` + listen + `.end_reason IN ('next', 'removed') AND ` + listen + `.seconds_heard <
-		LEAST(30, CASE WHEN ` + track + `.duration_seconds > 0 THEN ` + track + `.duration_seconds / 2 END))`
+	return `LEAST(30, CASE WHEN ` + track + `.duration_seconds > 0 THEN ` + track + `.duration_seconds / 2 END)`
+}
+
+// Counted is an SQL predicate on a row of listens and its row of tracks (at
+// the given aliases): the song was heard for so long that the client also
+// reported a play, which is a row of listening_history.
+func Counted(listen, track string) string {
+	return `(` + listen + `.seconds_heard >= ` + CountsAfter(track) + `)`
+}
+
+// Skipped is a predicate like Counted: the listen was a skip. It ended with
+// next or removed before the point where a play counts.
+func Skipped(listen, track string) string {
+	return `(` + listen + `.end_reason IN ('next', 'removed') AND NOT ` + Counted(listen, track) + `)`
+}
+
+// Finished is a predicate like Counted: the song was heard to its end. A user
+// who jumps to the end has not heard it, and one who goes on during the last
+// tenth has.
+func Finished(listen, track string) string {
+	seconds, heard := track+`.duration_seconds`, listen+`.seconds_heard`
+	return `COALESCE(` + listen + `.end_reason = 'finished' AND (` + seconds + ` > 0) IS NOT TRUE
+		OR ` + seconds + ` > 0 AND ` + heard + ` >= ` + seconds + ` * CASE WHEN ` + listen + `.end_reason = 'finished' THEN 0.5 ELSE 0.9 END, FALSE)`
 }

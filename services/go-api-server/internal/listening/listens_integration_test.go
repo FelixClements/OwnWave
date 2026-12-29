@@ -264,3 +264,40 @@ func TestSkipped(t *testing.T) {
 		})
 	}
 }
+
+// Finished means heard to the end: not after a jump there, and also when the
+// user went on during the last tenth. A listen that was finished is counted as
+// a play too, whatever the song's length.
+func TestFinished(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct {
+		name              string
+		duration          any
+		seconds           float64
+		reason            string
+		finished, counted bool
+	}{
+		{"to the end", 240.0, 240, "finished", true, true},
+		{"faded into the next", 240.0, 228, "finished", true, true},
+		{"after a jump over a part", 240.0, 130, "finished", true, true},
+		{"after a jump to the end", 240.0, 40, "finished", false, true},
+		{"on to the next at the end", 240.0, 217, "next", true, true},
+		{"on to the next before", 240.0, 200, "next", false, true},
+		{"stopped at the end", 240.0, 236, "stopped", true, true},
+		{"skipped", 240.0, 29, "next", false, false},
+		{"a short one", 20.0, 20, "finished", true, true},
+		{"unknown length", nil, 100, "finished", true, true},
+		{"unknown length, stopped", nil, 100, "stopped", false, true},
+		{"length 0 is unknown", 0.0, 100, "finished", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := listen(f.addTrack(tc.name))
+			f.exec(`UPDATE tracks SET duration_seconds = $2 WHERE id = $1::uuid`, l.TrackID, tc.duration)
+			l.SecondsHeard, l.EndReason = &tc.seconds, tc.reason
+			f.record(f.user, l)
+			assert.Equal(t, fmt.Sprint(tc.finished, tc.counted), f.scalar(`
+				SELECT `+listening.Finished("l", "t")+`::text || ' ' || `+listening.Counted("l", "t")+`::text
+				FROM listens l JOIN tracks t ON t.id = l.track_id WHERE l.id = $1::uuid`, l.ID))
+		})
+	}
+}

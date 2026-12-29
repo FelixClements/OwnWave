@@ -103,6 +103,8 @@ services:
       PYTHON_API_URL: http://python:8000
       # Transcoded files (Opus/AAC qualities), least recently played evicted first.
       TRANSCODE_CACHE_MB: ${TRANSCODE_CACHE_MB:-10240}
+      # Daily mixes change at 4 in the morning in this time zone.
+      OWNWAVE_TIMEZONE: ${OWNWAVE_TIMEZONE:-UTC}
       # Optional: SoulLite follows the Spotify playlists added here (both or neither).
       SOULLITE_URL: ${SOULLITE_URL:-}
       SOULLITE_API_KEY: ${SOULLITE_API_KEY:-}
