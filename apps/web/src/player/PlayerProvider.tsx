@@ -450,7 +450,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const ranOut = !e.current;
     if (list) e.add(songsFrom(songs, source), list.more);
     else if (ok) e.append(songsFrom(songs, source));
-    if (ok) {
+    if (ok && !list && !songs.length) {
+      // What it plays is gone: its playlist is empty, or the user took off every song.
+      if (!ranOut) return; // asked again after the last song
+      e.pause();
+      setState((s) => ({ ...s, error: { href: source.href, message: 'This station has no songs right now' } }));
+      showMessage(`Playback stopped: ${source.name} has no songs right now`);
+    } else if (ok) {
       if (ranOut) setState((s) => ({ ...s, error: null }));
     } else if (ranOut && !e.current) {
       // The source has nothing left to play. Until then it goes on without the page, and asks again.

@@ -472,6 +472,12 @@ class Downloads(
         if (opened?.session?.owner == owner && (mark == null || shelf.lists[DownloadList.keyOf(source)]?.mark != mark)) touched(source)
     }
 
+    /** A playlist changed at [changedAt], or is gone: its station has other songs now, or is gone too. */
+    fun touchStationOf(owner: Owner, playlistId: String, changedAt: Long? = null): Unit = synchronized(lock) {
+        val list = shelf.stationOf(playlistId) ?: return
+        if (opened?.session?.owner == owner && (changedAt == null || list.changedAt < changedAt)) touched(list.source)
+    }
+
     /** A page shows the [first] songs of a list. */
     fun sawFirst(owner: Owner, source: Source, first: List<String>): Unit = synchronized(lock) {
         val songs = shelf.lists[DownloadList.keyOf(source)]?.songs ?: return

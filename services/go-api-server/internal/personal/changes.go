@@ -68,6 +68,26 @@ func lockEntries(ctx context.Context, tx pgx.Tx, id string) error {
 	return err
 }
 
+// lockStation locks the station of a playlist and what goes or changes with it:
+// what was heard there, which stays without the station, and what was hidden.
+// A scan locks those rows too when it deletes their songs.
+func lockStation(ctx context.Context, tx pgx.Tx, userID, id string) error {
+	var station string
+	err := tx.QueryRow(ctx, `SELECT id::text FROM stations WHERE personal_playlist_id = $1::uuid FOR UPDATE NOWAIT`, id).Scan(&station)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, table := range []string{"listening_history", "station_hidden_tracks"} {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM `+table+` WHERE user_id = $1::uuid AND station_id = $2::uuid FOR UPDATE NOWAIT`, userID, station); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // changed records a change to the entries and returns the playlist after it.
 // more is how many entries it made, or below zero how many it took away.
 // NOW() would be the time before the wait for the lock, so times could go back.

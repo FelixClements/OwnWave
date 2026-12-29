@@ -135,7 +135,13 @@ func (h *Handler) GetPersonalPlaylistCover(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	ids, err := h.personal.CoverCandidates(r.Context(), user.ID, id, personalCoverCandidates)
+	h.writePersonalPlaylistCover(w, r, user.ID, id)
+}
+
+// writePersonalPlaylistCover answers with the cover of a playlist, for itself
+// or for its station.
+func (h *Handler) writePersonalPlaylistCover(w http.ResponseWriter, r *http.Request, userID, id string) {
+	ids, err := h.personal.CoverCandidates(r.Context(), userID, id, personalCoverCandidates)
 	if err != nil {
 		writePersonalError(w, r, "personal playlist cover", err)
 		return

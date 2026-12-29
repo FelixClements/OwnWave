@@ -491,6 +491,47 @@ func TestAChangeNeverHoldsUpAScan(t *testing.T) {
 	}
 }
 
+// Deleting a playlist takes its station along, and with that touches what was
+// heard and hidden there: songs the scan may be deleting, on the playlist or
+// not.
+func TestDeletingAPlaylistWithAStationNeverHoldsUpAScan(t *testing.T) {
+	for name, sql := range map[string]string{
+		"heard":  `INSERT INTO listening_history (user_id, track_id, station_id) SELECT $1::uuid, unnest($2::uuid[]), $3::uuid`,
+		"hidden": `INSERT INTO station_hidden_tracks (user_id, track_id, station_id) SELECT $1::uuid, unnest($2::uuid[]), $3::uuid`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			songs := f.tracks(2)
+			id := f.list(f.tracks(1)...)
+			var station string
+			require.NoError(t, f.pool.QueryRow(f.ctx, `
+				INSERT INTO stations (user_id, name, personal_playlist_id) VALUES ($1::uuid, 'List', $2::uuid) RETURNING id::text
+			`, f.user, id).Scan(&station))
+			_, err := f.pool.Exec(f.ctx, sql, f.user, songs, station)
+			require.NoError(t, err)
+
+			scan, err := f.pool.Begin(f.ctx)
+			require.NoError(t, err)
+			defer scan.Rollback(f.ctx)
+			// The second first: a cascade goes through the rows in their order.
+			_, err = scan.Exec(f.ctx, `DELETE FROM tracks WHERE id = $1::uuid`, songs[1])
+			require.NoError(t, err)
+			done := make(chan error)
+			go func() { done <- f.s.Delete(f.ctx, f.user, id) }()
+			time.Sleep(200 * time.Millisecond) // it is waiting by now
+			began := time.Now()
+			_, err = scan.Exec(f.ctx, `DELETE FROM tracks WHERE id = $1::uuid`, songs[0])
+			require.NoError(t, err)
+			require.Less(t, time.Since(began), 500*time.Millisecond, "the scan waited")
+			require.NoError(t, scan.Commit(f.ctx))
+			require.NoError(t, <-done)
+			var left int
+			require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT COUNT(*) FROM stations`).Scan(&left))
+			require.Zero(t, left)
+		})
+	}
+}
+
 // A scan that takes very long is an error the user can act on, and leaves the
 // playlist as it was.
 func TestAChangeGivesUpOnALongScan(t *testing.T) {

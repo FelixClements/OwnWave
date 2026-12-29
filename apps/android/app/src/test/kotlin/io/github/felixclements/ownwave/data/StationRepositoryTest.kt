@@ -163,6 +163,29 @@ class StationRepositoryTest {
         assertEquals(2, server.requestCount)
     }
 
+    private val playlistStation = """{"id":"$station","name":"Mix","shared":false,"kind":"custom","all_playlists":false,
+      "playlist_ids":[],"genres":[],"main_genres":[],"enhance":false,"track_count":40,"updated_at":"2026-12-28T10:00:00Z",
+      "personal_playlist":{"id":"$artist","name":"Night"},"playlist_track_count":20}"""
+
+    @Test fun `starting a station from a playlist sends the playlist alone, also when there is one already`() = runTest {
+        for (code in listOf(201, 200)) {
+            enqueue(code, playlistStation)
+            val made = repo.createPlaylistStation(session, artist).getOrThrow()
+            assertEquals(listOf(station, artist, "Night", 20), listOf(made.id, made.personalPlaylist?.id, made.personalPlaylist?.name, made.playlistTrackCount))
+            val request = server.takeRequest()
+            assertEquals("POST /api/stations", "${request.method} ${request.url.encodedPath}")
+            assertEquals(mapOf("personal_playlist_id" to JsonPrimitive(artist)), sent(request))
+        }
+    }
+
+    @Test fun `an empty or deleted playlist says why it has no station, in the words of the server`() = runTest {
+        for ((code, why) in listOf(409 to "This playlist is empty. Add songs to it, then start its station.", 404 to "playlist not found")) {
+            enqueue(code, """{"error":"$why"}""")
+            val error = repo.createPlaylistStation(session, artist).exceptionOrNull() as ApiException
+            assertEquals(code to why, error.code to error.message)
+        }
+    }
+
     /** The fields a request sets; the server reads null as left out. */
     private fun sent(request: RecordedRequest): Map<String, JsonElement> =
         Json.parseToJsonElement(request.body!!.utf8()).jsonObject.filterValues { it != JsonNull }

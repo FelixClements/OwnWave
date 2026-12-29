@@ -34,6 +34,7 @@ private const val FEW_SONGS = 10
 fun stationKind(s: Station): String = when {
     s.artist != null -> "Your artist station"
     s.song != null -> "Your song station"
+    s.personalPlaylist != null -> "Your playlist station"
     !s.parentGenre.isNullOrEmpty() -> "Style station"
     s.kind == Station.Kind.GENRE -> "Genre station"
     s.shared -> "Station"

@@ -19,6 +19,7 @@ export type SavedRelease = S['SavedRelease'];
 export type FollowedArtist = S['FollowedArtist'];
 export type Station = S['Station'];
 export type StationSong = S['StationSong'];
+export type StationPlaylist = S['StationPlaylist'];
 export type StationRequest = S['StationRequest'];
 export type PoolGenres = S['PoolGenres'];
 export type StationSuggestion = S['StationSuggestion'];

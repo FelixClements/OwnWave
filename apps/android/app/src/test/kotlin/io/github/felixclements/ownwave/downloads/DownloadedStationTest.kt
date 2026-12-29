@@ -339,6 +339,35 @@ class DownloadedStationTest {
         p.assertAllHere()
     }
 
+    @Test fun `the station of a playlist that was deleted on another device goes with its files`() = phone { p ->
+        lists.stations.getValue("one").rules = "station;p1"
+        p.pass(DAY)
+        assertEquals("one", p.shelf.stationOf("p1")?.source?.id)
+        lists.stations.clear()
+        // The app hears of it when it asks for the playlist.
+        p.downloads.touchStationOf(anna.owner, "p1")
+        p.pass(MINUTE)
+        assertNull(p.list)
+        assertTrue(p.onDisk.isEmpty())
+    }
+
+    @Test fun `the station of a playlist is read again when the playlist changed after it was read`() = phone { p ->
+        lists.stations.getValue("one").apply {
+            rules = "station;p1"
+            changedAt = 1_000
+        }
+        p.pass(DAY)
+        lists.requests.clear()
+        p.downloads.touchStationOf(anna.owner, "p1", changedAt = 1_000)
+        p.downloads.touchStationOf(anna.owner, "p2", changedAt = 5_000)
+        p.pass(MINUTE)
+        assertEquals(emptyList<String>(), lists.requests)
+        lists.stations.getValue("one").changedAt = 2_000
+        p.downloads.touchStationOf(anna.owner, "p1", changedAt = 2_000)
+        p.pass(MINUTE)
+        assertTrue("queue one" in lists.requests)
+    }
+
     @Test fun `no error takes a station or a song from the phone`() = phone { p ->
         val before = p.kept
         p.plays(before[0])

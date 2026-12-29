@@ -56,6 +56,10 @@ class StationRepository(private val apis: ApiFactory) {
     suspend fun createSongStation(session: Session, songId: String): Result<Station> =
         apiBody { apis.forServer(session.server).stationsOnce.createStation(StationRequest(songId = songId)) }
 
+    /** Creates the user's station of one of their playlists. They have at most one: the answer is the station they already had when there is one. */
+    suspend fun createPlaylistStation(session: Session, playlistId: String): Result<Station> =
+        apiBody { apis.forServer(session.server).stations.createStation(StationRequest(personalPlaylistId = playlistId)) }
+
     fun coverUrl(session: Session, stationId: String): String =
         session.server.newBuilder().addPathSegments("api/stations/$stationId/cover").build().toString()
 

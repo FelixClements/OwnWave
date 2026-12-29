@@ -3,6 +3,7 @@ package io.github.felixclements.ownwave.ui.common
 import io.github.felixclements.ownwave.api.models.ArtistPage
 import io.github.felixclements.ownwave.api.models.CreditedArtist
 import io.github.felixclements.ownwave.api.models.Station
+import io.github.felixclements.ownwave.api.models.StationPlaylist
 import io.github.felixclements.ownwave.api.models.StationSong
 import io.github.felixclements.ownwave.auth.Session
 import io.github.felixclements.ownwave.data.ApiFactory
@@ -58,6 +59,18 @@ class AppDataTest {
         // The one there is already comes once.
         app.stationSaved(made)
         assertEquals(listOf(other, made), app.cache["stations"])
+    }
+
+    @Test fun `with a playlist its station leaves the cached pages`() {
+        fun of(id: String) = station("s-$id", id).copy(personalPlaylist = StationPlaylist(id, id))
+        val (kept, gone) = of("p1") to of("p2")
+        app.cache["stations"] = listOf(other, kept, gone)
+        app.cache["station:s-p1"] = kept
+        app.cache["station:s-p2"] = gone
+        app.cache["queue:s-p2"] = emptyList<Any>()
+        app.playlistsAre(setOf("p1"))
+        assertEquals(listOf(other, kept), app.cache["stations"])
+        assertEquals(setOf("stations", "station:s-p1"), app.cache.keys)
     }
 
     @Test fun `nothing is cached for pages that were never opened`() {

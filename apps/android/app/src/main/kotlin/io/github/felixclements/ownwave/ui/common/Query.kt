@@ -67,6 +67,12 @@ class AppData(
         cache.replaceAll { _, v -> if (v is ArtistPage && v.station?.id == id) v.copy(station = null) else v }
     }
 
+    /** The user has the playlists with these [ids]: a station of another one was deleted with it. */
+    fun playlistsAre(ids: Set<String>) {
+        val stations = cache.values.flatMap { (it as? List<*> ?: listOf(it)).filterIsInstance<Station>() }
+        stations.filter { station -> station.personalPlaylist?.let { it.id !in ids } == true }.forEach { stationDeleted(it.id) }
+    }
+
     private fun url(path: String) = session.server.newBuilder().addPathSegments(path).build().toString()
 
     fun stationCover(id: String) = url("api/stations/$id/cover")

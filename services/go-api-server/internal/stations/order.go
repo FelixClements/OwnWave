@@ -184,14 +184,7 @@ func orderQueue(items []queued, recentHours int, now time.Time) []QueueTrack {
 // title and artist of another: the station plays every song that credits the
 // artist, and as many as it counts.
 func orderArtistQueue(items []queued, recentHours int, now time.Time) []QueueTrack {
-	var own, similar []queued
-	for _, it := range items {
-		if it.track.Similar {
-			similar = append(similar, it)
-		} else {
-			own = append(own, it)
-		}
-	}
+	own, similar := splitSimilar(items)
 	own = byTurn(own, recentHours, now)
 	similar = spreadCredits(byTurn(similar, recentHours, now), artistGap)
 
@@ -201,6 +194,77 @@ func orderArtistQueue(items []queued, recentHours int, now time.Time) []QueueTra
 		own, similar = own[1:], similar[1:]
 	}
 	return queuePage(append(append(ordered, own...), similar...))
+}
+
+func splitSimilar(items []queued) (own, similar []queued) {
+	for _, it := range items {
+		if it.track.Similar {
+			similar = append(similar, it)
+		} else {
+			own = append(own, it)
+		}
+	}
+	return own, similar
+}
+
+// playlistTurns returns the songs of a playlist station that can be on the next
+// page, those of the playlist and the similar ones each by turn.
+func playlistTurns(items []queued, recentHours int, now time.Time) (own, similar []queued) {
+	own, similar = splitSimilar(items)
+	page := func(list []queued) []queued {
+		list = byTurn(list, recentHours, now)
+		return list[:min(len(list), QueuePageSize)]
+	}
+	return page(own), page(similar)
+}
+
+// orderPlaylistQueue orders a playlist station, given what playlistTurns
+// returns with the credited artists: a song of the playlist and a similar one
+// in turns, starting with the playlist, until one of them runs out.
+//
+// Unlike an artist station's, the two sorts have artists in common. So the
+// playlist's songs are spread out first, and in between goes the first similar
+// song whose artists are not among the artistGap songs before or after it, or
+// failing that among fewer.
+func orderPlaylistQueue(own, similar []queued) []QueueTrack {
+	own, similar = spreadEvenly(nil, own, len(own)), spreadEvenly(nil, similar, len(similar))
+	line := make([]queued, min(len(own)+len(similar), QueuePageSize))
+	names := make([][]string, len(line)) // the artists of each song in line
+	// The i-th song of its sort goes here. Behind the last turn come the songs
+	// of the sort that is left.
+	turns := min(len(own), len(similar))
+	place := func(i, second int) int {
+		if i < turns {
+			return 2*i + second
+		}
+		return i + turns
+	}
+	for i, it := range own {
+		if at := place(i, 0); at < len(line) {
+			line[at], names[at] = it, creditsOf(it.track)
+		}
+	}
+	credits := make([][]string, len(similar))
+	for i, it := range similar {
+		credits[i] = creditsOf(it.track)
+	}
+	for i := range len(similar) {
+		at := place(i, 1)
+		if at >= len(line) {
+			break
+		}
+		pick := 0
+		for gap := artistGap; gap > 0; gap-- {
+			near := names[max(0, at-gap):min(len(line), at+gap+1)]
+			if j := slices.IndexFunc(credits, func(c []string) bool { return !playedRecently(near, c) }); j >= 0 {
+				pick = j
+				break
+			}
+		}
+		line[at], names[at] = similar[pick], credits[pick]
+		similar, credits = slices.Delete(similar, pick, pick+1), slices.Delete(credits, pick, pick+1)
+	}
+	return queuePage(line)
 }
 
 // orderSongQueue orders a song station. The song opens it when it is started.

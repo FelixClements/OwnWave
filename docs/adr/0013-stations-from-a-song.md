@@ -4,7 +4,9 @@ Status: accepted, 2026-12-28. Decisions 1 to 4 are those of issue #174 and hold
 for its eight steps. Built so far: song stations and similar songs on the
 server (issue #192, migration 045), and in the web player and the Android app
 (issue #193), and on the server daily mixes (issue #194, migration 047) and
-Rediscover (issue #195, migration 048). How a player uses the first two is in [ADR 0010](0010-playback-queue.md), rules 22 to 35.
+Rediscover (issue #195, migration 048), and stations from a personal playlist on the server,
+in the web player and in the Android app (issue #196, migration 049). How a player
+uses songs, similar songs and playlists is in [ADR 0010](0010-playback-queue.md), rules 22 to 37.
 
 ## Context
 
@@ -488,11 +490,101 @@ name comes first.
 - **Keep the last one for users who stopped.** Songs they heard in their last
   weeks would be missing, and a user with few likes would have none.
 
-## Room for the next steps
+## Decisions for playlist stations
 
-Stations from a personal playlist (#196) can be custom stations with a field of
-their own too. `Station.ofPlaylists` and `Request.refusePool` are the two places
-that say what such a station is not.
+21. **A playlist station plays the songs of one personal playlist and similar
+    songs, taking turns.** How many similar songs there are, and which, goes by
+    the rules of artist stations ([ADR 0009](0009-artist-stations.md)), with the
+    same switch.
+22. **It is personal, for admins too, with at most one per playlist.** Starting it
+    again returns the one there is, as it is.
+23. **It follows the playlist by itself.** Nothing of the playlist is stored with
+    the station, so a change counts from the next time a client asks for the
+    queue.
+24. **It goes by the name of the playlist** until the user gives it another. Given
+    the playlist's name again, it follows it again. Its cover is the playlist's.
+25. **An empty playlist leaves the station there, and it plays nothing.** An empty
+    playlist cannot start one.
+26. **It is deleted with its playlist**, and the clients say so before.
+27. **To clients it is a custom station with a `personal_playlist`**, as an artist
+    station has an `artist`.
+
+## Which songs are on a playlist station
+
+- **A song that is on the playlist twice, or in two copies, is on the station once**
+  and plays as its best copy, as on every station. Two edits both play: the user
+  put both there.
+- **At most 200 songs of the playlist lead to similar songs**, the first by id. A
+  playlist can hold 10,000. Ids are random, so these are an even sample of the
+  playlist, and the same one until it changes. All other songs of the playlist
+  still play.
+- **How many**: as many as the playlist has songs, or up to 40 in total when that is
+  more. A playlist of one song gives a station of up to 21, as an artist with one
+  song does. Most of a small station is similar songs, and it says so with its
+  counts.
+- **A similar song is never one of the playlist**, in any copy. It can be another
+  edit of one: on the data copy that is 0.9% of them.
+- **A song that was never analysed** plays and leads to nothing. One that leaves
+  the library leaves the playlist (ADR 0012) and so the station.
+- **A banned or hidden song leaves, and no other takes its place.** If it is on the
+  playlist, it still leads to similar songs, so a ban does not change what else
+  plays.
+- **Order**: a song of the playlist and a similar song in turn, a playlist song
+  first, until one sort runs out. Each sort takes turns by the rules of all
+  stations. The same artist is kept apart across both.
+
+## When the playlist changes
+
+- **An added song** can play with the next page of the queue. Clients ask for one
+  when three songs are left, and when the station is started. A song that was
+  taken off can still play from a queue that a client already has.
+- **A change of the playlist does not wait for the station**, and the station takes
+  no lock on the playlist when it plays. Making the station waits for nothing but a
+  playlist that is just being deleted.
+- **`updated_at` of the station moves with the playlist**, so that a phone with the
+  station downloaded sees that it is another one now.
+- **Deleting it locks the station, its history and its hides first**, without
+  waiting. If a scan holds one of them, the delete is tried again. Otherwise the
+  two could each wait for the other.
+- **No client can undo the deletion of a playlist**, so there is nothing to bring
+  back for the station. A history keeps the plays, without the station. A client
+  that plays it goes on with the songs it has and then says that it stopped.
+
+## Who sees it
+
+The playlist is private ([ADR 0012](0012-your-music.md)), and so is all of this. For
+anybody else, admins included, the station, its cover and its songs do not exist.
+A playlist of another user gives the same 404 as one that does not exist.
+"All playlists" stations, genre stations and the editor's list of playlists read
+`playlists`, which has no personal ones.
+
+An app from before #196 shows it as a custom station without genres. Its Enhance
+button is the similar songs switch. Its editor offers Spotify playlists, and
+saving them gives a text that says what does change.
+
+## Considered options for playlist stations
+
+- **Store the similar songs with the station**, as a song station does. That one
+  depends on a single list. Here many songs lead to them, and storing would have to
+  follow each change of the playlist.
+- **All songs of the playlist lead to similar songs.** For 5,000 songs that took
+  longer than the rest of the queue, for songs of the same kind.
+- **The songs added last, or the first on the list, lead to them.** Adding ten songs
+  of one album would turn the station to that album, and a move in the list would
+  change what plays.
+- **Another song for a banned one.** Each ban would change the set, and counts would
+  not be those of the page.
+- **Similar songs of what was there, when the playlist is empty.** The server would
+  have to remember songs that the user took off.
+- **Delete the station with the last song.** A user who clears a playlist to fill it
+  anew would lose its history and hides.
+- **Copy the name once.** Two names for one thing after a rename, though the user
+  gave only one.
+- **Keep the station when the playlist is deleted.** It would play nothing for ever.
+- **A button in the menu or in the station editor.** The page of the playlist is
+  where the user is, and the editor would need a second list of playlists.
+
+## Room for the next steps
 
 A further sort of daily station is another value of `stations.daily` and of
 `made_for_you.type`, which clients take for a daily station without knowing it,
@@ -501,6 +593,16 @@ listed last and in order: the mixes, then Rediscover.
 
 ## Consequences
 
+- On the data copy, making a playlist station takes 3 to 25 ms. Its queue takes
+  15 to 24 ms for playlists up to 100 songs, 52 ms for 1,000 and 67 ms for 5,000. In
+  a station list each adds about 4.5 ms, because its songs are counted anew: a list
+  of 200 with 115 songs each on average takes 1.1 s, where 200 artist stations add
+  0.2 s. One query for all of them was tried and took 0.8 to 1.0 s.
+- A phone that has more than 200 songs to choose from cannot tell from the queue
+  that a song left the playlist. A downloaded one stays until it was played.
+- After a rollback to a version from before migration 049 without its down
+  migration, playlist stations are custom stations that play nothing. The down
+  migration deletes them.
 - A station follows the library after a pipeline run, not at once. A new song
   that sounds like the first one is on it after the next scan.
 - Android apps from before issue #193 show a song station as a custom station

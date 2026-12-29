@@ -60,7 +60,7 @@ Python).
 | `listening_history` | `internal/listening/service.go` (`client_id`, #200, migration 046) |
 | `listens` | `internal/listening/listens.go` (#176, migration 041) |
 | `track_feedback` | `internal/listening/service.go` |
-| `stations` | `internal/stations/service.go`, `internal/stations/artist_stations.go` (`artist_id`, #165, migration 040), `internal/stations/song_stations.go` (the `song_` columns and `similar_ids`, #192, migration 045), `internal/stations/daily_stations.go` (the `daily` columns, #194, migration 047; the songs of Rediscover are chosen in `rediscover.go`, #195), `internal/stations/genre_stations.go` |
+| `stations` | `internal/stations/service.go`, `internal/stations/artist_stations.go` (`artist_id`, #165, migration 040), `internal/stations/song_stations.go` (the `song_` columns and `similar_ids`, #192, migration 045), `internal/stations/daily_stations.go` (the `daily` columns, #194, migration 047; the songs of Rediscover are chosen in `rediscover.go`, #195), `internal/stations/playlist_stations.go` (`personal_playlist_id` and `own_name`, #196, migration 049), `internal/stations/genre_stations.go` |
 | `station_playlists` | `internal/stations/service.go` |
 | `station_suggestion_dismissals` | `internal/stations/service.go` |
 | `station_refresh_runs` | the genre-station refresh |
@@ -132,6 +132,9 @@ foreign key, so that a scan can delete those tracks without touching `stations`
 (ADR 0013). It relies on the contract too, and looks for a file with the same
 recording when its own is gone. A daily station keeps the ids of its songs in
 the same way, for a day.
+
+A playlist station does have a foreign key, to `personal_playlists`, and is
+deleted with its playlist. Both tables are Go's, and no scan writes either of them.
 
 Any change to scans keeps this contract. ADR 0006 (#116, incremental scans)
 relies on it: prune still sees the full listing.

@@ -198,7 +198,12 @@ fun SignedInApp(session: Session) {
     val downloadSwitches = remember(session) { app.downloadSwitches.of(session) }
     val downloadMarks = remember(session) { DownloadMarks(app.downloads.state.value.shelf) }
     LaunchedEffect(downloadMarks) { app.downloads.state.collect { downloadMarks.update(it.shelf) } }
-    LaunchedEffect(playlists) { playlists.renamed.collect { appData.invalidate() } }
+    LaunchedEffect(playlists) {
+        playlists.renamed.collect {
+            playlists.all.value?.let { all -> appData.playlistsAre(all.mapTo(HashSet()) { it.id }) }
+            appData.invalidate()
+        }
+    }
     LaunchedEffect(appData) {
         app.songStations.collect { (of, station) ->
             if (of != session) return@collect

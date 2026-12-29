@@ -49,6 +49,7 @@ export class FakePlaylists {
   /** The songs of a playlist in its order, and its entries. */
   tracks = (id: string) => this.of(id).entries.map((e) => e.track);
   entries = (id: string) => this.of(id).entries.map((e) => e.id);
+  nameOf = (id: string) => this.of(id).name;
   names = () => this.list().map((p) => p.name);
 
   private of(id: string) {

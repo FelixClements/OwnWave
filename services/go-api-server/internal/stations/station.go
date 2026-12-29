@@ -1,4 +1,4 @@
-// Package stations owns stations. There are five sorts.
+// Package stations owns stations. There are six sorts.
 //
 // Custom stations are made by hand: admins make shared ones, everyone else
 // personal ones. A custom station's pool is one or more synced Spotify
@@ -10,6 +10,10 @@
 //
 // Song stations are personal, at most one per user and song: the song and up
 // to fifty songs that sound like it.
+//
+// Playlist stations are personal, at most one per personal playlist: its songs
+// as they are now and, unless switched off, similar songs. They have nothing
+// to do with the playlists of custom stations, which are the Spotify ones.
 //
 // Daily stations are personal too, and made by OwnWave: MakeDailyStations
 // chooses their songs once a day from what the user likes. They are the daily
@@ -44,6 +48,10 @@ var ErrInvalid = errors.New("invalid station")
 // visible to the user.
 var ErrNotFound = errors.New("station not found")
 
+// ErrNoPlaylist is returned for a personal playlist that does not exist or is
+// not the user's. It reads as the answer about such a playlist does.
+var ErrNoPlaylist = errors.New("playlist not found")
+
 // ErrForbidden is returned when the user may not change the station.
 var ErrForbidden = errors.New("only admins change shared stations")
 
@@ -52,7 +60,8 @@ var ErrForbidden = errors.New("only admins change shared stations")
 var ErrConflict = errors.New("station conflict")
 
 // Station kinds. An artist station is custom, with its artist set, a song
-// station with its song set and a daily station with MadeForYou set.
+// station with its song set, a playlist station with its personal playlist set
+// and a daily station with MadeForYou set.
 const (
 	KindCustom = "custom"
 	KindGenre  = "genre"
@@ -70,6 +79,9 @@ type Definition struct {
 	// ArtistID: an artist station's pool, every song that credits this
 	// artist. Playlists and genres play no part.
 	ArtistID string `json:"-"`
+	// PersonalPlaylistID: a playlist station's pool, the songs of this personal
+	// playlist. The playlists and genres below play no part.
+	PersonalPlaylistID string `json:"-"`
 	// StoredWith: the pool of a song station or a daily one, which is stored
 	// with the station of this id. Playlists and genres play no part.
 	StoredWith string `json:"-"`
@@ -80,7 +92,8 @@ type Definition struct {
 	// Genres limits the pool to these station genres; empty means all.
 	Genres []string `json:"genres"`
 	// Enhance mixes in the playlists' library picks: songs from the
-	// library that sound like them. On an artist station: similar songs.
+	// library that sound like them. On an artist or playlist station: similar
+	// songs.
 	Enhance bool `json:"enhance"`
 }
 
@@ -93,12 +106,15 @@ type Station struct {
 	Kind string `json:"kind"`
 	// ParentGenre is set on a style station: the genre its style belongs to.
 	ParentGenre string `json:"parent_genre,omitempty"`
-	// Artist is set on an artist station only, as are SimilarSongs and the
-	// counts of the two sorts of songs, which add up to TrackCount.
-	Artist            *artists.Ref `json:"artist,omitempty"`
-	SimilarSongs      *bool        `json:"similar_songs,omitempty"`
-	ArtistTrackCount  *int         `json:"artist_track_count,omitempty"`
-	SimilarTrackCount *int         `json:"similar_track_count,omitempty"`
+	// Artist is set on an artist station only, and PersonalPlaylist on a
+	// playlist station only. These two have SimilarSongs and the counts of
+	// their two sorts of songs, which add up to TrackCount.
+	Artist             *artists.Ref         `json:"artist,omitempty"`
+	PersonalPlaylist   *PersonalPlaylistRef `json:"personal_playlist,omitempty"`
+	SimilarSongs       *bool                `json:"similar_songs,omitempty"`
+	ArtistTrackCount   *int                 `json:"artist_track_count,omitempty"`
+	PlaylistTrackCount *int                 `json:"playlist_track_count,omitempty"`
+	SimilarTrackCount  *int                 `json:"similar_track_count,omitempty"`
 	// Song is set on a song station only.
 	Song *SongRef `json:"song,omitempty"`
 	// MadeForYou is set on a daily station only. A mix's genres are then what it
@@ -113,11 +129,13 @@ type Station struct {
 	// MainGenres are, for a station of chosen playlists without genres, the
 	// genres most of its songs have; it is listed under them. Empty otherwise.
 	MainGenres []string `json:"main_genres"`
-	// Enhance is the same as SimilarSongs on an artist station, and always on
-	// for a song station and a daily one.
-	Enhance    bool      `json:"enhance"`
-	TrackCount int       `json:"track_count"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	// Enhance is the same as SimilarSongs where that is set, and always on for
+	// a song station and a daily one.
+	Enhance    bool `json:"enhance"`
+	TrackCount int  `json:"track_count"`
+	// UpdatedAt is when the station was last changed, or the playlist of a
+	// playlist station.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // ListedGenres are the genres (or styles) the station is listed under when
@@ -133,11 +151,11 @@ func (s Station) ListedGenres() []string {
 	return s.MainGenres
 }
 
-// ofPlaylists reports whether the station plays the songs of playlists. The
-// others are genre stations, daily ones and those a user started from one
-// thing, such as an artist or a song.
+// ofPlaylists reports whether the station plays the songs of Spotify
+// playlists. The others are genre stations, daily ones and those a user started
+// from one thing: an artist, a song or a playlist of their own.
 func (s Station) ofPlaylists() bool {
-	return s.Kind == KindCustom && s.Artist == nil && s.Song == nil && s.MadeForYou == nil
+	return s.Kind == KindCustom && s.Artist == nil && s.Song == nil && s.PersonalPlaylist == nil && s.MadeForYou == nil
 }
 
 // Definition returns what the station plays.
@@ -146,6 +164,9 @@ func (s Station) Definition() Definition {
 	if s.Artist != nil {
 		d.ArtistID = s.Artist.ID
 	}
+	if s.PersonalPlaylist != nil {
+		d.PersonalPlaylistID = s.PersonalPlaylist.ID
+	}
 	if s.Song != nil || s.MadeForYou != nil {
 		d.StoredWith = s.ID
 	}
@@ -153,8 +174,8 @@ func (s Station) Definition() Definition {
 }
 
 // Request is the create/update body. On update, nil fields keep their
-// current value. A genre or song station only changes its name, an artist
-// station its name and SimilarSongs.
+// current value. A genre or song station only changes its name, an artist or
+// playlist station its name and SimilarSongs.
 type Request struct {
 	Name         *string  `json:"name"`
 	AllPlaylists *bool    `json:"all_playlists"`
@@ -166,6 +187,8 @@ type Request struct {
 	SimilarSongs *bool   `json:"similar_songs"`
 	// SongID creates a song station, from any copy of the song.
 	SongID *string `json:"song_id"`
+	// PersonalPlaylistID creates a playlist station.
+	PersonalPlaylistID *string `json:"personal_playlist_id"`
 }
 
 // refusePool refuses playlists and genres, which a station of this sort is not
@@ -186,7 +209,7 @@ func (r Request) givenName() (*string, error) {
 	return &name, err
 }
 
-// Normalize trims, dedupes and sorts the definition of a playlist station and
+// Normalize trims, dedupes and sorts the definition of a station of Spotify playlists and
 // checks its shape.
 // Whether the playlists and genres exist is checked against the database.
 func (d Definition) Normalize() (Definition, error) {

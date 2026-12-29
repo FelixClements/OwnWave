@@ -2,11 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Plus, Search } from 'lucide-react';
-import type { PersonalPlaylist, Track } from '@/api/types';
+import type { PersonalPlaylist, Station, Track } from '@/api/types';
 import { plural, quoted } from '@/lib/format';
 import { hideMessage, showMessage } from '@/lib/message';
 import { ChangeError, PlaylistChanges, type AddResult, type PlaylistSong } from '@/lib/playlist-changes';
-import { createPersonalPlaylist, keys, playlistRequests, usePersonalPlaylists } from '@/lib/queries';
+import { createPersonalPlaylist, keys, playlistRequests, useInvalidateStations, usePersonalPlaylists } from '@/lib/queries';
 import { searchable, textFilter } from '@/lib/names';
 import { personalPlaylistCover } from './media';
 import { Art, Button, Empty, ErrorText, Input, Modal, Spinner } from './ui';
@@ -90,12 +90,21 @@ export function PersonalPlaylistsProvider({ children }: { children: ReactNode })
   const qc = useQueryClient();
   const all = useRef(new Map<string, PlaylistChanges>());
   const [adding, setAdding] = useState<ToAdd | null>(null);
+  const invalidateStations = useRef(() => {});
+  invalidateStations.current = useInvalidateStations();
 
-  /** The list of playlists follows each answer about one of them. */
+  /** The list of playlists follows each answer about one of them, and so does its station. */
   const tell = useCallback(
     (id: string, now: PersonalPlaylist | null) => {
       const before = qc.getQueryData<PersonalPlaylist[]>(keys.personalPlaylists);
-      if (before?.find((p) => p.id === id)?.name !== now?.name) void qc.invalidateQueries({ queryKey: ['search'] });
+      const old = before?.find((p) => p.id === id);
+      if (old?.name !== now?.name) void qc.invalidateQueries({ queryKey: ['search'] });
+      const station = qc.getQueryData<Station[]>(keys.stations)?.find((s) => s.personal_playlist?.id === id);
+      if (!now) qc.setQueryData<Station[]>(keys.stations, (list) => list?.filter((s) => s !== station));
+      if (!now || (station && (old?.name !== now.name || old.version !== now.version))) {
+        if (station) void qc.invalidateQueries({ queryKey: keys.queue(station.id) });
+        invalidateStations.current();
+      }
       const others = (before ?? []).filter((p) => p.id !== id);
       const used = (p: PersonalPlaylist) => Date.parse(p.last_used_at);
       if (before) qc.setQueryData(keys.personalPlaylists, now ? [now, ...others].sort((a, b) => used(b) - used(a)) : others);

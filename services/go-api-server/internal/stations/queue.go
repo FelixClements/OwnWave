@@ -37,16 +37,17 @@ type QueueTrack struct {
 	// Artists are the credited artists in Artist.
 	Artists   []artists.Ref `json:"artists,omitempty"`
 	ReleaseID *string       `json:"release_id,omitempty"`
-	// Similar marks a similar song of an artist station.
+	// Similar marks a similar song of an artist or playlist station.
 	Similar bool `json:"similar,omitempty"`
 }
 
 // Queue returns up to QueuePageSize songs of the station for the user: the
 // station's pool (Definition.where) less the songs the user banned or hid
 // on it, with likes flagged, in the order orderQueue describes, or
-// orderArtistQueue for an artist station, orderSongQueue for a song station and
-// orderDailyQueue for a daily one. History, bans, likes and hides
-// count for a whole song, through any of its copies.
+// orderArtistQueue for an artist station, orderPlaylistQueue for a playlist
+// station, orderSongQueue for a song station and orderDailyQueue for a daily
+// one. History, bans, likes and hides count for a whole song, through any of
+// its copies.
 // ErrNotFound unless the user may play the station.
 func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueTrack, error) {
 	st, err := s.visible(ctx, userID, stationID)
@@ -71,6 +72,16 @@ func (s *Service) Queue(ctx context.Context, userID, stationID string) ([]QueueT
 			return nil, err
 		}
 		return orderArtistQueue(items, s.recentHours, time.Now()), nil
+	}
+	if st.PersonalPlaylist != nil {
+		// As many as can be on the page: a playlist can have thousands.
+		own, similar := playlistTurns(items, s.recentHours, time.Now())
+		for _, list := range [][]queued{own, similar} {
+			if err := attachCredits(ctx, s.pool, list); err != nil {
+				return nil, err
+			}
+		}
+		return orderPlaylistQueue(own, similar), nil
 	}
 	queue := orderQueue(items, s.recentHours, time.Now())
 	return queue, artists.Attach(ctx, s.pool, queue, func(t *QueueTrack) (string, *[]artists.Ref) { return t.ID, &t.Artists })

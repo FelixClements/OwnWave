@@ -22,7 +22,7 @@ const (
 	similarPerSong = 20
 	// artistStationSongs is how many songs an artist station has at least,
 	// when there are enough similar songs. An artist with more than half of
-	// it gets one similar song per song.
+	// it gets one similar song per song. A playlist station goes by it too.
 	artistStationSongs = 40
 
 	anArtistStation = "an artist station"
@@ -35,7 +35,14 @@ func (d Definition) artistSongs(args *sqlArgs) string {
 	own := `SELECT tc.track_id FROM track_credits tc
 		WHERE tc.artist_id = ` + args.add(d.ArtistID) + `::uuid
 		  AND NOT EXISTS (SELECT 1 FROM track_copies c WHERE c.track_id = tc.track_id)`
-	if !d.Enhance {
+	return withSimilarSongs(own, `own`, d.Enhance)
+}
+
+// withSimilarSongs is an SQL predicate on `tracks t` for the songs of the query
+// own and, if they are asked for, similar songs. Those come from the neighbour
+// lists of leads, which are songs of own: the ones on most lists first.
+func withSimilarSongs(own, leads string, similar bool) string {
+	if !similar {
 		return `t.id IN (` + own + `)`
 	}
 	// A neighbour that was deleted or became a copy since the lists were last
@@ -46,9 +53,9 @@ func (d Definition) artistSongs(args *sqlArgs) string {
 		SELECT track_id FROM own
 		UNION ALL
 		(SELECT n.neighbour_id
-		 FROM own CROSS JOIN LATERAL (
+		 FROM ` + leads + ` lead CROSS JOIN LATERAL (
 			SELECT sn.neighbour_id, sn.similarity FROM song_neighbours sn
-			WHERE sn.song_id = own.track_id
+			WHERE sn.song_id = lead.track_id
 			ORDER BY sn.similarity DESC, sn.neighbour_id LIMIT ` + fmt.Sprint(similarPerSong) + `
 		 ) n
 		 JOIN tracks nt ON nt.id = n.neighbour_id
@@ -60,8 +67,12 @@ func (d Definition) artistSongs(args *sqlArgs) string {
 }
 
 // similar is an SQL predicate on the songs `tracks t` the definition plays:
-// this one is a similar song of an artist station, not the artist's.
+// this one is a similar song of an artist or playlist station, not the
+// artist's or on the playlist.
 func (d Definition) similar(args *sqlArgs) string {
+	if d.PersonalPlaylistID != "" {
+		return `t.id NOT IN (` + d.playlistSongs(args) + `)`
+	}
 	if d.ArtistID == "" {
 		return `FALSE`
 	}
@@ -149,9 +160,9 @@ func (s *Service) updateArtistStation(ctx context.Context, userID string, st Sta
 	return s.Get(ctx, userID, st.ID)
 }
 
-// similarSongs is the similar songs switch of an artist station as the
-// request sets it. Enhance does too: it is the button apps from before artist
-// stations show.
+// similarSongs is the similar songs switch of an artist or playlist station as
+// the request sets it. Enhance does too: it is the button apps from before
+// these stations show.
 func (r Request) similarSongs(current bool) bool {
 	switch {
 	case r.SimilarSongs != nil:

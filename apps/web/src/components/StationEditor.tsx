@@ -121,6 +121,8 @@ function ArtistStationSize({ artist, similarSongs }: { artist: ArtistPage; simil
  * and similar songs change.
  *
  * A song station starts from the menu of a song. Only its name changes here.
+ * One of the user's own playlist starts from the page of the playlist; its name
+ * and similar songs change here.
  */
 export function StationEditor({
   open,
@@ -152,10 +154,12 @@ export function StationEditor({
   const genreStation = station?.kind === 'genre';
   /** Everything else about it is fixed. */
   const nameOnly = genreStation || !!station?.song;
+  /** Plays one thing, and similar songs if the user wants them. */
+  const one = station?.artist?.name ?? station?.personal_playlist?.name;
   const newArtistStation = !station && from === 'artist';
   const artistPage = useArtist(open && newArtistStation ? artist?.id : undefined);
   const existing = newArtistStation ? artistPage.data?.station : undefined;
-  const pool = usePoolGenres(nameOnly || station?.artist || newArtistStation ? [] : allPlaylists ? 'all' : playlistIds);
+  const pool = usePoolGenres(nameOnly || one !== undefined || newArtistStation ? [] : allPlaylists ? 'all' : playlistIds);
 
   useEffect(() => {
     if (!open) return;
@@ -182,12 +186,15 @@ export function StationEditor({
   // A new artist station is called after the artist until the user types a name.
   const shownName = newArtistStation && !nameEdited ? (artist?.name ?? '') : name;
   const named = !!shownName.trim();
-  const canSave = newArtistStation ? !!existing || (!!artist && !artistPage.isLoading && named) : named && (nameOnly || !!station?.artist || hasPool);
+  const canSave = newArtistStation ? !!existing || (!!artist && !artistPage.isLoading && named) : named && (nameOnly || one !== undefined || hasPool);
   const body: StationRequest = newArtistStation
     ? // Without a name the server takes the artist's, cut to the longest name it allows.
       { artist_id: artist?.id, similar_songs: similarSongs, ...(nameEdited && { name: name.trim() }) }
     : station?.artist
       ? { name: name.trim(), similar_songs: similarSongs }
+      : station?.personal_playlist
+        ? // Its name follows the playlist's until the user gives it one.
+          { ...(name.trim() !== station.name && { name: name.trim() }), similar_songs: similarSongs }
       : nameOnly
         ? { name: name.trim() }
         : allPlaylists
@@ -276,8 +283,15 @@ export function StationEditor({
               <ErrorText error={artistPage.error} />
             </>
           ))
-        ) : station?.artist ? (
-          <SimilarSwitch name={station.artist.name} checked={similarSongs} onChange={setSimilarSongs} />
+        ) : one !== undefined ? (
+          <>
+            <SimilarSwitch name={one} checked={similarSongs} onChange={setSimilarSongs} />
+            {station?.personal_playlist && (
+              <p className="text-sm text-muted">
+                This station plays your playlist {quoted(one)} as it is now. It goes by the name of the playlist until you give it another.
+              </p>
+            )}
+          </>
         ) : station?.song ? (
           <p className="text-sm text-muted">
             This station plays {quoted(station.song.title)} and songs from your library that sound like it. Only its name changes. For another song, choose

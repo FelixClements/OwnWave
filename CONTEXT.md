@@ -44,6 +44,10 @@ _Avoid_: artist radio, artist mix, seed station
 A personal station a user starts from one song, at most one per song. It plays that song first and then up to fifty similar songs. It goes on without the song when that leaves the library.
 _Avoid_: song radio, track station, seed station, similar track
 
+**Playlist station**:
+A personal station a user starts from one of their personal playlists, at most one per playlist. It plays the songs on it as they are now and, unless switched off, similar songs. It is deleted with the playlist.
+_Avoid_: playlist radio, playlist mix, station from playlists (that is one of Spotify playlists)
+
 **Daily station**:
 A personal station that OwnWave makes for one user and renews every day: a daily mix or Rediscover. Nobody can change or delete it, and nobody else sees it.
 _Avoid_: generated station, auto station (that is a genre station)
@@ -57,7 +61,7 @@ A daily station of up to 100 songs that the user gave a **like** and has not hea
 _Avoid_: rediscovery, forgotten songs, throwback, daily mix (that is of one genre)
 
 **Similar song**:
-A library song that sounds like the artist's songs but does not credit the artist (on an artist station), or that sounds like the song a station starts from or the last songs that played.
+A library song that sounds like the artist's songs but does not credit the artist (on an artist station), that sounds like the songs on a playlist and is not on it (on a playlist station), or that sounds like the song a station starts from or the last songs that played.
 _Avoid_: library pick (that is a playlist's), recommendation, related song
 
 ### Taste

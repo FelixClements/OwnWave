@@ -48,9 +48,11 @@ func NewService(pool *pgxpool.Pool, opts ...Option) *Service {
 }
 
 // stationColumns reads a station; an all-playlists station lists every
-// playlist there is now, and a style station names its style's genre.
+// playlist there is now, a style station names its style's genre, and a
+// playlist station has changed when its playlist has.
 const stationColumns = `
-	s.id::text, s.name, s.user_id IS NULL, s.auto_genre IS NOT NULL, s.all_playlists, s.genres, s.enhance, s.updated_at,
+	s.id::text, ` + stationName + `, s.user_id IS NULL, s.auto_genre IS NOT NULL, s.all_playlists, s.genres, s.enhance,
+	GREATEST(s.updated_at, (SELECT pp.updated_at FROM personal_playlists pp WHERE pp.id = s.personal_playlist_id)),
 	CASE WHEN s.all_playlists
 	     THEN COALESCE((SELECT array_agg(p.id::text ORDER BY p.id) FROM playlists p), '{}')
 	     ELSE COALESCE((SELECT array_agg(sp.playlist_id::text ORDER BY sp.playlist_id)
@@ -60,7 +62,13 @@ const stationColumns = `
 	COALESCE(s.artist_id::text, ''), COALESCE((SELECT ca.name FROM credited_artists ca WHERE ca.id = s.artist_id), ''),
 	COALESCE(s.song_track_id::text, ''), COALESCE((SELECT so.song_id::text FROM songs so WHERE so.track_id = s.song_track_id), ''),
 	COALESCE(s.song_title, ''), s.song_artist,
-	COALESCE(s.daily, ''), s.daily_genre, COALESCE(to_char(s.daily_on, 'YYYY-MM-DD'), '')`
+	COALESCE(s.daily, ''), s.daily_genre, COALESCE(to_char(s.daily_on, 'YYYY-MM-DD'), ''),
+	COALESCE(s.personal_playlist_id::text, ''),
+	COALESCE((SELECT pp.name FROM personal_playlists pp WHERE pp.id = s.personal_playlist_id), '')`
+
+// stationName is the name of `stations s`: a playlist station goes by that of
+// its playlist unless the user gave it one.
+const stationName = `COALESCE((SELECT pp.name FROM personal_playlists pp WHERE pp.id = s.personal_playlist_id AND NOT s.own_name), s.name)`
 
 // visibleTo is an SQL predicate on `stations s`: the station is the
 // user's (at placeholder userArg) or shared, and not a hidden genre station.
@@ -75,17 +83,22 @@ func scanStation(row pgx.Row) (Station, error) {
 	var genre bool
 	var artist artists.Ref
 	var song SongRef
+	var playlist PersonalPlaylistRef
 	var songNow, daily, dailyGenre, dailyOn string
 	err := row.Scan(&st.ID, &st.Name, &st.Shared, &genre, &st.AllPlaylists, &st.Genres, &st.Enhance, &st.UpdatedAt, &st.PlaylistIDs, &st.ParentGenre,
-		&artist.ID, &artist.Name, &song.ID, &songNow, &song.Title, &song.Artist, &daily, &dailyGenre, &dailyOn)
+		&artist.ID, &artist.Name, &song.ID, &songNow, &song.Title, &song.Artist, &daily, &dailyGenre, &dailyOn,
+		&playlist.ID, &playlist.Name)
 	st.Kind = KindCustom
 	st.MainGenres = []string{}
 	if genre {
 		st.Kind = KindGenre
 	}
+	similar := st.Enhance
 	if artist.ID != "" {
-		similar := st.Enhance
 		st.Artist, st.SimilarSongs = &artist, &similar
+	}
+	if playlist.ID != "" {
+		st.PersonalPlaylist, st.SimilarSongs = &playlist, &similar
 	}
 	if song.ID != "" {
 		if songNow != "" {
@@ -110,7 +123,7 @@ func (s *Service) List(ctx context.Context, userID string) ([]Station, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+stationColumns+` FROM stations s
 		WHERE `+visibleTo("$1")+` AND (s.daily IS NULL OR s.daily_active)
-		ORDER BY s.user_id IS NOT NULL, s.daily IS NOT NULL, s.daily_place, lower(s.name)
+		ORDER BY s.user_id IS NOT NULL, s.daily IS NOT NULL, s.daily_place, lower(`+stationName+`), s.id
 	`, userID)
 	if err != nil {
 		return nil, err
@@ -211,17 +224,22 @@ func (s *Service) visible(ctx context.Context, userID, id string) (Station, erro
 }
 
 // countTracks counts the songs the station plays for the user (bans and
-// hides excluded); for an artist station also the artist's and the similar
-// ones.
+// hides excluded); for an artist or playlist station also the artist's or the
+// playlist's, and the similar ones.
 func (s *Service) countTracks(ctx context.Context, userID string, st *Station) error {
 	def, args := st.Definition(), sqlArgs{userID, st.ID}
 	var similar int
 	err := s.pool.QueryRow(ctx, `
 		SELECT COUNT(*), COUNT(*) FILTER (WHERE `+def.similar(&args)+`) FROM tracks t
 		WHERE `+notBanned("$1")+` AND `+notHidden("$1", "$2")+` AND `+def.where(&args), args...).Scan(&st.TrackCount, &similar)
-	if err == nil && st.Artist != nil {
+	if err == nil && st.SimilarSongs != nil {
 		own := st.TrackCount - similar
-		st.ArtistTrackCount, st.SimilarTrackCount = &own, &similar
+		st.SimilarTrackCount = &similar
+		if st.Artist != nil {
+			st.ArtistTrackCount = &own
+		} else {
+			st.PlaylistTrackCount = &own
+		}
 	}
 	return err
 }
@@ -256,9 +274,13 @@ func setPlaylists(ctx context.Context, tx pgx.Tx, stationID string, ids []string
 }
 
 // Create stores a new custom station. Admins create shared stations, other
-// users personal ones. With an artist or a song it is a station of that:
-// always personal, and the one the user already has if there is one.
+// users personal ones. With an artist, a song or a personal playlist it is a
+// station of that: always personal, and the one the user already has if there
+// is one.
 func (s *Service) Create(ctx context.Context, user auth.User, req Request) (Station, error) {
+	if req.PersonalPlaylistID != nil {
+		return s.createForPlaylist(ctx, user, req)
+	}
 	if req.SongID != nil {
 		return s.createForSong(ctx, user, req)
 	}
@@ -313,13 +335,13 @@ func (s *Service) Create(ctx context.Context, user auth.User, req Request) (Stat
 	return s.Get(ctx, user.ID, id)
 }
 
-// errSimilarSongs refuses the switch on a station without an artist.
+// errSimilarSongs refuses the switch on a station that has none.
 var errSimilarSongs = fmt.Errorf("%w: similar_songs is for artist stations", ErrInvalid)
 
 // Update changes a custom station's name and/or definition. A genre
 // station only changes its name, which the refresh then keeps, a song station
-// too, and an artist station its name and similar songs. A daily station does
-// not change.
+// too, and an artist or playlist station its name and similar songs. A daily
+// station does not change.
 func (s *Service) Update(ctx context.Context, user auth.User, id string, req Request) (Station, error) {
 	st, err := s.changeable(ctx, user, id)
 	if err != nil {
@@ -337,8 +359,14 @@ func (s *Service) Update(ctx context.Context, user auth.User, id string, req Req
 	if req.SongID != nil {
 		return Station{}, errSongFixed
 	}
+	if req.PersonalPlaylistID != nil {
+		return Station{}, fmt.Errorf("%w: a station's playlist does not change; create another station", ErrInvalid)
+	}
 	if st.Artist != nil {
 		return s.updateArtistStation(ctx, user.ID, st, name, req)
+	}
+	if st.PersonalPlaylist != nil {
+		return s.updatePlaylistStation(ctx, user.ID, st, req)
 	}
 	if st.Song != nil {
 		return s.updateSongStation(ctx, user.ID, st, name, req)

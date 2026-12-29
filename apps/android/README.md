@@ -2,7 +2,7 @@
 
 Native client: Kotlin, Jetpack Compose, Media3. Plan and decisions: [docs/redesign/ANDROID.md](../../docs/redesign/ANDROID.md).
 
-Status: sign in, stations, lists of songs (library, liked, recently played, artists, releases, playlists), playlists of your own, saved releases and followed artists, artist and release pages, stations from an artist or a song, similar songs after a list, search with filters and recent searches, background playback with like and ban, Android Auto with stations and your own music, signed-in devices, downloads of stations and lists, use without a connection, and signed releases.
+Status: sign in, stations, lists of songs (library, liked, recently played, artists, releases, playlists), playlists of your own, saved releases and followed artists, artist and release pages, stations from an artist, a song or a playlist of your own, similar songs after a list, search with filters and recent searches, background playback with like and ban, Android Auto with stations and your own music, signed-in devices, downloads of stations and lists, use without a connection, and signed releases.
 
 Stations, releases, playlists and liked songs have a **Download** switch on their page. A station keeps its next 100 songs (50 or 200 in **Settings**), plays them without a connection until all were heard, and then starts over. Once a day, and when something changes, the app brings downloads up to date: a station gets new songs for the played ones, and a list has what it has on the server. **Library > Downloads** shows all of them with their size and what failed, and plays or removes them. The app asks before a download of 1 GB or more.
 

@@ -106,7 +106,7 @@ Prometheus metrics are available to authenticated admins at `/api/admin/metrics`
 - The browser talks to a single origin. Caddy proxies `/api/*` to Go. Go sets an HttpOnly `ownwave_session` cookie; JSON APIs never return the raw session token.
 - Library, station, history, feedback, and stream endpoints require that cookie (or `Authorization: Bearer` for scripts).
 - Stream URLs are cookie-gated (`/api/stream/{id}`). Unauthenticated requests return 401.
-- The music catalog is shared, and so are playlists and playlist stations (only admins change them). Personal stations, listening history, and likes/bans are scoped to the signed-in user.
+- The music catalog is shared, and so are Spotify playlists and the stations of them (only admins change them). Personal stations, listening history, and likes/bans are scoped to the signed-in user.
 - The Go service reads Spotify playlists without a login (hourly check, daily sync per playlist), so it needs outbound HTTPS to `open.spotify.com`, `open.spotifycdn.com` and `api-partner.spotify.com`. It reads the `open.spotify.com/embed/playlist/…` page, then pages through every track with the web player's playlist query, the same way SoulLite does (ADR 0004). None of this is a documented API. If the full read fails, the sync keeps the embed page's tracks (about the first 100) and logs a warning; a failed sync is shown on the Playlists page and keeps the stored tracks.
 - Python analytics is an internal service. Go authenticates to it with `X-Internal-Token` (`ANALYTICS_API_SECRET`).
 - The first account (the admin) needs the setup token from `OWNWAVE_SETUP_TOKEN` or the `go` log, compared in constant time; see [First account](#first-account). After that, registration is invite-only.
