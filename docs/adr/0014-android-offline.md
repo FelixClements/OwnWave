@@ -369,6 +369,8 @@ L7. **The daily refresh is part of the daily check (D10)**, so there is one wake
       the total does not fit.
     - Nothing tells whether a release changed, so five are read each day, those that
       waited longest first. At most ten Spotify playlists are.
+    - A list that the server refuses, or fails at with a 500, stays as it is until the
+      next day, and the others go on. After three such answers in a row the round ends.
     - Ten stations with three played, 450 liked songs and ten each of both playlists and
       releases take 16 requests, half a second apart, and those of D10.
 

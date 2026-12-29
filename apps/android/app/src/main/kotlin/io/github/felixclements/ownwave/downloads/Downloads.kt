@@ -586,7 +586,7 @@ class Downloads(
                     if (opened !== o) return@synchronized
                     val list = shelf.lists[key] ?: return@synchronized
                     val next = how(list) ?: return@synchronized
-                    val changed = DownloadList(next.source, next.songs.map { it.id }.distinct(), now(), next.mark, again = list.again && touches != touches(key))
+                    val changed = DownloadList(next.source, next.songs.map { it.id }.distinct(), next.read ?: now(), next.mark, again = list.again && touches != touches(key))
                     val turns = if (next.turns.isEmpty()) emptyMap() else mapOf(changed.key to next.turns)
                     commit(spared(DownloadChange(songs = told(next.songs, bans), lists = listOf(changed), turns = turns), setOf(key) - changed.key), plans = false)
                 }

@@ -111,6 +111,17 @@ class DownloadedStationTest {
         assertEquals(100, p.kept.size)
     }
 
+    @Test fun `what was played on another device counts also when the station was read again on the same day`() = phone { p ->
+        val before = p.kept
+        p.pass(HOUR)
+        lists.play("one", before[3])
+        p.pass(3 * HOUR)
+        p.downloads.touch(anna.owner, Source.station("one"))
+        p.pass(DAY)
+        assertFalse(before[3] in p.kept)
+        assertEquals(100, p.kept.size)
+    }
+
     @Test fun `a play that still waits in the outbox does not come back as an unheard song`() = phone(pool = 120) { p ->
         val before = p.kept
         val played = before.take(30)
@@ -394,7 +405,7 @@ class DownloadedStationTest {
     @Test fun `a refresh that the server ends in the middle goes on later, and does nothing twice`() = phone { p ->
         val before = p.kept
         p.plays(before[0])
-        lists.instead["queue one"] = Answer.Failed(500)
+        lists.instead["queue one"] = Answer.Failed(502)
         p.pass(DAY - 5 * MINUTE)
         lists.instead.clear()
         p.pass(HOUR)

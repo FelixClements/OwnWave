@@ -44,7 +44,14 @@ interface ListKeeper {
     suspend fun remove(key: String)
 }
 
-class ListUpdate(val source: Source, val songs: List<Song>, val mark: String, val turns: Map<String, Turn> = emptyMap())
+class ListUpdate(
+    val source: Source,
+    val songs: List<Song>,
+    val mark: String,
+    val turns: Map<String, Turn> = emptyMap(),
+    /** The list counts as read then. Null: now. */
+    val read: Long? = null,
+)
 
 /** The kinds of [Source] that can be downloaded, and are kept up to date. */
 val Source.canDownload get() = type in setOf(Source.STATION, Source.LIKED, Source.RELEASE, Source.PLAYLIST, Source.PERSONAL_PLAYLIST)
@@ -114,8 +121,8 @@ private fun rulesOf(mark: String) = mark.substringBefore('|')
  * changed as soon as that is possible. It asks as little as it can: one request tells for all stations,
  * and one for all playlists of a kind, which of them are another now.
  *
- * A list is changed only by an answer that is clear and complete. After a 4xx it stays as it is until the
- * next day, and anything else ends the round, which goes on later with those that are left.
+ * A list is changed only by an answer that is clear and complete. After a 4xx or a 500 it stays as it is
+ * until the next day, and anything else ends the round, which goes on later with those that are left.
  */
 class ListRefresh(private val server: ListServer, private val now: () -> Long = System::currentTimeMillis) {
     private val reader = ListReader(server)
@@ -143,12 +150,13 @@ class ListRefresh(private val server: ListServer, private val now: () -> Long = 
             val answer = said.answer
             when {
                 answer == Answer.Done -> refusals = 0
-                answer !is Answer.Refused -> {
+                // A 500 can be about this list alone, and must not hold up the others and the downloads.
+                answer !is Answer.Refused && answer != BROKEN -> {
                     refusals = 0
                     ended = answer
                 }
-                // The server is another one, or something is in front of it.
-                ++refusals >= MOST_REFUSALS -> ended = Answer.Failed(answer.code)
+                // The server is another one, or something is in front of it, or it is not well.
+                ++refusals >= MOST_REFUSALS -> ended = BROKEN
             }
             return said
         }
@@ -273,15 +281,16 @@ class ListRefresh(private val server: ListServer, private val now: () -> Long = 
             if (due.isEmpty()) return
             val all = get { server.stations(session) }.value ?: return due.forEach { leave(it) }
             val since = due.filter { it.isOld }.minOfOrNull { it.read }
-            val plays = if (since == null) emptyList() else playsSince(since - CLOCKS_MS)
+            val plays = since?.let { playsSince(it - CLOCKS_MS) }
             for (list in due) {
                 if (ended != null) return
                 val id = list.source.id.orEmpty()
                 val said = all.find { it.id == id }?.let { Said(Answer.Done, it) } ?: get { server.station(session, id) }
                 val station = said.value
                 if (station != null) {
-                    val heard = plays.filter { it.stationId == id && it.at > list.read - CLOCKS_MS }.groupBy({ it.trackId }, { it.at })
-                    station(list, station, heard.mapValues { (_, at) -> at.max() })
+                    val heard = plays.orEmpty().filter { it.stationId == id && it.at > list.read - CLOCKS_MS }.groupBy({ it.trackId }, { it.at })
+                    // Without the plays the next refresh asks for those since the last time that they were known.
+                    station(list, station, heard.mapValues { (_, at) -> at.max() }, if (plays == null) list.read else now())
                 } else if (said.answer == GONE) {
                     keeper.remove(list.key)
                 } else {
@@ -290,18 +299,18 @@ class ListRefresh(private val server: ListServer, private val now: () -> Long = 
             }
         }
 
-        /** What was played on any device, also on this one. It tells for all stations at once. */
-        private suspend fun playsSince(since: Long): List<PlayedThere> {
+        /** What was played on any device, also on this one. It tells for all stations at once. Null: the server did not say. */
+        private suspend fun playsSince(since: Long): List<PlayedThere>? {
             val all = ArrayList<PlayedThere>()
             while (all.size < MOST_PLAYS) {
-                val page = get { server.plays(session, all.size) }.value ?: break
+                val page = get { server.plays(session, all.size) }.value ?: return null
                 all += page
                 if (page.size < MAX_PAGE || page.last().at < since) break
             }
             return all
         }
 
-        private suspend fun station(list: DownloadList, station: StationNow, elsewhere: Map<String, Long>) {
+        private suspend fun station(list: DownloadList, station: StationNow, elsewhere: Map<String, Long>, read: Long) {
             val id = station.id
             val touches = keeper.touches(list.key)
             val source = list.source.copy(name = station.name)
@@ -323,7 +332,7 @@ class ListRefresh(private val server: ListServer, private val now: () -> Long = 
                 // There is nothing to exchange. The played ones go to the end.
                 return keeper.update(list.key, touches) { now ->
                     val heard = turns(now.songs)
-                    ListUpdate(source, StationOrder.fresh(now.songs, heard, emptyList(), most).mapNotNull { keeper.shelf.songs[it]?.song }, station.mark, heard)
+                    ListUpdate(source, StationOrder.fresh(now.songs, heard, emptyList(), most).mapNotNull { keeper.shelf.songs[it]?.song }, station.mark, heard, read)
                 }
             }
 
@@ -341,13 +350,14 @@ class ListRefresh(private val server: ListServer, private val now: () -> Long = 
                 val songs = StationOrder.fresh(now.songs, heard, answer, most) {
                     keeper.shelf.songs[it]?.banned == false && chosen.choices.hidden(id, it) != true && if (tellsAll) it in there else it !in hidden
                 }
-                ListUpdate(source, songs.mapNotNull { there[it] ?: keeper.shelf.songs[it]?.song }, station.mark, heard.filterKeys { it in songs })
+                ListUpdate(source, songs.mapNotNull { there[it] ?: keeper.shelf.songs[it]?.song }, station.mark, heard.filterKeys { it in songs }, read)
             }
         }
     }
 
     private companion object {
         val GONE = Answer.Refused(404)
+        val BROKEN = Answer.Failed(500)
 
         const val RECENT_MS = 6 * 3_600_000L
         const val WHOLE_MS = 7 * 24 * 3_600_000L

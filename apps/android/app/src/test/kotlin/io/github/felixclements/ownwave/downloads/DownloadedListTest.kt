@@ -206,6 +206,20 @@ class DownloadedListTest {
         assertEquals(1, lists.requests.size)
     }
 
+    @Test fun `a list that the server fails at does not hold up the others`() = phone(mine to ids(1..5), spotify to ids(6..9)) { p ->
+        lists.instead["page personal_playlist p 0"] = Answer.Failed(500)
+        p.there(mine, ids(1..4))
+        p.there(spotify, ids(6..12))
+        p.pass(DAY)
+        assertEquals("as it was", ids(1..5), p.kept(mine))
+        assertEquals(ids(6..12), p.kept(spotify))
+        assertEquals("the new songs are here", 12, p.onDisk.size)
+        assertEquals("asked once a day", 1, lists.requests.count { it == "page personal_playlist p 0" })
+        lists.instead.clear()
+        p.pass(DAY)
+        assertEquals(ids(1..4), p.kept(mine))
+    }
+
     // --- Liked songs -----------------------------------------------------------------------------
 
     @Test fun `a like that waits counts already, and an unlike too`() = phone(Source.Liked to ids(1..5), album to ids(20..24)) { p ->
