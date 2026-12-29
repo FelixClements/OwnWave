@@ -19,6 +19,7 @@ Detail for [Phase 5 of the redesign plan](PLAN.md#phase-5-android-app).
 
 - **Build:** `cd apps/android && ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug`. You need JDK 21 and the SDK platform `android-37.0`. On the dev box, the toolchain is in `~/Android`: JDK, Gradle and an SDK with platforms 36 and 37.0.
 - **Emulator:** the AVD `t3_pixel` (Android 16), opened through the T3 Device panel. Install with `ANDROID_SERIAL=emulator-5554 ./gradlew :app:installDebug`. The DHU for Android Auto (SDK extras `extras;google;auto`) needs a desktop window, and a phone with the real Android Auto app: the AVD has only its stub, and the app comes from the Play Store, which needs an account.
+- **Without a server:** a small proxy between the emulator and a dev server, which refuses, hangs or answers 502, shows more than flight mode does, and counts requests. `adb shell cmd connectivity airplane-mode enable` is flight mode.
 - **Auto smoke test:** sign in on the emulator, then `./gradlew :app:installDebug :app:installDebugAndroidTest` and `adb shell am instrument -w io.github.felixclements.ownwave.test/androidx.test.runner.AndroidJUnitRunner`. Do not use `connectedDebugAndroidTest`: it uninstalls the app afterwards and so deletes the sign-in (this happened once, which left an unused device token on the server).
 - **Versions:** they are pinned in `apps/android/gradle/libs.versions.toml`. Notes from the scaffold:
   - `kotlinx-coroutines` is 1.10.2 because 1.12.0 could not be resolved from Maven Central.
@@ -80,7 +81,7 @@ This has to be fixed before PR 1 can be tested on a real phone. Options:
 2. Add a second host (for example `ownwave-api.silver-sand.com`) with no gate that serves `/api/*` only. Same exposure as option 1, clearer logs, and one more DNS name and certificate.
 3. Authentik outpost tokens or a VPN on the phone. This is heavy for the car, so it is not recommended.
 
-CrowdSec bans bursts of 4xx responses (`http-probing`; this happened on 2026-11-04 with cover 404s). The app has to avoid such bursts. On the first 401 it stops every request and goes back to login. It never retries 4xx responses, and it caches covers on disk. Covers without art already return 204.
+CrowdSec bans bursts of 4xx responses (`http-probing`; this happened on 2026-11-04 with cover 404s). The app has to avoid such bursts. On the first 401 it stops every request and asks to sign in again. It never retries 4xx responses, and it caches covers on disk. Covers without art already return 204.
 
 Once the Caddy change is made, it goes in the infra wiki (`apps/ownwave`, `infrastructure/vps`, changelog).
 
@@ -127,6 +128,10 @@ apps/android/
   ✅ downloads/              ListRefresh (keeps lists up to date), ListServer (its requests), StationOrder (what a station
                              keeps and plays; pure Kotlin), DownloadSwitches (what a page asks for), ListStatus (progress, sizes)
   ✅ playback/StationSongs.kt  the songs of a station: from the server, or from the downloads without an answer
+  ✅ playback/CarDownloads.kt  what a car shows and finds without the server; pure Kotlin
+  ✅ reach/                  Reach (whether the server can be asked, and why not), ReachInterceptor (keeps requests to it)
+  ✅ downloads/DownloadSearch.kt, data/TextSearch.kt  search through the downloads, by the rules of the server; pure Kotlin
+  ✅ ui/offline/             the line above the player, the pages made of downloads, "Sign in again"
   ✅ ui/downloads/           DownloadSwitch (the same on each page), DownloadMarks (the mark in a row), DownloadsScreen
   ✅ data/ResumeStore.kt     last station or list, track (with its artists) and position (DataStore "resume")
   app/src/androidTest/…/AutoBrowseSmokeTest.kt  manual smoke test against a signed-in device
@@ -143,7 +148,7 @@ The login screen asks for a server URL, a username and a password.
 - **Server URL:** reduced to its origin. `https://` is added when no scheme is given. `http://` is allowed only in debug builds, for a dev server such as `http://10.0.2.2:8080`. The release network security config is HTTPS only.
 - **Sign-in:** calls `POST /api/auth/device` with `device_name = Build.MODEL` and stores `{server, token, user}`.
 - **Bearer header:** `AuthInterceptor` adds it only to requests with the stored scheme, host and port.
-- **401:** the app clears the session and shows the login screen, and the player stops. What waits in the outbox stays for when the same user signs in again.
+- **401:** the app forgets the token and asks to sign in again, over what is open. Downloads play on, and what waits in the outbox stays (`SessionStore.expire`, issue #204). Another user who signs in starts from nothing.
 - **Sign out:** calls `POST /api/logout`, then clears the session.
 - **Redirects:** OkHttp does not follow them. A 3xx, or a non-JSON 200, shows "The server did not answer like OwnWave" (a login gate in front of the server).
 - **Backups:** off (`allowBackup=false`, data extraction rules exclude everything), because the token is bound to this device's Keystore key.
@@ -155,8 +160,8 @@ How it was built, where it differs from the plan below:
 - **Like and ban:** the session publishes the current track's like state in its session extras, and the phone UI reads it from there. In the notification, like sits in the back-secondary slot and ban in the overflow.
 - **Unlike:** the generated `PlaybackApi.deleteFeedback` cannot work, because Retrofit refuses `@Body` on `@DELETE`. `ApiFactory.FeedbackApi` makes that one call with `@HTTP(method = "DELETE", hasBody = true)`. A unit test covers it.
 - **No retries on 4xx:** ExoPlayer's default load policy retries failed loads. `NoRetryOnClientErrors` stops that for 4xx responses.
-- **Errors:** a track the server cannot serve (4xx other than 401/429, or a file that cannot be parsed or decoded) is removed and skipped, at most 3 in a row. Network errors, 401 and 429 pause playback instead.
-- **Sign-out:** the service watches the session. Signing out, or a 401 (which signs out), stops the player and clears the queue.
+- **Errors:** a track the server cannot serve (4xx other than 401/429, or a file that cannot be parsed or decoded) is removed and skipped, at most 3 in a row. Network errors and 429 pause playback instead. When the server is away, or after a 401, the downloads go on (issue #204).
+- **Sign-out:** the service watches the session. Signing out, or another user, stops the player and clears the queue.
 - **Length while transcoding:** the first play of a track in a new quality has no known length. The UI then shows the queue's `duration_seconds` and disables seeking.
 - **Settings:** Wi-Fi offers original, high, normal and low. Mobile data offers high, normal and low. `aac` is not offered.
 
@@ -172,6 +177,7 @@ The plan:
 - **Without a connection:** plays, listens, likes, bans and hidden songs go into the outbox (`outbox/`, issue #201), which keeps them on the disk and sends them in order when the server can be reached, also when the app is gone. The rules are in [ADR 0014](../adr/0014-android-offline.md#decisions-for-the-outbox-201).
 - **Downloads:** pages say which lists are wanted with `Downloads.change`, and a job downloads their songs, two at a time (`downloads/`, issue #202). `DownloadsFirst` gives the player the file of a song that is here, without a request. Constant bitrate seeking is on, because AAC files and some MP3 files have no index; streams of them can now seek too. The rules are in [ADR 0014](../adr/0014-android-offline.md#decisions-for-the-downloads-on-android-202).
 - **Downloaded stations and lists** (issue #203): `StationSongs` asks the server, and takes the downloads when it gives no answer, in the order of `StationOrder.offline`. The service tells `Downloads` which songs had their turn and which are in the player's line. `ListRefresh` runs with the daily check and after a change, and replaces only what was played. The rules are in [ADR 0014](../adr/0014-android-offline.md#decisions-for-stations-and-lists-on-android-203).
+- **Without the server** (issue #204): `Reach` knows whether it can be asked and why not, and `ReachInterceptor` keeps every request to that. `PlaybackQueue.reachChanged` leaves only songs that are here in the player's line, and brings the others back. `onAway` goes to the next one that is here. The rules are in [ADR 0014](../adr/0014-android-offline.md#decisions-for-using-the-app-without-a-connection-204).
 - **Like and ban:** custom `SessionCommand`s, shown through `setMediaButtonPreferences` (heart and block icons) in the notification and in Auto. Ban removes the item and skips. Both go through the outbox.
 - **Buffering:** `DefaultLoadControl` with a modest buffer (about 30 s minimum, 120 s maximum). It is enough for tunnels in the car without fetching a whole track over mobile data. The first play of a track in a new quality streams while the server transcodes it (no Content-Length), so the seek bar may be unknown until the transcode is cached.
 - **Audio focus and noisy audio:** `setAudioAttributes(..., handleAudioFocus = true)` and `setHandleAudioBecomingNoisy(true)`.
@@ -195,6 +201,7 @@ How it was built:
 - **Signed out:** browse and search return `ERROR_SESSION_AUTHENTICATION_EXPIRED` with "Sign in to OwnWave on your phone", which Auto shows.
 - **Voice:** a `searchQuery` in `onSetMediaItems` plays the first playable hit of `/api/search/stations`. An empty query ("play OwnWave") goes on with the list that played last, or else plays the last station, or the most recent one. The activity also has the `MEDIA_PLAY_FROM_SEARCH` filter (lint requires it) and sends the query to the service through a `MediaController`.
 - **Resume:** a `ResumePoint` (station or list, track and its metadata, position) is saved on every track change and pause, and every 10 s. `onPlaybackResumption` gives only that track at its position, so it starts at once. The queue reads the rest while it plays. When `isForPlayback` is false, nothing is fetched. A `MediaButtonReceiver` lets a Bluetooth play button start it. Sign-out clears the point.
+- **Without the server** (issue #204): `CarDownloads` answers from the downloads, in the same tree, and voice and search look through them. When `Reach` changes, the folders that were opened are announced with `notifyChildrenChanged`. Only browsers that subscribe the way of `MediaBrowserCompat` hear of that, as a car does: a plain platform `MediaBrowser` gets the children once.
 - **Artwork:** every cover, including track covers in the notification and the phone UI, is a `content://` URI from `ArtworkProvider`. The provider allows 4 fetches at a time, so a grid of covers does not burst the server. Only `stations`, `playlists`, `tracks`, `releases` and `personal-playlists` with plain ids are allowed, and the last only for the app itself and car hosts. It serves only `image/*` responses. A 204 or 404 gets a generated placeholder PNG. The session's bitmap loader reads `content://` through `DefaultDataSource`.
 - **Thumbs:** the like and ban `CommandButton`s from PR 2 are the custom actions Auto shows. Not yet checked in Auto.
 
@@ -249,6 +256,7 @@ The original plan:
   - ✅ Outbox: `AnswersTest` (what each answer means, `Retry-After`, pauses), `OutboxTest` (a server, a phone and a clock that are not real), `OutboxFileTest`, `ChosenAnswersTest`, and the requests in `PlaybackRepositoryTest`.
   - ✅ Downloads: `DownloadsTest` (a server, a phone, a disk and an Android that starts jobs, with a clock that is not real), `DownloadsFileTest`, `DownloadRequestsTest` (the requests, and the whole way to a file, against `MockWebServer`), and `FileOrStreamTest`.
   - ✅ Stations and lists to download: `StationOrderTest`, `DownloadedStationTest` and `DownloadedListTest` (refreshing, with a server that changes, fails and forgets), `ListRequestsTest` (against `MockWebServer`), `StationSongsTest` (with and without an answer), `DownloadSwitchesTest`, and `DownloadMarksTest`.
+  - ✅ Without the server: `ReachTest` (a clock and a server that are not real), `ReachInterceptorTest` (against `MockWebServer`), `OfflineQueueTest` (the connection goes and comes during stations and lists), `CarDownloadsTest`, `TextSearchTest`, `DownloadSearchTest`, `ShowsDownloadsTest`, and the ended session in `SessionStoreTest` and `AccountRepositoryTest`.
 - **Smoke test (manual):** `AutoBrowseSmokeTest`, 8 tests against a signed-in device (see "Picking this up later"). It is not run in CI.
 - **Manual:** emulator or phone through the T3 device panel. Android Auto through the Desktop Head Unit (DHU, in the SDK extras) with "unknown sources" turned on in Auto's developer settings.
 - `openapi_test.go` already keeps the spec complete. The Android build checks that the spec still generates and compiles against the app.

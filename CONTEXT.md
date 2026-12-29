@@ -138,6 +138,22 @@ _Avoid_: heard mark, played flag
 Bringing it to what the server has now, once a day and after a change. Songs not played yet stay on a station.
 _Avoid_: sync, reload (that is a page)
 
+**Offline** (of the app):
+The app cannot or may not ask the server, and goes on with its downloads. It has a reason: no connection, the server is away, or "Only downloads" is on.
+_Avoid_: disconnected, airplane mode (that is one cause of it)
+
+**Server away**:
+The phone has a network, and no answer of OwnWave comes through it: it is refused, nothing comes back, or something in front of the server answers.
+_Avoid_: server down (it may only be out of reach)
+
+**Only downloads**:
+The switch with which the user keeps the app offline, to save data. Likes, plays and new downloads are still sent and fetched.
+_Avoid_: offline mode, data saver
+
+**Ended session**:
+The server no longer knows the sign-in of this phone. It is not offline and not signed out: downloads play on, what waits in the outbox stays, and the app asks to sign in again.
+_Avoid_: logged out, expired user
+
 **Part**:
 The beginning of a download that is not finished. It never plays.
 _Avoid_: chunk, half download

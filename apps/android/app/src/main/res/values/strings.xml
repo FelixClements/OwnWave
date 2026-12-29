@@ -78,7 +78,6 @@
     <string name="downloads_station_size">Songs of a station</string>
     <string name="downloads_station_size_hint">So many songs each downloaded station keeps. Once a day, on Wi-Fi, new ones take the place of those that were played.</string>
     <string name="downloads_open">Show all downloads</string>
-    <string name="downloads_offline">There is no connection. The play buttons here work without one, and pages may not open.</string>
     <string name="downloads_counted">A song that is in more than one of these counts in each of them, and once in the total.</string>
     <string name="downloads_empty">No downloads yet</string>
     <string name="downloads_empty_hint">Open a station, a release, a playlist or your liked songs, and switch on “Download”. Then it plays here without a connection.</string>

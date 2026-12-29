@@ -44,7 +44,6 @@ import io.github.felixclements.ownwave.downloads.hasFailed
 import io.github.felixclements.ownwave.downloads.shown
 import io.github.felixclements.ownwave.downloads.statusOf
 import io.github.felixclements.ownwave.playback.Source
-import io.github.felixclements.ownwave.reach.Why
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.common.AppData
 import io.github.felixclements.ownwave.ui.common.Art
@@ -56,7 +55,6 @@ import io.github.felixclements.ownwave.ui.common.PagePad
 import io.github.felixclements.ownwave.ui.common.PageTitle
 import io.github.felixclements.ownwave.ui.common.SectionHeader
 import io.github.felixclements.ownwave.ui.common.TopSpacer
-import io.github.felixclements.ownwave.ui.offline.LocalWhy
 import io.github.felixclements.ownwave.ui.offline.OnlyDownloadsSwitch
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.player.playsOn
@@ -83,7 +81,6 @@ fun DownloadsScreen() {
     val downloads = context.container.downloads
     val switches = LocalDownloadSwitches.current
     val now by remember { downloads.state.map(::overview).flowOn(Dispatchers.Default) }.collectAsStateWithLifecycle(remember { overview(downloads.state.value) })
-    val why = LocalWhy.current.value
     var removing by remember { mutableStateOf<Pair<DownloadList, ListStatus>?>(null) }
 
     LazyColumn(state = rememberPageListState(), modifier = Modifier.fillMaxSize()) {
@@ -94,7 +91,6 @@ fun DownloadsScreen() {
                 Column(Modifier.padding(horizontal = PagePad).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OnlyDownloadsSwitch()
                     DownloadsStatus(now.state.status)
-                    if (why == Why.NO_NETWORK && now.lists.isNotEmpty()) Note(stringResource(R.string.downloads_offline))
                     if (now.lists.sumOf { (_, status) -> status.done } > now.state.shelf.songs.values.count { it.file != null }) Note(stringResource(R.string.downloads_counted))
                 }
             }
