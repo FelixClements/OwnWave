@@ -227,7 +227,8 @@ and an end.
   after a change and when the page is hidden or closed, not while a song plays
   on. The way back to queued songs that have played is not kept.
 - **Two tabs**: the one that changed something last is kept. Signing out in one
-  removes it, and the other stops writing.
+  removes it, and the other stops writing and shows the login page. When somebody
+  signs in, the other tabs show that user too: they share the session.
 - **After a reload** nothing is streamed or counted until Play. The current song
   and the bans are checked at once, other songs that are gone are passed over.
 - **The song menu** is one component for every row. A new entry goes in one place.

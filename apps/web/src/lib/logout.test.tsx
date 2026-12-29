@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { hideMessage, showMessage } from '@/lib/message';
 import { TestAudio, admin, at, bar, paged, playing, renderAt, settle, signedIn, songs, type Handler } from '@/test-app';
@@ -226,5 +226,68 @@ describe('Logging out', () => {
     cleanup();
     renderAt('/'); // that was once
     expect(await screen.findByRole('button', { name: 'Account: felix' })).toBeInTheDocument();
+  });
+
+  describe('with a second tab open', () => {
+    /** What another tab stored, as the browser tells this one. */
+    const elsewhere = (key: string, value: string | null) => {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      act(() => void window.dispatchEvent(new StorageEvent('storage', { key, newValue: value, storageArea: localStorage })));
+    };
+
+    it('shows the login page there too, and stops the music', async () => {
+      const { paths } = server();
+      renderAt('/library?tab=tracks');
+      await user.click(await screen.findByRole('button', { name: 'Play Title t1 by Oxia' }));
+      at(20);
+      await waitFor(() => expect(localStorage.getItem('ownwave.user')).toBe(admin.id));
+      elsewhere('ownwave.user', null);
+      elsewhere('ownwave.logout', '1');
+      expect(await loginPage()).toBeInTheDocument();
+      expect(playing()).toBeUndefined();
+      expect(localStorage.getItem(`ownwave.queue.${admin.id}`)).toBeNull();
+      await settle();
+      expect(paths()).not.toContain('POST /api/logout'); // the other tab does that
+    });
+
+    it('shows the next user there, from the start page on, and nothing of the first', async () => {
+      const { session, paths } = server();
+      renderAt('/library?tab=tracks');
+      await screen.findByRole('button', { name: 'Account: felix' });
+      elsewhere('ownwave.user', null);
+      elsewhere('ownwave.logout', '1');
+      await loginPage();
+      session.user = sam;
+      elsewhere('ownwave.logout', null);
+      elsewhere('ownwave.user', sam.id);
+      expect(await screen.findByRole('button', { name: 'Account: sam' })).toBeInTheDocument();
+      expect(within(screen.getByRole('complementary', { name: 'Sidebar' })).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+      expect(paths()).not.toContain('POST /api/login');
+    });
+
+    it('follows another user also without a log out, and after it slept', async () => {
+      const { session } = server();
+      renderAt('/library?tab=tracks');
+      await screen.findByRole('button', { name: 'Account: felix' });
+      session.user = sam;
+      localStorage.setItem('ownwave.user', sam.id); // nobody told this tab
+      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+      expect(await screen.findByRole('button', { name: 'Account: sam' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Account: felix' })).not.toBeInTheDocument();
+    });
+
+    it('stays as it is while the same user is signed in', async () => {
+      const { calls } = server();
+      renderAt('/library?tab=tracks');
+      await screen.findByRole('button', { name: 'Account: felix' });
+      await settle();
+      const before = calls.length;
+      elsewhere('ownwave.user', admin.id);
+      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+      await settle();
+      expect(calls).toHaveLength(before);
+      expect(screen.getByRole('button', { name: 'Account: felix' })).toBeInTheDocument();
+    });
   });
 });

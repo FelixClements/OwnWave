@@ -21,6 +21,8 @@ const (
 	// mostSongs is the share of the library's songs above which being new says
 	// nothing: after a first scan, all of them are.
 	mostSongs = 0.5
+	// moreSongs is from how many songs a release comes before the smaller ones.
+	moreSongs = 3
 )
 
 // bannedSongs is a query for the ids of the songs the user $1 banned. A list
@@ -183,8 +185,9 @@ func (p *page) lists(ctx context.Context, ids map[string][]string) (map[source]I
 	return found, err
 }
 
-// newInLibrary is the releases that came in the last 30 days: those with a new
-// song by an artist the user follows first, and then the latest.
+// newInLibrary is the releases that came in the last 30 days: those with three
+// songs or more before the smaller ones, among them those with a new song by an
+// artist the user follows first, and then the latest.
 //
 // A release came when half of its songs were there. So one song that is added to
 // an old release, or whose file is replaced, does not make it new, and an album
@@ -199,7 +202,7 @@ func (p *page) newInLibrary(ctx context.Context) ([]Item, error) {
 			SELECT COUNT(*) FILTER (WHERE s.at > $2) > $3::float8 * COUNT(*) AS all_new
 			FROM (SELECT MIN(at) AS at FROM files GROUP BY song_id) s
 		), added AS (
-			SELECT s.release_id, PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY s.at) AS at
+			SELECT s.release_id, PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY s.at) AS at, COUNT(*) AS songs
 			FROM (
 				SELECT release_id, MIN(at) AS at FROM files
 				WHERE release_id IN (SELECT release_id FROM files WHERE at > $2) GROUP BY release_id, song_id
@@ -208,12 +211,12 @@ func (p *page) newInLibrary(ctx context.Context) ([]Item, error) {
 		SELECT r.id::text FROM added a JOIN releases r ON r.id = a.release_id AND `+library.IsRelease+`
 		WHERE a.at > $2 AND NOT (SELECT all_new FROM library)
 		  AND EXISTS (SELECT 1 FROM files f WHERE f.release_id = r.id AND f.song_id NOT IN (SELECT song_id FROM banned))
-		ORDER BY EXISTS (
+		ORDER BY a.songs >= $5 DESC, EXISTS (
 			SELECT 1 FROM files f JOIN track_credits tc ON tc.track_id = f.id
 			JOIN followed_artists fa ON fa.artist_id = tc.artist_id AND fa.user_id = $1::uuid
 			WHERE f.release_id = r.id AND f.at > $2
 		) DESC, a.at DESC, r.id LIMIT $4
-	`, p.userID, p.now.Add(-newFor), mostSongs, maxNewInLibrary)
+	`, p.userID, p.now.Add(-newFor), mostSongs, maxNewInLibrary, moreSongs)
 	if err != nil {
 		return nil, err
 	}

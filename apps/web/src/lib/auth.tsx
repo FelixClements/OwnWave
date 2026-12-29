@@ -54,6 +54,29 @@ const unfinished = {
   },
 };
 
+/**
+ * Who is signed in, for the other tabs. They share the cookie of the session, so
+ * what they ask is asked by this user, whoever they show.
+ */
+const signedInUser = {
+  key: 'ownwave.user',
+  get: () => {
+    try {
+      return localStorage.getItem(signedInUser.key);
+    } catch {
+      return null;
+    }
+  },
+  set: (id: string | null) => {
+    try {
+      if (id) localStorage.setItem(signedInUser.key, id);
+      else localStorage.removeItem(signedInUser.key);
+    } catch {
+      // Not there: then a tab hears of it when it is loaded again.
+    }
+  },
+};
+
 async function endSession() {
   try {
     await call(api.POST('/api/logout', { keepalive: true, signal: AbortSignal.timeout?.(LOG_OUT_MS) }));
@@ -103,6 +126,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (nobody) qc.removeQueries({ predicate: (q) => q.queryKey[0] !== keys.me[0] && q.queryKey[0] !== keys.setup[0] });
   }, [qc, nobody]);
 
+  const userId = me.data?.id;
+  useEffect(() => {
+    if (userId) signedInUser.set(userId);
+  }, [userId]);
+
+  /** Another tab logged this user out, or signed somebody in. */
+  const follow = useRef<() => void>(() => {});
+  follow.current = () => {
+    const signedIn = signedInUser.get();
+    if (userId && unfinished.get()) {
+      setLoggedOut(true);
+      void beforeLogout().catch(() => {});
+      leave();
+    } else if (signedIn && signedIn !== userId && !unfinished.get()) {
+      if (userId) {
+        setLoggedOut(true);
+        leave();
+      }
+      void refresh().then(() => setLoggedOut(false));
+    }
+  };
+  useEffect(() => {
+    const stored = (e: StorageEvent) => {
+      if (e.storageArea === localStorage && e.newValue !== null && (e.key === unfinished.key || e.key === signedInUser.key)) follow.current();
+    };
+    // A tab that slept may not have heard of it.
+    const shown = () => {
+      if (document.visibilityState === 'visible' && qc.getQueryData(keys.me)) follow.current();
+    };
+    window.addEventListener('storage', stored);
+    document.addEventListener('visibilitychange', shown);
+    return () => {
+      window.removeEventListener('storage', stored);
+      document.removeEventListener('visibilitychange', shown);
+    };
+  }, [qc]);
+
   /** A log out that arrives after the next user signed in would sign them out again. */
   const signIn = async (send: () => Promise<unknown>) => {
     await leaving.current;
@@ -130,6 +190,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     logout: () => {
       const last = beforeLogout();
       if (me.data) forgetSearches(me.data.id);
+      signedInUser.set(null);
       unfinished.set(true);
       setLoggedOut(true);
       leave();
