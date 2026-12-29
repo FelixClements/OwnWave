@@ -157,6 +157,9 @@
     <string name="auto_releases">Releases</string>
     <string name="auto_stations_by_playlist">Stations by playlist</string>
     <string name="auto_gone">This is not in the library any more</string>
+    <string name="auto_stations">Stations</string>
+    <string name="auto_not_here">This is not on your phone</string>
+    <string name="auto_nothing_found">Nothing on your phone matches \"%1$s\"</string>
     <string name="auto_load_failed">Can\'t reach OwnWave right now</string>
     <string name="offline_no_network">No connection. Your downloads play.</string>
     <string name="offline_server_away">Your server does not answer. Your downloads play.</string>
@@ -167,6 +170,10 @@
     <string name="offline_not_here_hint">What you downloaded still plays.</string>
     <string name="offline_song_away">This song is not on this phone. It plays again when your server can be reached.</string>
     <string name="offline_song_mark">Not on this phone</string>
+    <string name="offline_queued">Added to queue. It waits until your server can be reached.</string>
+    <string name="offline_needs_server">%1$s This needs your server.</string>
+    <string name="offline_no_next">Nothing more of this is on this phone.</string>
+    <string name="offline_no_similar">Similar songs need your server.</string>
     <string name="offline_songs_here">%1$d of %2$s on this phone</string>
     <string name="offline_stations">Your stations</string>
     <string name="offline_lists">Playlists and releases</string>

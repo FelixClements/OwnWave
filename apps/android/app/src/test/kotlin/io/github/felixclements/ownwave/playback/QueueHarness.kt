@@ -212,6 +212,26 @@ open class QueueHarness {
     val requests = mutableListOf<String>()
     var online = true
 
+    /** Why the server cannot be asked. Then only [files] play, and [downloads] say which songs a list has. */
+    var why: String? = null
+    val files = HashSet<String>()
+    val downloads = HashMap<Source, List<Song>>()
+
+    /** The connection goes, or comes back. */
+    fun goOffline(why: String? = "No connection.") {
+        this.why = why
+        online = why == null
+        queue.reachChanged()
+    }
+
+    fun goOnline() = goOffline(null)
+
+    /** What the service does when the current song cannot be loaded without the server. */
+    fun FakePlayer.cannotLoad() {
+        stopped = true
+        queue.onAway()
+    }
+
     /** Where the lists are now, when that is not where they are asked for. */
     var moved: Source? = null
 
@@ -242,9 +262,12 @@ open class QueueHarness {
     val queue = PlaybackQueue(
         player,
         scope,
-        loadStation = { id -> answer("station $id") { stations.getValue(id) } },
+        loadStation = { id ->
+            val here = downloads[Source.station(id)]?.filter { it.id in files }
+            if (why != null && !here.isNullOrEmpty()) Result.success(here) else answer("station $id") { stations.getValue(id) }
+        },
         loadPage = { source, offset, limit ->
-            answer("${source.type} $offset+$limit") {
+            downloads[source]?.takeIf { why != null }?.let { Result.success(SongPage(it, 0, it.size, more = false, isDownload = true)) } ?: answer("${source.type} $offset+$limit") {
                 val all = lists[source].orEmpty()
                 val songs = all.drop(offset).take(limit)
                 if (source.type in listOf(Source.ARTIST, Source.RELEASE, Source.PLAYLIST)) {
@@ -262,6 +285,8 @@ open class QueueHarness {
         loadBans = { if (online) Result.success(bans.toSet()) else Result.failure(IOException("offline")) },
         newSeed = { seed++ },
         newKey = { "k${keys++}" },
+        isHere = { it in files },
+        whyNot = { why },
     ).also { player.queue = it }
 
     fun songs(range: IntRange, prefix: String = "t") = range.map { Song("$prefix$it", "Song $it") }
@@ -319,5 +344,8 @@ open class QueueHarness {
         it.online = online
         it.bans += bans
         it.keys = keys
+        it.why = why
+        it.files += files
+        it.downloads += downloads
     }
 }

@@ -29,15 +29,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.felixclements.ownwave.R
 import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.Source
 import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
+import io.github.felixclements.ownwave.ui.downloads.LocalDownloadMarks
+import io.github.felixclements.ownwave.ui.offline.LocalWhy
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.playlists.LocalPersonalPlaylists
 import io.github.felixclements.ownwave.ui.playlists.ToAdd
@@ -76,11 +80,14 @@ private fun songEntries(target: SongMenuTarget, onNavigate: () -> Unit): List<Me
     val song = target.song ?: return target.extra
     val from = target.from ?: return target.extra
     val liked = player.liked(song.id, song.liked)
+    val why = LocalWhy.current.value
+    val waits = why != null && !LocalDownloadMarks.current.of(song.id).value
+    val away = why?.let { stringResource(R.string.offline_needs_server, it.text) }
     return buildList {
-        add(MenuEntry("Play next", Icons.AutoMirrored.Filled.PlaylistPlay) { player.enqueue(song, from, first = true) })
-        add(MenuEntry("Add to queue", Icons.AutoMirrored.Filled.QueueMusic) { player.enqueue(song, from) })
-        add(MenuEntry("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { playlists.addToPlaylist(ToAdd(song.title, listOf(song))) })
-        add(MenuEntry("Start station", Icons.Default.Radio) { player.startStation(song.id) })
+        add(MenuEntry("Play next", Icons.AutoMirrored.Filled.PlaylistPlay) { player.enqueue(song, from, first = true, waits) })
+        add(MenuEntry("Add to queue", Icons.AutoMirrored.Filled.QueueMusic) { player.enqueue(song, from, waits = waits) })
+        add(MenuEntry("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { if (away != null) player.say(away) else playlists.addToPlaylist(ToAdd(song.title, listOf(song))) })
+        add(MenuEntry("Start station", Icons.Default.Radio) { if (away != null) player.say(away) else player.startStation(song.id) })
         song.artists.forEach { artist ->
             add(
                 MenuEntry(if (song.artists.size > 1) "Go to ${artist.name}" else "Go to artist", Icons.Default.Person) {

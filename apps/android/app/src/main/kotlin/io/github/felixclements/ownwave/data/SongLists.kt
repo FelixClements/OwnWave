@@ -60,6 +60,7 @@ suspend fun ApiFactory.Apis.source(from: PlayedFrom): Result<Source> {
     val id = from.id.orEmpty()
     return when (from.type) {
         Source.RELEASE -> apiBody { library.getRelease(UUID.fromString(id)) }.map { Source.release(id, it.title) }
+        Source.PLAYLIST -> apiBody { playlists.getPlaylist(UUID.fromString(id)) }.map { Source.playlist(id, it.playlist.name) }
         Source.PERSONAL_PLAYLIST -> apiBody { personalPlaylists.getPersonalPlaylist(UUID.fromString(id), 1, 0) }.map { Source.personalPlaylist(id, it.playlist.name) }
         else -> Result.success(Source.Liked)
     }

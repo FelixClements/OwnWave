@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
@@ -17,7 +18,9 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionToken
+import io.github.felixclements.ownwave.R
 import io.github.felixclements.ownwave.api.models.CreditedArtist
+import io.github.felixclements.ownwave.artwork.ArtworkUris
 import io.github.felixclements.ownwave.data.QueueJson
 import io.github.felixclements.ownwave.playback.Commands
 import io.github.felixclements.ownwave.playback.ItemExtras
@@ -74,6 +77,8 @@ data class PlayerUiState(
     val liked: Boolean = false,
     /** The songs the user queued, then what the station or list goes on with, and then similar songs. */
     val queued: List<TrackUi> = emptyList(),
+    /** Those that the user queued and that wait until the server can be asked. */
+    val queuedAway: List<TrackUi> = emptyList(),
     val upNext: List<TrackUi> = emptyList(),
     val similarNext: List<TrackUi> = emptyList(),
     /** What the current song plays from, and its row when that is a list. For a queued song: what it was queued from. */
@@ -231,12 +236,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Queues a song behind the ones queued before, or as the next one. */
-    fun enqueue(song: Song, from: Source, first: Boolean) {
+    /** [waits]: it is not on the phone, and the server cannot be asked for it now. */
+    fun enqueue(song: Song, from: Source, first: Boolean, waits: Boolean = false) {
         if (controller == null) return
         send(Commands.ENQUEUE) {
             putString(Commands.ARG_SONG, QueueJson.encode(Queued(song, from)))
             putBoolean(Commands.ARG_ON, first)
         }
+        if (waits) return say(getApplication<Application>().getString(R.string.offline_queued))
         say(if (first) "Plays next" else "Added to queue", brief = true)
     }
 
@@ -336,10 +343,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             repeat = Repeat.entries.find { it.name == extras.getString(Commands.EXTRA_REPEAT) } ?: Repeat.OFF,
             over = extras.getBoolean(Commands.EXTRA_OVER),
             queued = (next until following).map { c.getMediaItemAt(it).toUi() },
+            queuedAway = extras.getString(Commands.EXTRA_AWAY)?.let(QueueJson::decodeList).orEmpty().map { it.toUi() },
             upNext = upNext.map { it.toUi(origin(MediaIds.parseTrack(it.mediaId), null, shown)) },
             similarNext = similar.map { it.toUi() },
         )
     }
+
+    private fun Queued.toUi() = TrackUi(
+        MediaIds.track(song, from), song.title, song.artist, ArtworkUris.track(song.id)?.toUri(), song.id, song.album, song.durationMs, song.artists, song.similar, song.liked, song.key, from, song.releaseId,
+    )
 
     private fun MediaItem.toUi(from: Source? = null) = TrackUi(
         mediaId = mediaId,

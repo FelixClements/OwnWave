@@ -80,8 +80,8 @@ class PlayerHandle(
     fun seekTo(ms: Long) = vm.seekTo(ms)
 
     /** Queues a song [from] this list or station, behind the others or as the next one. */
-    fun enqueue(song: Song, from: Source, first: Boolean = false) =
-        vm.enqueue(song.copy(liked = liked(song.id, song.liked), banned = banned(song.id, song.banned)), from, first)
+    fun enqueue(song: Song, from: Source, first: Boolean = false, waits: Boolean = false) =
+        vm.enqueue(song.copy(liked = liked(song.id, song.liked), banned = banned(song.id, song.banned)), from, first, waits)
 
     fun dequeue(key: String) = vm.dequeue(key)
     fun move(key: String, before: String?) = vm.move(key, before)

@@ -32,10 +32,9 @@ import io.github.felixclements.ownwave.container
 import io.github.felixclements.ownwave.downloads.DownloadList
 import io.github.felixclements.ownwave.downloads.DownloadsState
 import io.github.felixclements.ownwave.downloads.ListStatus
+import io.github.felixclements.ownwave.downloads.known
 import io.github.felixclements.ownwave.downloads.shown
-import io.github.felixclements.ownwave.downloads.songsBy
 import io.github.felixclements.ownwave.downloads.songsOf
-import io.github.felixclements.ownwave.downloads.songsOn
 import io.github.felixclements.ownwave.downloads.statusOf
 import io.github.felixclements.ownwave.playback.Song
 import io.github.felixclements.ownwave.playback.SongList
@@ -172,14 +171,9 @@ private data class SongsHere(val name: String, val songs: List<Song>, val status
 private fun DownloadsState.songsOf(source: Source): SongsHere? {
     val list = shelf.lists[DownloadList.keyOf(source)]
     if (list != null) return SongsHere(list.source.name, shelf.songsOf(list), shelf.statusOf(list), isDownload = true)
-    val id = source.id ?: return null
-    val songs = when (source.type) {
-        Source.RELEASE -> shelf.songsOn(id)
-        Source.ARTIST -> shelf.songsBy(id)
-        else -> emptyList()
-    }
-    val first = songs.firstOrNull() ?: return null
-    val name = if (source.type == Source.ARTIST) first.artists.first { it.id == id }.name else first.album.orEmpty()
+    val songs = shelf.known(source) ?: return null
+    val first = songs.first()
+    val name = if (source.type == Source.ARTIST) first.artists.first { it.id == source.id }.name else first.album.orEmpty()
     return SongsHere(name, songs, ListStatus(songs.size, songs.size), isDownload = false)
 }
 

@@ -550,10 +550,10 @@ class Downloads(
         }
     }
 
-    /** The songs of a download that are here, in its order. Null when it is none. */
-    suspend fun songsOf(source: Source): List<Song>? {
+    /** What was downloaded, once it was read. */
+    suspend fun loaded(): Shelf {
         ready()
-        return shelf.let { shelf -> shelf.lists[DownloadList.keyOf(source)]?.let(shelf::songsHere) }
+        return shelf
     }
 
     /** The songs that the player has, from the current one on. They keep their file when a list has others now. */

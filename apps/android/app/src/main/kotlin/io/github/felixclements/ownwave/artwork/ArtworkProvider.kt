@@ -11,11 +11,12 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import io.github.felixclements.ownwave.R
 import io.github.felixclements.ownwave.container
-import okhttp3.Request
+import io.github.felixclements.ownwave.reach.NotAsked
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.Executors
+import okhttp3.Request
 
 /**
  * Serves cover images as `content://` URIs (see [ArtworkUris]) for Android Auto and the notification,
@@ -72,6 +73,9 @@ class ArtworkProvider : ContentProvider() {
                         else -> write.closeWithError("HTTP ${response.code} ${type ?: ""}".trim())
                     }
                 }
+            } catch (_: NotAsked) {
+                // Not on the phone either, and there is nothing to try again now.
+                runCatching { ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(placeholder) } }
             } catch (e: IOException) {
                 runCatching { write.closeWithError(e.message ?: "Fetch failed") }
             }
