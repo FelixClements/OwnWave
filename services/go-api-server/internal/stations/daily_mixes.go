@@ -67,15 +67,11 @@ type likedGenre struct {
 	points   float64
 }
 
-// dailyMixes chooses the user's mixes for the day, the genre they like most
-// first. The same day gives the same mixes as long as the plays, the feedback
-// and the library are the same.
-func dailyMixes(ctx context.Context, q querier, userID string, day time.Time) ([]dailyStation, error) {
-	m := &mixMaker{q: q, userID: userID, day: day, lists: newNeighbourLists(q), infos: newSongInfos(q), names: playlists.SongNames{}}
-	var err error
-	if m.liking, err = likingOf(ctx, q, userID, day); err != nil {
-		return nil, err
-	}
+// dailyMixes chooses the user's mixes for the day from their liking, the genre
+// they like most first. The same day gives the same mixes as long as the plays,
+// the feedback and the library are the same.
+func dailyMixes(ctx context.Context, q querier, userID string, day time.Time, l liking) ([]dailyStation, error) {
+	m := &mixMaker{q: q, userID: userID, day: day, liking: l, lists: newNeighbourLists(q), infos: newSongInfos(q), names: playlists.SongNames{}}
 	liked := m.liking.liked()
 	if len(liked) < mixKeeps {
 		return nil, nil
@@ -98,7 +94,7 @@ func dailyMixes(ctx context.Context, q querier, userID string, day time.Time) ([
 		}
 		if len(songs) > 0 {
 			name := strings.TrimSpace(string([]rune(g.name)[:min(len([]rune(g.name)), maxNameLen-len(mixName))])) + mixName
-			out = append(out, dailyStation{sort: dailyMix, genre: g.id, name: name, songs: songs})
+			out = append(out, dailyStation{sort: dailyMix, genre: g.id, name: name, place: len(out) + 1, songs: songs})
 		}
 	}
 	return out, nil

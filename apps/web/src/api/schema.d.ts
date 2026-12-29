@@ -740,7 +740,8 @@ export interface paths {
         /**
          * The user's stations and the shared ones (shared first)
          * @description The daily stations OwnWave makes for the user (see made_for_you) come
-         *     last, the one they like most first.
+         *     last: the daily mixes, the genre they like most first, and then
+         *     Rediscover.
          */
         get: operations["listStations"];
         put?: never;
@@ -871,8 +872,9 @@ export interface paths {
          *
          *     A daily station (see made_for_you) has an order of its own for the
          *     day. What the user heard or skipped on it since it was made comes
-         *     after the others, least recent first. When the next day's songs are
-         *     there, the queue has those, under the same station id.
+         *     after the others, least recent first; on Rediscover also what they
+         *     heard elsewhere. When the next day's songs are there, the queue has
+         *     those, under the same station id.
          */
         get: operations["getQueue"];
         put?: never;
@@ -970,7 +972,7 @@ export interface paths {
          * @description Strips request words ("play … radio on OwnWave"), then ranks
          *     stations by name, genre, playlist, then artist share. Up to 10. The
          *     daily stations made for the user come after the others, unless the
-         *     query says "daily".
+         *     query says "daily" or is "Rediscover".
          */
         get: operations["searchStations"];
         put?: never;
@@ -2239,7 +2241,7 @@ export interface components {
             similar_track_count?: number;
             /** @description Set on a song station only, which plays this song and songs that sound like it. It has no playlists or genres */
             song?: components["schemas"]["StationSong"];
-            /** @description Set only on a daily station: a personal station OwnWave makes for this user, with other songs every day. Nobody can change or delete it. It has no playlists */
+            /** @description Set only on a daily station: a personal station OwnWave makes for this user, with songs that are renewed every day. Nobody can change or delete it. It has no playlists */
             made_for_you?: components["schemas"]["MadeForYou"];
             /** @description Set on a style station: the genre its style belongs to */
             parent_genre?: string;
@@ -2247,7 +2249,7 @@ export interface components {
             all_playlists: boolean;
             /** @description For all_playlists stations, every playlist now */
             playlist_ids: string[];
-            /** @description Station genre or style ids; empty = every genre. On a daily mix, its genre */
+            /** @description Station genre or style ids; empty = every genre. On a daily mix, its genre; Rediscover has none, and songs of any */
             genres: string[];
             /** @description For a station of chosen playlists without genres: the genres at least 20% of its songs have as their main genre (at most 3, most songs first); it is listed under them. Empty otherwise */
             main_genres: string[];
@@ -2269,7 +2271,7 @@ export interface components {
         };
         /** @description What a daily station is */
         MadeForYou: {
-            /** @description `daily_mix`: songs of one genre, those the user likes and others like them that they have not heard. Plain text, because later versions add types: treat one you do not know as a daily station all the same */
+            /** @description `daily_mix`: songs of one genre, those the user likes and others like them that they have not heard. `rediscover`: up to 100 songs the user liked and has not heard for 60 days, the one from longest ago first. Plain text, because later versions add types: treat one you do not know as a daily station all the same */
             type: string;
             /**
              * Format: date

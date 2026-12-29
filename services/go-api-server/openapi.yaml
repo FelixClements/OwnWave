@@ -705,7 +705,8 @@ paths:
       summary: The user's stations and the shared ones (shared first)
       description: |
         The daily stations OwnWave makes for the user (see made_for_you) come
-        last, the one they like most first.
+        last: the daily mixes, the genre they like most first, and then
+        Rediscover.
       responses:
         "200":
           description: Stations
@@ -865,8 +866,9 @@ paths:
 
         A daily station (see made_for_you) has an order of its own for the
         day. What the user heard or skipped on it since it was made comes
-        after the others, least recent first. When the next day's songs are
-        there, the queue has those, under the same station id.
+        after the others, least recent first; on Rediscover also what they
+        heard elsewhere. When the next day's songs are there, the queue has
+        those, under the same station id.
       parameters: [{ $ref: "#/components/parameters/id" }]
       responses:
         "200":
@@ -957,7 +959,7 @@ paths:
         Strips request words ("play … radio on OwnWave"), then ranks
         stations by name, genre, playlist, then artist share. Up to 10. The
         daily stations made for the user come after the others, unless the
-        query says "daily".
+        query says "daily" or is "Rediscover".
       parameters: [{ name: q, in: query, required: true, schema: { type: string, maxLength: 200 } }]
       responses:
         "200":
@@ -2192,11 +2194,11 @@ components:
         artist_track_count: { type: integer, description: "Artist stations only: how many of track_count are the artist's songs" }
         similar_track_count: { type: integer, description: "Artist stations only: how many of track_count are similar songs" }
         song: { $ref: "#/components/schemas/StationSong", description: "Set on a song station only, which plays this song and songs that sound like it. It has no playlists or genres" }
-        made_for_you: { $ref: "#/components/schemas/MadeForYou", description: "Set only on a daily station: a personal station OwnWave makes for this user, with other songs every day. Nobody can change or delete it. It has no playlists" }
+        made_for_you: { $ref: "#/components/schemas/MadeForYou", description: "Set only on a daily station: a personal station OwnWave makes for this user, with songs that are renewed every day. Nobody can change or delete it. It has no playlists" }
         parent_genre: { type: string, description: "Set on a style station: the genre its style belongs to" }
         all_playlists: { type: boolean, description: "Plays every playlist, including ones added later" }
         playlist_ids: { type: array, items: { type: string }, description: "For all_playlists stations, every playlist now" }
-        genres: { type: array, items: { type: string }, description: "Station genre or style ids; empty = every genre. On a daily mix, its genre" }
+        genres: { type: array, items: { type: string }, description: "Station genre or style ids; empty = every genre. On a daily mix, its genre; Rediscover has none, and songs of any" }
         main_genres: { type: array, items: { type: string }, description: "For a station of chosen playlists without genres: the genres at least 20% of its songs have as their main genre (at most 3, most songs first); it is listed under them. Empty otherwise" }
         enhance: { type: boolean, description: "Also plays library songs that sound like its playlists; off = only the playlists' tracks. On an artist station the same as similar_songs; always true on a song station and a daily station" }
         track_count: { type: integer, description: Tracks it plays for this user (bans excluded) }
@@ -2215,7 +2217,7 @@ components:
       description: What a daily station is
       required: [type, date]
       properties:
-        type: { type: string, description: "`daily_mix`: songs of one genre, those the user likes and others like them that they have not heard. Plain text, because later versions add types: treat one you do not know as a daily station all the same" }
+        type: { type: string, description: "`daily_mix`: songs of one genre, those the user likes and others like them that they have not heard. `rediscover`: up to 100 songs the user liked and has not heard for 60 days, the one from longest ago first. Plain text, because later versions add types: treat one you do not know as a daily station all the same" }
         date: { type: string, format: date, description: "The day its songs are for. A day starts at 4 in the morning, in the server's time zone" }
     StationRequest:
       type: object

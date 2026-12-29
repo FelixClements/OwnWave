@@ -141,6 +141,20 @@ type liking struct {
 	points map[string]float64
 	// known are the songs the user liked, banned or heard, be it for a second.
 	known map[string]bool
+	// likedAt is when the user pressed the heart, for the songs that have it and
+	// are not banned. The latest counts, of copies too: the user knew the song
+	// then.
+	likedAt map[string]time.Time
+	// heardAt is the user's last play of a song by either record, be it for a
+	// second.
+	heardAt map[string]time.Time
+}
+
+// heard adds a play to heardAt.
+func (l liking) heard(song string, at time.Time) {
+	if at.After(l.heardAt[song]) {
+		l.heardAt[song] = at
+	}
 }
 
 // liked returns the songs the user likes enough.
@@ -159,7 +173,7 @@ func (l liking) liked() []string {
 // listening_history and listens, which listening writes. Banned songs have no
 // points.
 func likingOf(ctx context.Context, q querier, userID string, now time.Time) (liking, error) {
-	out := liking{points: map[string]float64{}, known: map[string]bool{}}
+	out := liking{points: map[string]float64{}, known: map[string]bool{}, likedAt: map[string]time.Time{}, heardAt: map[string]time.Time{}}
 	var song string
 
 	liked, banned := map[string]*time.Time{}, map[string]bool{}
@@ -199,6 +213,7 @@ func likingOf(ctx context.Context, q querier, userID string, now time.Time) (lik
 	var l listenedPlay
 	if _, err := pgx.ForEachRow(rows, []any{&song, &l.at, &l.finished, &l.skipped, &l.counted}, func() error {
 		out.known[song] = true
+		out.heard(song, l.at)
 		listens[song] = append(listens[song], l)
 		return nil
 	}); err != nil {
@@ -218,6 +233,7 @@ func likingOf(ctx context.Context, q querier, userID string, now time.Time) (lik
 	var r reportedPlay
 	if _, err := pgx.ForEachRow(rows, []any{&song, &r.at, &r.seconds, &r.next}, func() error {
 		out.known[song] = true
+		out.heard(song, r.at)
 		reported[song] = append(reported[song], r)
 		return nil
 	}); err != nil {
@@ -225,8 +241,12 @@ func likingOf(ctx context.Context, q querier, userID string, now time.Time) (lik
 	}
 
 	for song := range out.known {
-		if !banned[song] {
-			out.points[song] = points(liked[song], playsOf(listens[song], reported[song]), now)
+		if banned[song] {
+			continue
+		}
+		out.points[song] = points(liked[song], playsOf(listens[song], reported[song]), now)
+		if at := liked[song]; at != nil {
+			out.likedAt[song] = *at
 		}
 	}
 	return out, nil
