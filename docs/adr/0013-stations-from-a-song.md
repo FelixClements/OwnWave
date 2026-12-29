@@ -26,7 +26,7 @@ their own code, for a page of their own. This does not bring them back.
 3. **Taste comes from likes, finished listens and skips.** It shapes these new
    stations only. The order of the stations there were before does not change.
 4. **The server decides what is on Home**, so that the web player and the
-   Android app show the same.
+   Android app show the same. What that is, is in [ADR 0015](0015-home.md).
 
 ## Decisions for song stations
 
@@ -588,8 +588,9 @@ saving them gives a text that says what does change.
 
 A further sort of daily station is another value of `stations.daily` and of
 `made_for_you.type`, which clients take for a daily station without knowing it,
-and another step in `MakeDailyStations`. For Home (#197), daily stations are
-listed last and in order: the mixes, then Rediscover.
+and another step in `MakeDailyStations`. Home (#197, [ADR 0015](0015-home.md))
+has the daily stations in a section of their own, in their order: the mixes, then
+Rediscover.
 
 ## Consequences
 

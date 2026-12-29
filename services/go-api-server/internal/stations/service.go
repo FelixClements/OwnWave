@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -73,9 +72,14 @@ const stationName = `COALESCE((SELECT pp.name FROM personal_playlists pp WHERE p
 // visibleTo is an SQL predicate on `stations s`: the station is the
 // user's (at placeholder userArg) or shared, and not a hidden genre station.
 // It holds for a daily station that is no longer made: a client that has its
-// id plays on. List leaves it out.
+// id plays on. listedFor leaves it out.
 func visibleTo(userArg string) string {
 	return `(s.user_id = ` + userArg + `::uuid OR s.user_id IS NULL) AND (s.auto_genre IS NULL OR s.auto_active)`
+}
+
+// listedFor is visibleTo for the stations the user is shown.
+func listedFor(userArg string) string {
+	return visibleTo(userArg) + ` AND (s.daily IS NULL OR s.daily_active)`
 }
 
 func scanStation(row pgx.Row) (Station, error) {
@@ -122,7 +126,7 @@ func scanStation(row pgx.Row) (Station, error) {
 func (s *Service) List(ctx context.Context, userID string) ([]Station, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+stationColumns+` FROM stations s
-		WHERE `+visibleTo("$1")+` AND (s.daily IS NULL OR s.daily_active)
+		WHERE `+listedFor("$1")+`
 		ORDER BY s.user_id IS NOT NULL, s.daily IS NOT NULL, s.daily_place, lower(`+stationName+`), s.id
 	`, userID)
 	if err != nil {
@@ -132,26 +136,45 @@ func (s *Service) List(ctx context.Context, userID string) ([]Station, error) {
 	if err != nil {
 		return nil, err
 	}
-	stored := func(st Station) bool { return st.Definition().StoredWith != "" }
-	var counts map[string]int
-	if slices.ContainsFunc(list, stored) {
-		if counts, err = s.countStored(ctx, userID); err != nil {
-			return nil, err
-		}
-	}
+	return list, s.fillIn(ctx, userID, list)
+}
+
+// fillIn sets what is worked out for each station when it is read: its counts
+// for the user and its main genres. It asks for all of it at once.
+func (s *Service) fillIn(ctx context.Context, userID string, list []Station) error {
+	var stored []string
+	batch := &pgx.Batch{}
 	for i := range list {
-		if stored(list[i]) {
-			list[i].TrackCount = counts[list[i].ID]
+		st := &list[i]
+		if st.Definition().StoredWith != "" {
+			stored = append(stored, st.ID)
 			continue
 		}
-		if err = s.countTracks(ctx, userID, &list[i]); err != nil {
-			return nil, err
-		}
-		if list[i].MainGenres, err = s.mainGenres(ctx, list[i]); err != nil {
-			return nil, err
+		sql, args, scan := countTracksSQL(userID, st)
+		batch.Queue(sql, args...).QueryRow(scan)
+		if pool, args, ok := st.mainGenrePool(); ok {
+			sql, args := mainGenresSQL(pool, args)
+			batch.Queue(sql, args...).Query(func(rows pgx.Rows) (err error) {
+				st.MainGenres, err = pgx.CollectRows(rows, pgx.RowTo[string])
+				return err
+			})
 		}
 	}
-	return list, nil
+	if batch.Len() > 0 {
+		if err := s.pool.SendBatch(ctx, batch).Close(); err != nil {
+			return err
+		}
+	}
+	if len(stored) == 0 {
+		return nil
+	}
+	counts, err := s.countStored(ctx, userID, stored)
+	for i := range list {
+		if list[i].Definition().StoredWith != "" {
+			list[i].TrackCount = counts[list[i].ID]
+		}
+	}
+	return err
 }
 
 // A station of chosen playlists without genres has as main genres the
@@ -165,12 +188,21 @@ const (
 // mainGenres returns the station's main genres: genres, never styles, and
 // the same for every user (bans and hides do not count).
 func (s *Service) mainGenres(ctx context.Context, st Station) ([]string, error) {
-	if !st.ofPlaylists() || st.AllPlaylists || len(st.Genres) > 0 {
+	pool, args, ok := st.mainGenrePool()
+	if !ok {
 		return []string{}, nil
 	}
-	args := sqlArgs{}
-	pool := st.Definition().where(&args)
 	return s.poolMainGenres(ctx, pool, args)
+}
+
+// mainGenrePool is the pool to work out the station's main genres from, for
+// mainGenresSQL. ok is false for a station that has none.
+func (s Station) mainGenrePool() (pool string, args sqlArgs, ok bool) {
+	if !s.ofPlaylists() || s.AllPlaylists || len(s.Genres) > 0 {
+		return "", nil, false
+	}
+	pool = s.Definition().where(&args)
+	return pool, args, true
 }
 
 // SongMainGenres returns the main genres of a set of songs, such as an
@@ -182,19 +214,26 @@ func (s *Service) SongMainGenres(ctx context.Context, songIDs []string) ([]strin
 // poolMainGenres returns the main genres of the songs `tracks t` for which
 // pool, a predicate with its args, holds.
 func (s *Service) poolMainGenres(ctx context.Context, pool string, args sqlArgs) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `
-		WITH pool AS (SELECT t.id FROM tracks t WHERE `+pool+`)
-		SELECT g.genre FROM pool p
-		JOIN track_station_genres g ON g.track_id = p.id AND g.is_primary
-		JOIN `+catalogSQL+` sc ON sc.id = g.genre AND sc.kind = '`+CatalogGenre+`'
-		GROUP BY g.genre
-		HAVING COUNT(DISTINCT p.id) >= `+args.add(mainGenreShare)+`::float8 * (SELECT COUNT(*) FROM pool)
-		ORDER BY COUNT(DISTINCT p.id) DESC, g.genre
-		LIMIT `+fmt.Sprint(maxMainGenres), args...)
+	sql, args := mainGenresSQL(pool, args)
+	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// mainGenresSQL is the query of poolMainGenres.
+func mainGenresSQL(pool string, args sqlArgs) (string, sqlArgs) {
+	sql := `
+		WITH pool AS (SELECT t.id FROM tracks t WHERE ` + pool + `)
+		SELECT g.genre FROM pool p
+		JOIN track_station_genres g ON g.track_id = p.id AND g.is_primary
+		JOIN ` + catalogSQL + ` sc ON sc.id = g.genre AND sc.kind = '` + CatalogGenre + `'
+		GROUP BY g.genre
+		HAVING COUNT(DISTINCT p.id) >= ` + args.add(mainGenreShare) + `::float8 * (SELECT COUNT(*) FROM pool)
+		ORDER BY COUNT(DISTINCT p.id) DESC, g.genre
+		LIMIT ` + fmt.Sprint(maxMainGenres)
+	return sql, args
 }
 
 // Get returns the station if the user may play it. A hidden genre station
@@ -227,21 +266,31 @@ func (s *Service) visible(ctx context.Context, userID, id string) (Station, erro
 // hides excluded); for an artist or playlist station also the artist's or the
 // playlist's, and the similar ones.
 func (s *Service) countTracks(ctx context.Context, userID string, st *Station) error {
+	sql, args, scan := countTracksSQL(userID, st)
+	return scan(s.pool.QueryRow(ctx, sql, args...))
+}
+
+// countTracksSQL is the query of countTracks, and what puts its answer in the
+// station.
+func countTracksSQL(userID string, st *Station) (string, sqlArgs, func(pgx.Row) error) {
 	def, args := st.Definition(), sqlArgs{userID, st.ID}
-	var similar int
-	err := s.pool.QueryRow(ctx, `
-		SELECT COUNT(*), COUNT(*) FILTER (WHERE `+def.similar(&args)+`) FROM tracks t
-		WHERE `+notBanned("$1")+` AND `+notHidden("$1", "$2")+` AND `+def.where(&args), args...).Scan(&st.TrackCount, &similar)
-	if err == nil && st.SimilarSongs != nil {
-		own := st.TrackCount - similar
-		st.SimilarTrackCount = &similar
-		if st.Artist != nil {
-			st.ArtistTrackCount = &own
-		} else {
-			st.PlaylistTrackCount = &own
+	sql := `
+		SELECT COUNT(*), COUNT(*) FILTER (WHERE ` + def.similar(&args) + `) FROM tracks t
+		WHERE ` + notBanned("$1") + ` AND ` + notHidden("$1", "$2") + ` AND ` + def.where(&args)
+	return sql, args, func(row pgx.Row) error {
+		var similar int
+		err := row.Scan(&st.TrackCount, &similar)
+		if err == nil && st.SimilarSongs != nil {
+			own := st.TrackCount - similar
+			st.SimilarTrackCount = &similar
+			if st.Artist != nil {
+				st.ArtistTrackCount = &own
+			} else {
+				st.PlaylistTrackCount = &own
+			}
 		}
+		return err
 	}
-	return err
 }
 
 // checkExists returns ErrInvalid unless every playlist and genre exists.

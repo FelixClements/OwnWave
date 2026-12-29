@@ -145,6 +145,11 @@ func (s *Service) List(ctx context.Context, userID string) ([]Playlist, error) {
 	return playlists(ctx, s.pool, userID, ``)
 }
 
+// ByID returns those of these playlists that are the user's.
+func (s *Service) ByID(ctx context.Context, userID string, ids []string) ([]Playlist, error) {
+	return playlists(ctx, s.pool, userID, `AND p.id = ANY($2::uuid[])`, ids)
+}
+
 // Get returns a playlist and a page of its entries in order. Both are of one
 // moment, so the version is that of the page.
 func (s *Service) Get(ctx context.Context, userID, id string, limit, offset int) (p Playlist, entries []Entry, err error) {

@@ -67,16 +67,16 @@ func (d Definition) storedSongs(args *sqlArgs) string {
 	return `t.id IN (SELECT f.song_id FROM stations s CROSS JOIN ` + stationSongs + ` WHERE s.id = ` + args.add(d.StoredWith) + `::uuid)`
 }
 
-// countStored counts the songs of all the user's song stations and daily ones
-// at once: a user can have hundreds.
-func (s *Service) countStored(ctx context.Context, userID string) (map[string]int, error) {
+// countStored counts the songs of these song stations and daily ones of the
+// user at once: a user can have hundreds.
+func (s *Service) countStored(ctx context.Context, userID string, ids []string) (map[string]int, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT s.id::text, COUNT(DISTINCT t.id)
 		FROM stations s CROSS JOIN `+stationSongs+` JOIN tracks t ON t.id = f.song_id
-		WHERE s.user_id = $1::uuid AND (s.song_track_id IS NOT NULL OR s.daily IS NOT NULL)
+		WHERE s.user_id = $1::uuid AND s.id = ANY($2::uuid[])
 		  AND `+notBanned("$1")+` AND `+notHidden("$1", "s.id")+`
 		GROUP BY s.id
-	`, userID)
+	`, userID, ids)
 	if err != nil {
 		return nil, err
 	}
