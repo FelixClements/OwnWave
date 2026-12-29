@@ -3,9 +3,11 @@ package io.github.felixclements.ownwave
 import android.app.SearchManager
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +49,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // The app is always dark: without these the icons of the bars go by the theme of the phone. "Auto" for
+        // the lower one keeps the shade behind the three buttons, which lie over the songs of Now Playing.
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.auto(BUTTON_SHADE, BUTTON_SHADE) { true })
         if (savedInstanceState == null) handleVoiceSearch(intent)
         val app = container
         setContent {
@@ -135,5 +139,10 @@ class MainActivity : ComponentActivity() {
             },
             ContextCompat.getMainExecutor(this),
         )
+    }
+
+    private companion object {
+        /** Behind the three buttons before Android 10. Later ones draw their own. */
+        val BUTTON_SHADE = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
     }
 }
