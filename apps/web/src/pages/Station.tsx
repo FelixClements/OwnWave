@@ -145,7 +145,8 @@ export function StationPage() {
   const genreStation = s.kind === 'genre';
   /** It plays one thing, and similar songs if the user wants them. */
   const one = s.artist?.name ?? s.personal_playlist?.name;
-  const canChange = !s.shared || !!user?.is_admin;
+  // Nobody changes a daily station.
+  const canChange = !s.made_for_you && (!s.shared || !!user?.is_admin);
   // An all-playlists station lists every playlist: say so instead.
   const names = s.all_playlists ? [] : s.playlist_ids.map((pid) => playlists.find((p) => p.id === pid)).filter(Boolean);
   // While it is still loading, the player has the songs of what played before.
@@ -159,7 +160,7 @@ export function StationPage() {
       <HeroHeader
         color={color}
         art={<Art src={stationCover(s.id)} name={s.name} className="aspect-square w-full" />}
-        kind={s.artist ? 'Your artist station' : s.song ? 'Your song station' : s.personal_playlist ? 'Your playlist station' : s.parent_genre ? 'Style station' : genreStation ? 'Genre station' : s.shared ? 'Station' : 'Your station'}
+        kind={s.made_for_you ? 'Made for you' : s.artist ? 'Your artist station' : s.song ? 'Your song station' : s.personal_playlist ? 'Your playlist station' : s.parent_genre ? 'Style station' : genreStation ? 'Genre station' : s.shared ? 'Station' : 'Your station'}
         title={s.name}
         meta={
           <>
@@ -179,7 +180,7 @@ export function StationPage() {
                 {genreLabel(s)}
               </Link>
             ) : (
-              <span className="font-semibold">{genreLabel(s)}</span>
+              <span className="font-semibold">{s.made_for_you ? 'New every day' : genreLabel(s)}</span>
             )}
             <span className="mx-1.5">•</span>
             {plural(s.track_count, 'track')}

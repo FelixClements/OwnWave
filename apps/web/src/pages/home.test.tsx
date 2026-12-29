@@ -244,6 +244,17 @@ describe('Home', () => {
       await press('Made for you', 'Play Discover');
       await waitFor(() => expect(now()).toBe('d3-0'));
     });
+
+    it('have a page that offers no change, which the server would refuse', async () => {
+      server();
+      renderAt('/station/d1');
+      const page = within(await screen.findByRole('main'));
+      expect(await page.findByRole('heading', { level: 1, name: 'Techno daily mix' })).toBeInTheDocument();
+      expect(page.getByText('Made for you')).toBeInTheDocument();
+      expect(page.getByText('New every day')).toBeInTheDocument();
+      expect(page.getByRole('button', { name: 'Play Techno daily mix' })).toBeInTheDocument();
+      for (const name of [/edit station/i, /delete station/i, /enhance/i]) expect(page.queryByRole('button', { name })).toBeNull();
+    });
   });
 
   describe('plays from a card', () => {

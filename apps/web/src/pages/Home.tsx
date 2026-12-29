@@ -76,6 +76,9 @@ function useSteady(fresh: Home | undefined, busy: () => boolean): Home | undefin
 
 /** As high as a card in Home's grids, whose subtitles all have room for two lines. */
 const EVEN_CARDS = '[&_[data-about]]:min-h-10';
+/** Sections with at most six cards. The sixth would be alone in a second row of five. */
+const UP_TO_SIX = ['stations_to_try', 'new_in_library'];
+const FULL_ROW = 'xl:max-2xl:[&>:nth-child(6)]:hidden';
 const TILES = 'grid grid-cols-2 gap-2 xl:grid-cols-3';
 
 const Bone = ({ className }: { className: string }) => <div data-placeholder className={`rounded-md bg-card ${className}`} />;
@@ -340,7 +343,7 @@ export function HomePage() {
               {type === 'jump_back_in' ? (
                 <Tiles items={items} />
               ) : (
-                <CardGrid className={EVEN_CARDS}>
+                <CardGrid className={clsx(EVEN_CARDS, UP_TO_SIX.includes(type) && FULL_ROW)}>
                   {items.map((item) => (
                     <HomeItemCard key={`${item.type} ${item.id}`} item={item} />
                   ))}

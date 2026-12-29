@@ -70,14 +70,15 @@ export const SimilarMark = () => (
   </span>
 );
 
-/** What a station started from is, or null for one that did not start from one thing. */
-export const startedFrom = (s: Pick<Station, 'artist' | 'song' | 'personal_playlist'>) =>
-  s.artist ? 'Artist station' : s.song ? 'Song station' : s.personal_playlist ? 'Playlist station' : null;
+type Origin = Pick<Station, 'artist' | 'song' | 'personal_playlist' | 'made_for_you'>;
+/** What a station that OwnWave made for the user or that started from one thing is, or null for another one. */
+export const startedFrom = (s: Origin) =>
+  s.made_for_you ? 'Made for you' : s.artist ? 'Artist station' : s.song ? 'Song station' : s.personal_playlist ? 'Playlist station' : null;
 
 /** "Techno, House", "All genres", or what it started from, as in "Artist station". */
 export function useStationGenreLabel() {
   const name = useGenreNames();
-  return (s: Pick<Station, 'genres' | 'artist' | 'song' | 'personal_playlist'>) => startedFrom(s) ?? (s.genres.length ? s.genres.map(name).join(', ') : 'All genres');
+  return (s: Pick<Station, 'genres'> & Origin) => startedFrom(s) ?? (s.genres.length ? s.genres.map(name).join(', ') : 'All genres');
 }
 
 export type CardProps = {
