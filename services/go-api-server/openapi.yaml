@@ -719,7 +719,7 @@ paths:
     post:
       operationId: createStation
       tags: [stations]
-      summary: Create a custom station (admins create shared stations), an artist station or a song station
+      summary: Create a custom station (admins create shared stations), an artist station, a song station or a playlist station
       description: |
         With artist_id: the user's station of that artist, which is always
         personal. There is one per user and artist: when the user has it
@@ -732,12 +732,19 @@ paths:
         been analysed yet, could not be analysed, or no other song sounds like
         it. Each has a text of its own that can be shown to the user.
 
+        With personal_playlist_id: the station of one of the user's own
+        playlists, in the same way. It plays the songs that are on the playlist
+        when its queue is asked for, and similar songs. 404 when the user has no
+        such playlist. 409 when it is empty and has no station yet, with a text
+        that can be shown to the user.
+
         409 also when the station would play exactly what a genre station plays
         (every playlist, that one genre), unless the genre is excluded.
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/StationRequest" } } } }
       responses:
         "201": { $ref: "#/components/responses/Station" }
         "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
   /api/similar-songs:
     post:
@@ -821,7 +828,9 @@ paths:
       description: |
         A genre station only changes its name; the refresh then keeps it. An
         artist station only changes its name and similar_songs, and a song
-        station only its name; enhance is accepted and changes nothing there.
+        station only its name; enhance is accepted and changes nothing there. A
+        playlist station changes as an artist station does. Given the name of
+        its playlist, it goes by the name of the playlist from then on.
         409 for a daily station (see made_for_you), which nobody can change.
         The text can be shown to the user.
       parameters: [{ $ref: "#/components/parameters/id" }]
@@ -858,7 +867,9 @@ paths:
 
         An artist station starts with the artist, who plays every second
         song until their songs run out; the rest are similar songs. The order
-        above holds for the artist's songs and for the similar ones.
+        above holds for the artist's songs and for the similar ones. A playlist
+        station does the same with the songs of its playlist. It has no songs
+        while the playlist is empty.
 
         A song station opens with its song when it is started, and after that
         the song takes its turn like the others. Songs never played on it come
@@ -931,7 +942,7 @@ paths:
       operationId: getStationCover
       tags: [stations]
       summary: Cover art for a station (its playlist's cover, or one of its tracks')
-      description: A station made from exactly one playlist uses that playlist's cover when it has one; otherwise the cover art of one of its tracks (for an artist station, one of the artist's songs; for a song station, the song; for a daily station, the first of its songs that has any, so it changes when they do). 204 when there is none; 404 only for an unknown station.
+      description: A station made from exactly one playlist uses that playlist's cover when it has one; otherwise the cover art of one of its tracks (for an artist station, one of the artist's songs; for a song station, the song; for a playlist station, the first song on the playlist that has any; for a daily station, the first of its songs that has any, so it changes when they do). 204 when there is none; 404 only for an unknown station.
       parameters: [{ $ref: "#/components/parameters/id" }]
       responses:
         "200": { $ref: "#/components/responses/Image" }
@@ -1116,7 +1127,7 @@ paths:
     delete:
       operationId: deletePersonalPlaylist
       tags: [personal playlists]
-      summary: Delete a personal playlist
+      summary: Delete a personal playlist, and its station if it has one
       parameters: [{ $ref: "#/components/parameters/id" }]
       responses:
         "204": { description: Deleted }
@@ -2032,7 +2043,7 @@ components:
           properties:
             position: { type: integer }
             liked: { type: boolean }
-            similar: { type: boolean, description: "On an artist station: a similar song, not one of the artist's; left out otherwise" }
+            similar: { type: boolean, description: "On an artist or playlist station: a similar song, not one of the artist's or on the playlist; left out otherwise" }
             bpm: { type: number, format: double }
             key: { type: string }
             energy: { type: number, format: double }
@@ -2188,21 +2199,30 @@ components:
         kind:
           type: string
           enum: [custom, genre]
-          description: "genre = made and kept up to date by OwnWave, one per station genre or style; custom = made by hand, artist stations (see artist), song stations (see song) and daily stations (see made_for_you) included"
+          description: "genre = made and kept up to date by OwnWave, one per station genre or style; custom = made by hand, artist stations (see artist), song stations (see song), playlist stations (see personal_playlist) and daily stations (see made_for_you) included"
         artist: { $ref: "#/components/schemas/CreditedArtist", description: "Set on an artist station only, which plays every song that credits this artist. It has no playlists or genres" }
-        similar_songs: { type: boolean, description: "Artist stations only: also plays library songs that sound like the artist's" }
+        similar_songs: { type: boolean, description: "Artist and playlist stations only: also plays library songs that sound like the artist's, or those of the playlist" }
         artist_track_count: { type: integer, description: "Artist stations only: how many of track_count are the artist's songs" }
-        similar_track_count: { type: integer, description: "Artist stations only: how many of track_count are similar songs" }
+        playlist_track_count: { type: integer, description: "Playlist stations only: how many of track_count are on the playlist" }
+        similar_track_count: { type: integer, description: "Artist and playlist stations only: how many of track_count are similar songs" }
         song: { $ref: "#/components/schemas/StationSong", description: "Set on a song station only, which plays this song and songs that sound like it. It has no playlists or genres" }
+        personal_playlist: { $ref: "#/components/schemas/StationPlaylist", description: "Set on a playlist station only, which plays the songs of this playlist of the user's own as they are now. It has no playlist_ids or genres, and goes when the playlist is deleted" }
         made_for_you: { $ref: "#/components/schemas/MadeForYou", description: "Set only on a daily station: a personal station OwnWave makes for this user, with songs that are renewed every day. Nobody can change or delete it. It has no playlists" }
         parent_genre: { type: string, description: "Set on a style station: the genre its style belongs to" }
         all_playlists: { type: boolean, description: "Plays every playlist, including ones added later" }
         playlist_ids: { type: array, items: { type: string }, description: "For all_playlists stations, every playlist now" }
         genres: { type: array, items: { type: string }, description: "Station genre or style ids; empty = every genre. On a daily mix, its genre; Rediscover has none, and songs of any" }
         main_genres: { type: array, items: { type: string }, description: "For a station of chosen playlists without genres: the genres at least 20% of its songs have as their main genre (at most 3, most songs first); it is listed under them. Empty otherwise" }
-        enhance: { type: boolean, description: "Also plays library songs that sound like its playlists; off = only the playlists' tracks. On an artist station the same as similar_songs; always true on a song station and a daily station" }
+        enhance: { type: boolean, description: "Also plays library songs that sound like its playlists; off = only the playlists' tracks. On an artist or playlist station the same as similar_songs; always true on a song station and a daily station" }
         track_count: { type: integer, description: Tracks it plays for this user (bans excluded) }
-        updated_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time, description: "When it was last changed; on a playlist station also when its playlist was" }
+    StationPlaylist:
+      type: object
+      description: The personal playlist a playlist station plays
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
     StationSong:
       type: object
       description: The song a song station starts from
@@ -2222,14 +2242,15 @@ components:
     StationRequest:
       type: object
       properties:
-        name: { type: string, maxLength: 100, description: "Needed to create a station; an artist or song station takes the name of the artist or song without" }
+        name: { type: string, maxLength: 100, description: "Needed to create a station; an artist or song station takes the name of the artist or song without, and a playlist station goes by the name of its playlist" }
         all_playlists: { type: boolean, description: "Every playlist, including ones added later; playlist_ids is then ignored" }
-        playlist_ids: { type: array, items: { type: string }, description: "At least one unless all_playlists, artist_id or song_id" }
+        playlist_ids: { type: array, items: { type: string }, description: "Spotify playlists. At least one unless all_playlists, artist_id, song_id or personal_playlist_id" }
         genres: { type: array, items: { type: string } }
-        enhance: { type: boolean, description: "Mix in library songs that sound like the playlists. On an artist station the same as similar_songs, which wins" }
+        enhance: { type: boolean, description: "Mix in library songs that sound like the playlists. On an artist or playlist station the same as similar_songs, which wins" }
         artist_id: { type: string, description: "Create only: makes an artist station of an artist with at least one song. Not together with playlists or genres" }
         song_id: { type: string, description: "Create only: makes a song station, from any copy of the song. Not together with an artist, playlists, genres or similar_songs" }
-        similar_songs: { type: boolean, description: "Artist stations only (default true): also play library songs that sound like the artist's, as many as the artist has songs or up to 40 songs in total" }
+        personal_playlist_id: { type: string, description: "Create only: makes a playlist station of one of the user's own playlists. Not together with an artist, a song, playlist_ids or genres" }
+        similar_songs: { type: boolean, description: "Artist and playlist stations only (default true): also play library songs that sound like the artist's or those of the playlist, as many as there are of those or up to 40 songs in total" }
     PoolGenres:
       type: object
       required: [tracks, genres]

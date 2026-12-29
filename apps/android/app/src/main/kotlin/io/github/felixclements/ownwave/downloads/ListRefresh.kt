@@ -115,6 +115,10 @@ fun Chosen.over(queue: List<Song>, stationId: String): List<Song> {
 /** The rules of a station come first, so that [rulesOf] finds them again. */
 val StationNow.mark get() = "$rules|$changedAt|$pool"
 private fun rulesOf(mark: String) = mark.substringBefore('|')
+internal val DownloadList.changedAt get() = mark.substringAfter('|').substringBefore('|').toLongOrNull() ?: 0
+
+/** The downloaded station of a personal playlist, whose id its rules end with. */
+fun Shelf.stationOf(playlistId: String): DownloadList? = lists.values.find { it.source.isStation && rulesOf(it.mark).endsWith(";$playlistId") }
 
 /**
  * Brings the downloaded stations and lists up to date (ADR 0014, D8): all of them once a day, and one that

@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
 import { Pencil, RefreshCw, Sparkle, Sparkles, Trash2 } from 'lucide-react';
-import type { CreditedArtist, Station, StationSong } from '@/api/types';
+import type { CreditedArtist, Station, StationPlaylist, StationSong } from '@/api/types';
 import { useAuth } from '@/lib/auth';
 import { plural, quoted } from '@/lib/format';
-import { useArtist, useDeleteStation, useHiddenTracks, useHideTrack, usePlaylists, useQueue, useSaveStation, useStation, useTrack } from '@/lib/queries';
+import { isMissing, useArtist, useDeleteStation, useHiddenTracks, useHideTrack, usePersonalPlaylists, usePlaylists, useQueue, useSaveStation, useStation, useTrack } from '@/lib/queries';
 import { usePlayer } from '@/player/PlayerProvider';
 import { stationSource, type PlayerSong } from '@/player/source';
 import { useSongMenu } from '@/components/song-menu';
@@ -70,6 +70,17 @@ function EmptyArtistStation({ artist }: { artist: CreditedArtist }) {
   );
 }
 
+/** Why the station of a playlist plays nothing: the playlist is empty, or the user took all of its songs off. */
+function EmptyPlaylistStation({ playlist }: { playlist: StationPlaylist }) {
+  const list = usePersonalPlaylists({ fresh: true });
+  if (list.isFetching) return <Spinner />;
+  return list.data?.find((p) => p.id === playlist.id)?.song_count === 0 ? (
+    <Empty title="No tracks right now">{playlist.name} is empty. Add songs to it, and this station plays them.</Empty>
+  ) : (
+    <Empty title="No tracks left">You hid or banned every song of this station.</Empty>
+  );
+}
+
 /** The song a station starts from, linked to its release if it has one. */
 function StartSong({ song }: { song: StationSong }) {
   const { data } = useTrack(song.in_library ? song.id : undefined);
@@ -127,10 +138,13 @@ export function StationPage() {
   const [editing, setEditing] = useState(false);
 
   if (station.isLoading) return <Spinner />;
-  if (!station.data) return <Empty title="Station not found">It may have been deleted or hidden.</Empty>;
+  // One that was deleted can still be here from an earlier visit.
+  if (!station.data || isMissing(station.error)) return <Empty title="Station not found">It may have been deleted or hidden.</Empty>;
   const s = station.data;
   const active = player.station?.id === s.id;
   const genreStation = s.kind === 'genre';
+  /** It plays one thing, and similar songs if the user wants them. */
+  const one = s.artist?.name ?? s.personal_playlist?.name;
   const canChange = !s.shared || !!user?.is_admin;
   // An all-playlists station lists every playlist: say so instead.
   const names = s.all_playlists ? [] : s.playlist_ids.map((pid) => playlists.find((p) => p.id === pid)).filter(Boolean);
@@ -145,7 +159,7 @@ export function StationPage() {
       <HeroHeader
         color={color}
         art={<Art src={stationCover(s.id)} name={s.name} className="aspect-square w-full" />}
-        kind={s.artist ? 'Your artist station' : s.song ? 'Your song station' : s.parent_genre ? 'Style station' : genreStation ? 'Genre station' : s.shared ? 'Station' : 'Your station'}
+        kind={s.artist ? 'Your artist station' : s.song ? 'Your song station' : s.personal_playlist ? 'Your playlist station' : s.parent_genre ? 'Style station' : genreStation ? 'Genre station' : s.shared ? 'Station' : 'Your station'}
         title={s.name}
         meta={
           <>
@@ -155,6 +169,10 @@ export function StationPage() {
               </Link>
             ) : s.song ? (
               <StartSong song={s.song} />
+            ) : s.personal_playlist ? (
+              <Link to={`/personal-playlist/${s.personal_playlist.id}`} className="font-semibold hover:underline">
+                {s.personal_playlist.name}
+              </Link>
             ) : genreStation ? (
               // The genre's page lists its style stations; a style links to its genre's.
               <Link to={`/genre/${s.parent_genre ?? s.genres[0]}`} className="font-semibold hover:underline">
@@ -165,10 +183,10 @@ export function StationPage() {
             )}
             <span className="mx-1.5">•</span>
             {plural(s.track_count, 'track')}
-            {s.artist && (
+            {one !== undefined && (
               <>
                 <span className="mx-1.5">•</span>
-                {(s.artist_track_count ?? 0).toLocaleString()} by the artist
+                {s.artist ? `${(s.artist_track_count ?? 0).toLocaleString()} by the artist` : `${(s.playlist_track_count ?? 0).toLocaleString()} from the playlist`}
                 {s.similar_songs && `, ${(s.similar_track_count ?? 0).toLocaleString()} similar`}
               </>
             )}
@@ -208,19 +226,19 @@ export function StationPage() {
               <RefreshCw className="h-5 w-5" />
             </IconButton>
           )}
-          {canChange && s.artist && (
+          {canChange && one !== undefined && (
             <Button
               size="sm"
               variant={s.similar_songs ? 'primary' : 'ghost'}
               aria-pressed={!!s.similar_songs}
               loading={save.isPending}
-              title={s.similar_songs ? 'Playing similar songs from your library too' : `Mix in songs from your library that sound like ${s.artist.name}`}
+              title={s.similar_songs ? 'Playing similar songs from your library too' : `Mix in songs from your library that sound like ${one}`}
               onClick={() => save.mutate({ id: s.id, body: { similar_songs: !s.similar_songs } })}
             >
               <Sparkle className="h-4 w-4" /> Similar songs
             </Button>
           )}
-          {canChange && !genreStation && !s.artist && !s.song && (
+          {canChange && !genreStation && one === undefined && !s.song && (
             <Button
               size="sm"
               variant={s.enhance ? 'primary' : 'ghost'}
@@ -242,7 +260,7 @@ export function StationPage() {
                 <IconButton
                   label="Delete station"
                   onClick={() => {
-                    if (confirm(`Delete “${s.name}”${s.shared ? ' for everyone' : ''}?`)) del.mutate(s.id, { onSuccess: () => navigate('/stations') });
+                    if (confirm(`Delete “${s.name}”${s.shared ? ' for everyone' : ''}?${s.personal_playlist ? ' The playlist stays.' : ''}`)) del.mutate(s.id, { onSuccess: () => navigate('/stations') });
                   }}
                 >
                   <Trash2 className="h-5 w-5" />
@@ -272,6 +290,8 @@ export function StationPage() {
             empty={
               s.artist ? (
                 <EmptyArtistStation artist={s.artist} />
+              ) : s.personal_playlist ? (
+                <EmptyPlaylistStation playlist={s.personal_playlist} />
               ) : s.song ? (
                 <Empty title="No tracks right now">
                   {s.song.in_library

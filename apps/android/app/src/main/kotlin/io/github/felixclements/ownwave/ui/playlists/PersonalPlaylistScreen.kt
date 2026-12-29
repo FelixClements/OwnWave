@@ -2,6 +2,7 @@ package io.github.felixclements.ownwave.ui.playlists
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +36,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.felixclements.ownwave.api.models.PersonalPlaylist
+import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.data.PlaylistChanges
 import io.github.felixclements.ownwave.data.PlaylistView
 import io.github.felixclements.ownwave.data.isPending
@@ -57,6 +63,7 @@ import io.github.felixclements.ownwave.ui.LocalNavigator
 import io.github.felixclements.ownwave.ui.Route
 import io.github.felixclements.ownwave.ui.common.Art
 import io.github.felixclements.ownwave.ui.common.Empty
+import io.github.felixclements.ownwave.ui.common.ErrorText
 import io.github.felixclements.ownwave.ui.common.Format
 import io.github.felixclements.ownwave.ui.common.HeroHeader
 import io.github.felixclements.ownwave.ui.common.ListButtons
@@ -64,6 +71,7 @@ import io.github.felixclements.ownwave.ui.common.LoadFailed
 import io.github.felixclements.ownwave.ui.common.LocalAppData
 import io.github.felixclements.ownwave.ui.common.LocalTopInset
 import io.github.felixclements.ownwave.ui.common.MenuEntry
+import io.github.felixclements.ownwave.ui.common.Mutation
 import io.github.felixclements.ownwave.ui.common.OwButton
 import io.github.felixclements.ownwave.ui.common.OwIconButton
 import io.github.felixclements.ownwave.ui.common.PagePad
@@ -74,7 +82,9 @@ import io.github.felixclements.ownwave.ui.common.TopSpacer
 import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.common.aspectSquare
 import io.github.felixclements.ownwave.ui.common.rememberArtColor
+import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
+import io.github.felixclements.ownwave.ui.common.rememberStations
 import io.github.felixclements.ownwave.ui.downloads.DownloadSwitch
 import io.github.felixclements.ownwave.ui.downloads.PageNotLoaded
 import io.github.felixclements.ownwave.ui.offline.DownloadedPage
@@ -83,6 +93,7 @@ import io.github.felixclements.ownwave.ui.offline.showsDownloads
 import io.github.felixclements.ownwave.ui.player.Announcement
 import io.github.felixclements.ownwave.ui.player.moved
 import io.github.felixclements.ownwave.ui.rememberPageListState
+import io.github.felixclements.ownwave.ui.stations.PlaylistStationButton
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlinx.coroutines.delay
 
@@ -134,6 +145,8 @@ private fun PlaylistPage(changes: PlaylistChanges, view: PlaylistView, playlist:
     val nav = LocalNavigator.current
     val playlists = LocalPersonalPlaylists.current
     val drag = rememberRowDrag(listState)
+    val station = rememberStations().data?.find { it.personalPlaylist?.id == playlist.id }
+    val save = rememberMutation()
     var renaming by rememberSaveable { mutableStateOf(false) }
     // The last change that TalkBack has no other word for.
     var said by remember { mutableStateOf("") }
@@ -173,7 +186,8 @@ private fun PlaylistPage(changes: PlaylistChanges, view: PlaylistView, playlist:
             item(key = "hero") {
                 Column {
                     Hero(playlist)
-                    Actions(playlist, list, onRename = { renaming = true }, onDelete = { onDelete(true) })
+                    Actions(playlist, list, station, save, onRename = { renaming = true }, onDelete = { onDelete(true) })
+                    ErrorText(save.error, Modifier.padding(horizontal = PagePad).padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
                     if (playlist.songCount > 0) DownloadSwitch(list.source, Modifier.padding(horizontal = PagePad).padding(bottom = 8.dp))
                 }
             }
@@ -240,7 +254,7 @@ private fun PlaylistPage(changes: PlaylistChanges, view: PlaylistView, playlist:
     }
 
     if (renaming) RenamePlaylistDialog(playlist) { renaming = false }
-    if (deleting) DeletePlaylistDialog(playlist) { onDelete(false) }
+    if (deleting) DeletePlaylistDialog(playlist, station) { onDelete(false) }
 }
 
 @Composable
@@ -303,13 +317,25 @@ private fun Hero(playlist: PersonalPlaylist) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Actions(playlist: PersonalPlaylist, list: SongList, onRename: () -> Unit, onDelete: () -> Unit) = FlowRow(
+private fun Actions(playlist: PersonalPlaylist, list: SongList, station: Station?, save: Mutation, onRename: () -> Unit, onDelete: () -> Unit) = FlowRow(
     Modifier.fillMaxWidth().padding(horizontal = PagePad, vertical = 16.dp),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
     itemVerticalAlignment = Alignment.CenterVertically,
 ) {
-    if (playlist.songCount > 0) ListButtons(list, playlist.name, primary = true)
+    val nav = LocalNavigator.current
+    if (playlist.songCount > 0) {
+        ListButtons(list, playlist.name, primary = true)
+        PlaylistStationButton(playlist.id, playlist.name, station, save)
+    }
     OwIconButton(Icons.Default.Edit, "Rename ${playlist.name}", onRename, size = 48.dp)
     OwIconButton(Icons.Default.Delete, "Delete ${playlist.name}", onDelete, size = 48.dp)
+    if (station != null) {
+        Text(
+            "Go to its station",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clickable(role = Role.Button) { nav.push(Route.Station(station.id)) }.padding(vertical = 14.dp),
+        )
+    }
 }

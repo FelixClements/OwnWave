@@ -230,6 +230,7 @@ class AppContainer(context: Context) {
         PersonalPlaylists(apis.forServer(session.server).personalPlaylistRequests(), scope) { id, now ->
             // A deleted one goes when the server says twice that it is gone.
             downloads.touch(session.owner, Source.personalPlaylist(id, now?.name.orEmpty()), now?.version)
+            downloads.touchStationOf(session.owner, id, now?.updatedAt?.toInstant()?.toEpochMilli())
         }
     }
 

@@ -202,3 +202,82 @@ func TestOrderArtistQueueFillsPages(t *testing.T) {
 	}
 	require.Len(t, played, 300, "every song got its turn")
 }
+
+func playlistQueue(items []queued, now time.Time) []QueueTrack {
+	return orderPlaylistQueue(playlistTurns(items, 24, now))
+}
+
+func TestOrderPlaylistQueueTakesTurns(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	items := []queued{
+		playedAt("own-today", "A", now.Add(-time.Hour)), q("own-never", "B"), playedAt("own-month", "C", now.AddDate(0, -1, 0)),
+		similarSong("sim-never", "D"),
+	}
+	month := playedAt("sim-month", "E", now.AddDate(0, -1, 0))
+	month.track.Similar = true
+	items = append(items, month)
+	require.Equal(t, []string{"own-never", "sim-never", "own-month", "sim-month", "own-today"}, queueIDs(playlistQueue(items, now)))
+	require.Equal(t, []string{"sim-never", "sim-month"}, queueIDs(playlistQueue(items[3:], now)), "every song of the playlist is banned")
+	require.Empty(t, playlistQueue(nil, now))
+}
+
+// An artist is often both on the playlist and among the similar songs. They
+// are kept apart over both, as far as that goes.
+func TestOrderPlaylistQueueKeepsArtistsApart(t *testing.T) {
+	var items []queued
+	for i := range 12 {
+		a := string(rune('A' + i))
+		items = append(items, credited("own-"+a, a), similarSong("sim-"+a, a))
+	}
+	for range 50 {
+		got := playlistQueue(items, time.Now())
+		require.Len(t, got, 24)
+		for i, tr := range got {
+			require.Equal(t, i%2 == 1, tr.Similar)
+			for j := max(0, i-artistGap); j < i && i < 16; j++ {
+				require.False(t, strings.HasSuffix(got[j].ID, tr.ID[3:]), "%v", queueIDs(got))
+			}
+		}
+	}
+
+	// A playlist of one artist, whose songs are among the similar ones too.
+	items = nil
+	for i := range 20 {
+		items = append(items, credited(fmt.Sprint("own-", i), "A"), similarSong(fmt.Sprint("sim-", i), []string{"A", "B", "C", "D"}[i%4]))
+	}
+	got := queueIDs(playlistQueue(items, time.Now()))
+	slices.Sort(got)
+	require.Len(t, slices.Compact(got), 40, "every song once")
+}
+
+// A long playlist: each page goes on with the songs that had no turn yet.
+func TestOrderPlaylistQueueFillsPages(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	items := make([]queued, 0, 5000)
+	for i := range 4500 {
+		items = append(items, credited(fmt.Sprint("own-", i), fmt.Sprint(i%700)))
+	}
+	for i := range 500 {
+		items = append(items, similarSong(fmt.Sprint("sim-", i), fmt.Sprint(i%90)))
+	}
+	heard := map[string]bool{}
+	for page := range 5 {
+		began := time.Now()
+		got := playlistQueue(items, now)
+		require.Less(t, time.Since(began), time.Second)
+		require.Len(t, got, QueuePageSize)
+		for i, tr := range got {
+			require.Equal(t, i, tr.Position)
+			require.Equal(t, i%2 == 1, tr.Similar)
+			require.False(t, heard[tr.ID], "page %d", page)
+			heard[tr.ID] = true
+			now = now.Add(3 * time.Minute)
+		}
+		at := now
+		for i := range items {
+			if heard[items[i].track.ID] && items[i].lastPlayed == nil {
+				items[i].lastPlayed = &at
+			}
+		}
+	}
+}

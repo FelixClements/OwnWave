@@ -83,6 +83,15 @@ export const useStation = (id: string) =>
     queryFn: () => call(api.GET('/api/stations/{id}', { params: { path: { id } } })),
   });
 
+/** The station of one of the user's own playlists, if it has one. Another device can have made or deleted it. */
+export const usePlaylistStation = (playlistId: string) =>
+  useQuery({
+    queryKey: keys.stations,
+    queryFn: () => call(api.GET('/api/stations')).then((r) => r.stations),
+    refetchOnMount: 'always',
+    select: (list: Station[]) => list.find((s) => s.personal_playlist?.id === playlistId),
+  });
+
 /** The server reshuffles on every request: only refetch on purpose. */
 export const useQueue = (id: string | null) =>
   useQuery({
@@ -117,7 +126,7 @@ export const useSuggestions = (enabled: boolean) =>
     enabled,
   });
 
-function useInvalidateStations() {
+export function useInvalidateStations() {
   const qc = useQueryClient();
   return () => {
     void qc.invalidateQueries({ queryKey: keys.stations });

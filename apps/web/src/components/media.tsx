@@ -70,10 +70,14 @@ export const SimilarMark = () => (
   </span>
 );
 
-/** "Techno, House", "All genres", "Artist station" or "Song station". */
+/** What a station started from is, or null for one that did not start from one thing. */
+export const startedFrom = (s: Pick<Station, 'artist' | 'song' | 'personal_playlist'>) =>
+  s.artist ? 'Artist station' : s.song ? 'Song station' : s.personal_playlist ? 'Playlist station' : null;
+
+/** "Techno, House", "All genres", or what it started from, as in "Artist station". */
 export function useStationGenreLabel() {
   const name = useGenreNames();
-  return (s: Pick<Station, 'genres' | 'artist' | 'song'>) => (s.artist ? 'Artist station' : s.song ? 'Song station' : s.genres.length ? s.genres.map(name).join(', ') : 'All genres');
+  return (s: Pick<Station, 'genres' | 'artist' | 'song' | 'personal_playlist'>) => startedFrom(s) ?? (s.genres.length ? s.genres.map(name).join(', ') : 'All genres');
 }
 
 /**

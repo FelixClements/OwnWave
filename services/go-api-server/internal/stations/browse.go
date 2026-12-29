@@ -123,7 +123,7 @@ func (s *Service) genreNode(ctx context.Context, userID, g string) (BrowseNode, 
 		item BrowseItem
 		rank int
 	}
-	// The genre's own stations first, then playlist stations with it as a
+	// The genre's own stations first, then custom stations with it as a
 	// main genre, then the styles' stations.
 	var found []ranked
 	for _, st := range list {
@@ -442,9 +442,13 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 		}
 	}
 
+	// Of two with the same name and score, the shared one comes first, as in
+	// the list: a user's own playlist can have the name of a genre.
 	out := make([]scored, 0, len(best))
-	for _, v := range best {
-		out = append(out, v)
+	for _, st := range list {
+		if v, ok := best[st.ID]; ok {
+			out = append(out, v)
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].score != out[j].score {
@@ -463,9 +467,9 @@ func (s *Service) Search(ctx context.Context, userID, query string) ([]SearchHit
 // artists whose name matches q.
 func (s *Service) addArtistHits(ctx context.Context, userID, q string, list []Station, add func(Station, float64)) error {
 	for _, st := range list {
-		// A song station is for its song, a mix for its genre and Rediscover for
-		// the user, whoever is on it.
-		if st.TrackCount == 0 || st.Definition().StoredWith != "" {
+		// A song station is for its song, a playlist station for the playlist, a
+		// mix for its genre and Rediscover for the user, whoever is on it.
+		if st.TrackCount == 0 || st.PersonalPlaylist != nil || st.Definition().StoredWith != "" {
 			continue
 		}
 		args := sqlArgs{userID, q}

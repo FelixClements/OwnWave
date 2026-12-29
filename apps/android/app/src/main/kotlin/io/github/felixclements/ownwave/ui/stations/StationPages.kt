@@ -164,7 +164,7 @@ fun StationsScreen() {
                 Empty(
                     "Nothing here yet",
                     icon = Icons.Default.Radio,
-                    body = "A station plays the songs of one or more playlists that are in your library, optionally only some genres, or the songs of an artist. “Start station” in the menu of a song makes one of songs that sound like it. Each genre and style gets its own station once enough of your library's songs are in it.",
+                    body = "A station plays the songs of one or more playlists that are in your library, optionally only some genres, or the songs of an artist. “Start station” in the menu of a song makes one of songs that sound like it, and on the page of a playlist you made one of its songs and similar ones. Each genre and style gets its own station once enough of your library's songs are in it.",
                 )
             }
             else -> cardGrid(list, key = { it.id }) { StationCard(it) }
@@ -197,7 +197,7 @@ fun GenreScreen(id: String) {
                 // The browse node keeps the order: the genre's stations first, then its styles'.
                 val byId = stations.associateBy { it.id }
                 val list = n.items.mapNotNull { item -> item.stationId?.let { byId[it] } }
-                // A playlist station is on the page of a genre most of its songs have.
+                // A custom station is on the page of a genre most of its songs have.
                 fun fromPlaylist(s: Station) = id !in s.genres && id in s.mainGenres
                 val (own, styles) = list.partition { id in it.genres || fromPlaylist(it) }
                 item(key = "head") {
@@ -275,7 +275,8 @@ fun StationScreen(id: String, session: Session) {
     val listState = rememberPageListState()
     val s = station.data
     if (showsDownloads(station)) return DownloadedPage(Source.station(id), listState, station.refresh)
-    if (s == null) {
+    // One that was deleted can still be here from an earlier visit.
+    if (s == null || station.errorCode == 404) {
         Column(Modifier.fillMaxSize()) {
             TopSpacer()
             when {
@@ -287,6 +288,8 @@ fun StationScreen(id: String, session: Session) {
         return
     }
     val genreStation = s.kind == Station.Kind.GENRE
+    /** It plays one thing, and similar songs if the user wants them. */
+    val ofOne = s.artist != null || s.personalPlaylist != null
     val canChange = !s.shared || session.isAdmin
     val names = if (s.allPlaylists) emptyList() else s.playlistIds.mapNotNull { pid -> playlists.find { it.id == pid } }
     // Each with what it plays from: the user can have queued songs from elsewhere.
@@ -313,7 +316,7 @@ fun StationScreen(id: String, session: Session) {
                 title = s.name,
                 meta = {
                     val text = buildAnnotatedString {
-                        if (s.artist == null && s.song == null) {
+                        if (!ofOne && s.song == null) {
                             withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(genreLabel(s)) }
                             append("  •  ")
                         }
@@ -326,12 +329,14 @@ fun StationScreen(id: String, session: Session) {
                             append("  •  ${Format.number(s.artistTrackCount ?: 0)} by the artist")
                             if (s.similarSongs == true) append(", ${Format.number(s.similarTrackCount ?: 0)} similar")
                         }
+                        if (s.personalPlaylist != null) append("  •  ${fromPlaylist(s)}")
                     }
                     // The genre's page lists its style stations; a style opens its genre's.
                     val genrePage = if (genreStation) s.parentGenre?.takeIf { it.isNotEmpty() } ?: s.genres.firstOrNull() else null
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         s.artist?.let { ArtistLinks(listOf(it), it.name, fontSize = 14.sp, color = Ow.Ink, fontWeight = FontWeight.SemiBold, underline = true, linkPadding = PaddingValues(bottom = 4.dp)) }
                         s.song?.let { StartSong(it) }
+                        s.personalPlaylist?.let { StartPlaylist(it) }
                         Text(
                             text,
                             fontSize = 14.sp,
@@ -364,7 +369,7 @@ fun StationScreen(id: String, session: Session) {
                     )
                     // A song station starts with its song, and then those most like it.
                     if (!active && s.song == null) OwIconButton(Icons.Default.Refresh, "Shuffle the preview", preview.refresh)
-                    if (canChange && s.artist != null) {
+                    if (canChange && ofOne) {
                         val similar = s.similarSongs == true
                         OwButton(
                             "Similar songs",
@@ -418,10 +423,13 @@ fun StationScreen(id: String, session: Session) {
             item(key = "empty") {
                 val artist = s.artist
                 val song = s.song
+                val playlist = s.personalPlaylist
                 if (artist != null) {
                     EmptyArtistStation(artist)
                 } else if (song != null) {
                     Empty("No tracks right now", body = noSongs(song))
+                } else if (playlist != null) {
+                    EmptyPlaylistStation(playlist)
                 } else {
                     Empty(
                         "No tracks yet",
@@ -481,7 +489,7 @@ fun StationScreen(id: String, session: Session) {
     if (editing) StationEditor(onDismiss = { editing = false }, station = s)
     if (deleting) {
         ConfirmDialog(
-            text = "Delete “${s.name}”${if (s.shared) " for everyone" else ""}?",
+            text = deleteQuestion(s),
             confirm = "Delete",
             onConfirm = {
                 deleting = false

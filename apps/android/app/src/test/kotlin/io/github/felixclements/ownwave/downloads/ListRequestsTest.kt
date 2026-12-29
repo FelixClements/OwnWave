@@ -71,6 +71,17 @@ class ListRequestsTest {
         assertNotEquals(one.rules, stationNow(station(genres = """"house"""")).rules)
     }
 
+    @Test fun `the station of a playlist is found by the playlist, and the others have the rules they had`() = runBlocking {
+        val plain = stationNow(station())
+        // Of a download from an earlier version of the app: another text would read all stations again.
+        assertEquals("true;;[house, techno];false;null;null;null", plain.rules)
+        val own = stationNow(station().dropLast(1) + ""","similar_songs":true,"personal_playlist":{"id":"p1","name":"One"}}""")
+        fun list(now: StationNow, id: String) = DownloadList(Source.station(id), listOf("a"), mark = now.mark)
+        val shelf = Shelf() + DownloadChange(lists = listOf(list(plain, "s1"), list(own, "s2")))
+        assertEquals("s2", shelf.stationOf("p1")?.source?.id)
+        assertNull(shelf.stationOf("p2"))
+    }
+
     @Test fun `the queue, hidden songs and plays`() = runBlocking {
         answers("""{"queue":[{"id":"a","title":"A","position":0,"liked":false},{"id":"b","title":"B","position":1,"liked":true}]}""")
         assertEquals(listOf("a", "b"), lists.queue(session, id).value!!.map { it.id })

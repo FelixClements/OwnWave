@@ -253,10 +253,14 @@ func (s *Service) Rename(ctx context.Context, userID, id, name string) (p Playli
 	return p, err
 }
 
-// Delete removes the playlist with its entries.
+// Delete removes the playlist with its entries, and with its station if it has
+// one (stations.personal_playlist_id).
 func (s *Service) Delete(ctx context.Context, userID, id string) error {
 	return s.change(ctx, userID, id, func(tx pgx.Tx) error {
 		if err := lockEntries(ctx, tx, id); err != nil {
+			return err
+		}
+		if err := lockStation(ctx, tx, userID, id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `DELETE FROM personal_playlists WHERE id = $1::uuid`, id)

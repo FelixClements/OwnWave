@@ -22,6 +22,8 @@ func writeStationError(w http.ResponseWriter, r *http.Request, op string, err er
 	switch {
 	case errors.Is(err, stations.ErrNotFound):
 		http.Error(w, "station not found", http.StatusNotFound)
+	case errors.Is(err, stations.ErrNoPlaylist):
+		http.Error(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, stations.ErrForbidden):
 		http.Error(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, stations.ErrConflict):
@@ -338,8 +340,9 @@ func (h *Handler) SearchStations(w http.ResponseWriter, r *http.Request) {
 const coverCandidates = 8
 
 // GetStationCover returns the station's cover: the playlist's cover for a
-// station made from one playlist, else the cover art of one of its tracks
-// (the same one every time while the station's pool is unchanged).
+// station made from one playlist, the user's own ones included, else the cover
+// art of one of its tracks (the same one every time while the station's pool is
+// unchanged).
 func (h *Handler) GetStationCover(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.currentUser(w, r)
 	if !ok {
@@ -352,6 +355,10 @@ func (h *Handler) GetStationCover(w http.ResponseWriter, r *http.Request) {
 	st, err := h.stations.Get(r.Context(), user.ID, id)
 	if err != nil {
 		writeStationError(w, r, "get station", err)
+		return
+	}
+	if st.PersonalPlaylist != nil {
+		h.writePersonalPlaylistCover(w, r, user.ID, st.PersonalPlaylist.ID)
 		return
 	}
 	if st.Kind == stations.KindCustom && !st.AllPlaylists && len(st.PlaylistIDs) == 1 {

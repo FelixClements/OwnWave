@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.felixclements.ownwave.api.models.PersonalPlaylist
+import io.github.felixclements.ownwave.api.models.Station
 import io.github.felixclements.ownwave.data.ChangeError
 import io.github.felixclements.ownwave.ui.common.Art
 import io.github.felixclements.ownwave.ui.common.ErrorText
@@ -70,6 +71,7 @@ import io.github.felixclements.ownwave.ui.common.SearchField
 import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.Variant
 import io.github.felixclements.ownwave.ui.playlists.AddingToPlaylist.Step
+import io.github.felixclements.ownwave.ui.stations.stationGoesToo
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.delay
@@ -210,14 +212,14 @@ fun RenamePlaylistDialog(playlist: PersonalPlaylist, onClose: () -> Unit) {
 
 /** Asks first. Once it is deleted, its page closes by itself. */
 @Composable
-fun DeletePlaylistDialog(playlist: PersonalPlaylist, onClose: () -> Unit) {
+fun DeletePlaylistDialog(playlist: PersonalPlaylist, station: Station?, onClose: () -> Unit) {
     val playlists = LocalPersonalPlaylists.current
     val asked = remember { Asked(playlists, "Not deleted") }
     val scope = rememberCoroutineScope()
     OwDialog("Delete ${Format.quoted(playlist.name)}?", onClose) {
         Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             val songs = if (playlist.songCount > 0) "It has ${Format.plural(playlist.songCount, "song")}, which stay in the library. " else ""
-            Text("${songs}This cannot be undone.", fontSize = 15.sp)
+            Text("$songs${stationGoesToo(station)}This cannot be undone.", fontSize = 15.sp)
             ErrorText(asked.error)
             Buttons {
                 OwButton("Cancel", onClose, variant = Variant.Ghost)

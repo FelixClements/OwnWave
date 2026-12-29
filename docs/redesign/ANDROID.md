@@ -239,6 +239,7 @@ The original plan:
 ### Songs (issue #193)
 
 - **Start station** is in `SongMenu` and in now playing. `Commands.START_STATION` goes to the service, which makes the station and plays it (`PlaybackQueue.startSongStation`).
+- **Playlist station (issue #196):** `PlaylistStationButton` is on the page of a playlist, and on the page of a downloaded one without the server. There it plays the station when that is downloaded, and else says why not. A downloaded station knows its playlist from the rules in its mark (`Shelf.stationOf`), so it is read again when the playlist changes and goes when it is deleted.
 - **Similar songs after a list** are the service's work too: `PlaybackQueue` asks for them and `SimilarQueue` holds them. The rules are in [ADR 0010](../adr/0010-playback-queue.md).
 
 ## Testing

@@ -1,16 +1,16 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import clsx from 'clsx';
-import { ListX, Pencil, Trash2, X } from 'lucide-react';
-import type { PersonalPlaylist } from '@/api/types';
+import { ListX, Pencil, Radio, Trash2, X } from 'lucide-react';
+import type { PersonalPlaylist, Station } from '@/api/types';
 import { useDebounced } from '@/lib/debounce';
 import { formatDuration, plural, quoted } from '@/lib/format';
 import { showMessage } from '@/lib/message';
 import type { PlaylistChanges, PlaylistSong, PlaylistView } from '@/lib/playlist-changes';
-import { personalPages } from '@/lib/queries';
+import { personalPages, usePlaylistStation, useSaveStation } from '@/lib/queries';
 import { useRowWindow } from '@/lib/row-window';
 import { usePlayer } from '@/player/PlayerProvider';
-import { personalPlaylistSource, type SongList } from '@/player/source';
+import { personalPlaylistSource, stationSource, type SongList } from '@/player/source';
 import { ArtistLinks, HeroBody, HeroHeader, ReleaseLink, personalPlaylistCover, useArtColor } from '@/components/media';
 import { NameDialog, removeSong, usePersonalPlaylist } from '@/components/personal-playlists';
 import { MoveHandle, useFocusNext, useReorder } from '@/components/reorder';
@@ -191,6 +191,7 @@ function DeleteDialog({ changes, playlist, onClose }: { changes: PlaylistChanges
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const { data: station } = usePlaylistStation(playlist.id);
   const remove = async () => {
     setBusy(true);
     setError(null);
@@ -221,11 +222,34 @@ function DeleteDialog({ changes, playlist, onClose }: { changes: PlaylistChanges
     >
       <p>
         {playlist.song_count > 0 && `It has ${plural(playlist.song_count, 'song')}, which stay in the library. `}
+        {station && `Its station ${quoted(station.name)} is deleted too. `}
         This cannot be undone.
       </p>
       <ErrorText error={error} />
     </Modal>
   );
+}
+
+type StationProps = { playlist: PersonalPlaylist; station?: Station; save: ReturnType<typeof useSaveStation> };
+
+/** Starts the playlist's station. The server makes it, or gives the one there is. */
+function StationButton({ playlist: { id, name }, station, save }: StationProps) {
+  const player = usePlayer();
+  const active = !!station && player.station?.id === station.id;
+  const pauses = active && player.playing;
+  const loading = save.isPending || (active && player.loading);
+  const start = () => save.mutate({ body: { personal_playlist_id: id } }, { onSuccess: (s) => void player.playStation(s) });
+  return (
+    <Button aria-label={`${pauses ? 'Pause' : 'Start'} station of ${name}`} loading={loading} onClick={() => (active ? player.toggle() : start())}>
+      {!loading && <Radio className="h-4 w-4" aria-hidden />} {pauses ? 'Pause' : 'Start'} station
+    </Button>
+  );
+}
+
+/** What went wrong with starting it. */
+function StationError({ station, save }: StationProps) {
+  const { error } = usePlayer();
+  return <ErrorText error={save.error ?? (station && error?.href === stationSource(station).href ? error.message : null)} />;
 }
 
 function PlaylistPageOf({ changes, view }: { changes: PlaylistChanges; view: PlaylistView & { playlist: PersonalPlaylist } }) {
@@ -235,6 +259,7 @@ function PlaylistPageOf({ changes, view }: { changes: PlaylistChanges; view: Pla
   const cover = personalPlaylistCover({ ...playlist, version });
   const color = useArtColor(cover, name);
   const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null);
+  const ofStation: StationProps = { playlist, station: usePlaylistStation(id).data, save: useSaveStation() };
   const list = useMemo<SongList>(() => {
     const { load, queryKey: key } = personalPages(id);
     return { source: personalPlaylistSource({ id, name }), songs, rest: more ? { offset: songs.length, load, key } : undefined };
@@ -263,14 +288,25 @@ function PlaylistPageOf({ changes, view }: { changes: PlaylistChanges; view: Pla
       />
       <HeroBody color={color}>
         <div className="flex flex-wrap items-center gap-3 py-6">
-          {playlist.song_count > 0 && <ListButtons list={list} what={name} primary />}
+          {playlist.song_count > 0 && (
+            <>
+              <ListButtons list={list} what={name} primary />
+              <StationButton {...ofStation} />
+            </>
+          )}
           <IconButton label={`Rename ${name}`} onClick={() => setDialog('rename')}>
             <Pencil className="h-5 w-5" />
           </IconButton>
           <IconButton label={`Delete ${name}`} onClick={() => setDialog('delete')}>
             <Trash2 className="h-5 w-5" />
           </IconButton>
+          {ofStation.station && (
+            <Link to={`/station/${ofStation.station.id}`} className="text-sm font-semibold hover:underline">
+              Go to its station
+            </Link>
+          )}
         </div>
+        <StationError {...ofStation} />
         <ListError list={list} />
         <Entries changes={changes} view={view} list={list} />
       </HeroBody>

@@ -6,7 +6,7 @@ import { useAuth } from '@/lib/auth';
 import { plural } from '@/lib/format';
 import { useStations } from '@/lib/queries';
 import { usePlayer } from '@/player/PlayerProvider';
-import { stationCover } from './media';
+import { startedFrom, stationCover } from './media';
 import { Messages } from './Messages';
 import { PersonalPlaylistsProvider } from './personal-playlists';
 import { NowPlaying, PlayerBar } from './player-ui';
@@ -96,7 +96,7 @@ function Sidebar() {
                   <span className="min-w-0 flex-1">
                     <span className={clsx('block truncate font-medium', active && 'text-accent')}>{s.name}</span>
                     <span className="block truncate text-[13px] text-muted">
-                      {s.artist ? 'Artist station' : s.song ? 'Song station' : s.shared ? 'Station' : 'Your station'} · {plural(s.track_count, 'track')}
+                      {startedFrom(s) ?? (s.shared ? 'Station' : 'Your station')} · {plural(s.track_count, 'track')}
                     </span>
                   </span>
                   {active && player.playing && <Volume2 className="h-4 w-4 shrink-0 text-accent" aria-label="Playing" />}

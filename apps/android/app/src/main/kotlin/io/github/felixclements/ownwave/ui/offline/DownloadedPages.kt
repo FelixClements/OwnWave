@@ -59,6 +59,7 @@ import io.github.felixclements.ownwave.ui.common.Spinner
 import io.github.felixclements.ownwave.ui.common.aspectSquare
 import io.github.felixclements.ownwave.ui.common.cardGrid
 import io.github.felixclements.ownwave.ui.common.rememberArtColor
+import io.github.felixclements.ownwave.ui.common.rememberMutation
 import io.github.felixclements.ownwave.ui.common.rememberSongRows
 import io.github.felixclements.ownwave.ui.downloads.DownloadSwitch
 import io.github.felixclements.ownwave.ui.downloads.coverOf
@@ -69,6 +70,7 @@ import io.github.felixclements.ownwave.ui.downloads.played
 import io.github.felixclements.ownwave.ui.player.LocalPlayer
 import io.github.felixclements.ownwave.ui.player.playsOn
 import io.github.felixclements.ownwave.ui.route
+import io.github.felixclements.ownwave.ui.stations.PlaylistStationButton
 import io.github.felixclements.ownwave.ui.theme.Ow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -219,7 +221,10 @@ internal fun DownloadedPage(source: Source, state: LazyListState, retry: () -> U
             )
         }
         item(key = "head") {
-            if (songs.isDownload) DownloadSwitch(named, Modifier.padding(horizontal = PagePad, vertical = 8.dp))
+            Column(Modifier.padding(horizontal = PagePad)) {
+                if (source.type == Source.PERSONAL_PLAYLIST) PlaylistStationButton(source.id.orEmpty(), named.name, station = null, rememberMutation())
+                if (songs.isDownload) DownloadSwitch(named, Modifier.padding(vertical = 8.dp))
+            }
         }
         songRows(songs.songs, if (source.isStation) null else rows, named)
         item(key = "end") { Spacer(Modifier.height(32.dp)) }

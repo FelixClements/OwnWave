@@ -141,6 +141,16 @@ and an end.
     is. If something else is started meanwhile, that plays (rule 12), and the
     station is made all the same.
 
+### A station from a playlist
+
+36. **Start station on the page of a personal playlist** makes its station or takes
+    the one there is, and plays it from its own queue. Play and Shuffle next to it
+    play the playlist. The song that plays does not play on into it: a station that
+    mixes many songs has no first one.
+37. **A station whose playlist is empty or gone stops after the songs that are
+    already in the queue**, and the player says so, as for any station that gives no
+    more songs.
+
 ## Considered options
 
 - **Stop at the end and keep the last song.** Play would then replay one song,

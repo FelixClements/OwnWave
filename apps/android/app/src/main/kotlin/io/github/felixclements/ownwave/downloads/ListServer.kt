@@ -116,7 +116,8 @@ private fun now(station: Station) = StationNow(
     station.id,
     station.name,
     station.trackCount,
-    with(station) { listOf(allPlaylists, if (allPlaylists) "" else playlistIds.sorted(), genres.sorted(), enhance, similarSongs, artist?.id, song?.id) }.joinToString(";"),
+    // The playlist is only there for a station that has one: any other text for the others would read them all again.
+    with(station) { listOf(allPlaylists, if (allPlaylists) "" else playlistIds.sorted(), genres.sorted(), enhance, similarSongs, artist?.id, song?.id) + listOfNotNull(personalPlaylist?.id) }.joinToString(";"),
     station.updatedAt.toInstant().toEpochMilli(),
 )
 
