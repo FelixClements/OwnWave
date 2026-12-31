@@ -56,6 +56,7 @@ Python).
 | --- | --- |
 | `users` | `internal/auth/service.go` |
 | `sessions` | `internal/auth/service.go` |
+| `cast_tokens` | `internal/auth/cast.go` (ADR 0016, migration 050); `internal/auth/service.go` purges the expired ones |
 | `user_invites` | `internal/auth/service.go` |
 | `listening_history` | `internal/listening/service.go` (`client_id`, #200, migration 046) |
 | `listens` | `internal/listening/listens.go` (#176, migration 041) |

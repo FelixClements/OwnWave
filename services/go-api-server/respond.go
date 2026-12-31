@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+
+	"ownwave/api/internal/auth"
 )
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -34,7 +35,7 @@ func parseUUIDParam(w http.ResponseWriter, r *http.Request, name string) (string
 }
 
 func writeInternalError(w http.ResponseWriter, r *http.Request, msg string, err error) {
-	slog.Error(msg, "error", err, "path", r.URL.Path, "method", r.Method)
+	slog.Error(msg, "error", err, "path", auth.LogPath(r.URL.Path), "method", r.Method)
 	http.Error(w, "internal server error", http.StatusInternalServerError)
 }
 
@@ -68,13 +69,9 @@ func httpAccessLog(next http.Handler) http.Handler {
 		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		start := time.Now()
 		next.ServeHTTP(ww, r)
-		path := r.URL.Path
-		if strings.HasPrefix(path, "/invite/") {
-			path = "/invite/REDACTED" // invite tokens are credentials
-		}
 		slog.Info("http",
 			"method", r.Method,
-			"path", path,
+			"path", auth.LogPath(r.URL.Path),
 			"status", ww.Status(),
 			"bytes", ww.BytesWritten(),
 			"ms", time.Since(start).Milliseconds(),

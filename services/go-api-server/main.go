@@ -270,11 +270,31 @@ func newRouter(h *Handler, webDir string) http.Handler {
 			h.mountAnalytics(r, analytics.SetupAccess)
 		})
 
+		// For a TV or speaker that plays for an app. It can send no header, so
+		// the token is in the path, which an identity proxy in front of OwnWave
+		// has to let through. Nothing else belongs under /cast.
+		r.Route("/cast/{token}", func(r chi.Router) {
+			r.Group(func(r chi.Router) {
+				r.Use(httprate.LimitByIP(60, time.Minute))
+				r.Use(h.auth.RequireCastToken)
+				r.Get("/stream/{id}", h.CastTrack)
+			})
+			r.Group(func(r chi.Router) {
+				r.Use(httprate.LimitByIP(300, time.Minute))
+				r.Use(h.auth.RequireCastToken)
+				r.Get("/tracks/{id}/cover", h.GetTrackCover)
+			})
+		})
+
 		r.Group(func(r chi.Router) {
 			r.Use(h.auth.RequireUser)
 			r.Get("/me", h.Me)
 			r.Put("/me/profile", h.UpdateProfile)
 			r.Post("/logout", h.Logout)
+			r.Group(func(r chi.Router) {
+				r.Use(httprate.LimitByIP(30, time.Minute))
+				r.Post("/me/cast-tokens", h.CreateCastToken)
+			})
 			r.Get("/me/devices", h.ListDevices)
 			r.Delete("/me/devices/{id}", h.RevokeDevice)
 			r.Group(func(r chi.Router) {

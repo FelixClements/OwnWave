@@ -188,6 +188,24 @@ paths:
         "204": { description: Signed out }
         "404": { $ref: "#/components/responses/Error" }
 
+  /api/me/cast-tokens:
+    post:
+      operationId: createCastToken
+      tags: [auth]
+      summary: A token for a TV or speaker to fetch songs and covers with
+      description: |
+        A Cast receiver cannot send the device token, so what it plays has this
+        one in its address: `/api/cast/{token}/stream/{id}` and
+        `/api/cast/{token}/tracks/{id}/cover`. It opens nothing else, works for
+        24 hours, and ends when the session or device that asked for it does.
+        Tokens that were made before go on working. Rate limited to 30 per
+        minute per IP.
+      responses:
+        "201":
+          description: The token
+          content: { application/json: { schema: { $ref: "#/components/schemas/CastToken" } } }
+        "401": { $ref: "#/components/responses/Error" }
+
   /api/setup/status:
     get:
       operationId: getSetupStatus
@@ -258,6 +276,53 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /api/cast/{token}/stream/{id}:
+    get:
+      operationId: castTrack
+      tags: [playback]
+      summary: Stream a track to a TV or speaker
+      description: |
+        As `/api/stream/{id}`, with a cast token instead of a session. The
+        first play in a transcoded quality waits until the whole file is there,
+        so the answer always has a length and Range support. Rate limited to 60
+        per minute per IP, apart from the limit of `/api/stream/{id}`.
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/castToken" }
+        - { $ref: "#/components/parameters/id" }
+        - name: quality
+          in: query
+          schema: { $ref: "#/components/schemas/Quality" }
+        - name: normalize
+          in: query
+          description: Loudness normalisation (default true)
+          schema: { type: boolean, default: true }
+      responses:
+        "200":
+          description: Audio
+          content:
+            audio/flac: { schema: { type: string, format: binary } }
+            audio/mpeg: { schema: { type: string, format: binary } }
+            audio/ogg: { schema: { type: string, format: binary } }
+            audio/aac: { schema: { type: string, format: binary } }
+        "206": { description: Partial audio (Range) }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/cast/{token}/tracks/{id}/cover:
+    get:
+      operationId: getCastTrackCover
+      tags: [playback]
+      summary: Cover art of a track, for a TV or speaker
+      description: As `/api/tracks/{id}/cover`, with a cast token instead of a session.
+      security: []
+      parameters: [{ $ref: "#/components/parameters/castToken" }, { $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/Image" }
+        "204": { $ref: "#/components/responses/NoCover" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /api/tracks/{id}/download:
     get:
       operationId: downloadTrack
@@ -1947,6 +2012,7 @@ components:
     bearer: { type: http, scheme: bearer, description: Device token from POST /api/auth/device }
 
   parameters:
+    castToken: { name: token, in: path, required: true, description: From POST /api/me/cast-tokens, schema: { type: string } }
     id:
       name: id
       in: path
@@ -2046,6 +2112,12 @@ components:
         last_used_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         current: { type: boolean, description: The device making the request }
+    CastToken:
+      type: object
+      required: [token, expires_at]
+      properties:
+        token: { type: string }
+        expires_at: { type: string, format: date-time }
     FeedbackRequest:
       type: object
       required: [feedback]

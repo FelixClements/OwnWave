@@ -1,9 +1,22 @@
+# The addresses of invites and of what a TV plays hold a token. Leave it out of
+# the error log here, and of the access log below.
+{
+    log {
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp `/(invite|api/cast)/[^/?]+` `/$1/REDACTED`
+            }
+        }
+    }
+}
+
 {$OWNWAVE_DOMAIN:localhost} {
     log {
         format filter {
             wrap json
             fields {
-                request>uri regexp `/invite/[^/?]+` `/invite/REDACTED`
+                request>uri regexp `/(invite|api/cast)/[^/?]+` `/$1/REDACTED`
             }
         }
     }

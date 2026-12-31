@@ -527,7 +527,7 @@ func (s *Service) ChangePassword(ctx context.Context, user User, currentPassword
 	return s.createSession(ctx, s.pool, user.ID)
 }
 
-// PurgeExpired removes expired sessions and invites from PostgreSQL.
+// PurgeExpired removes expired sessions, cast tokens and invites from PostgreSQL.
 func (s *Service) PurgeExpired(ctx context.Context) (int64, error) {
 	tag1, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < NOW()`)
 	if err != nil {
@@ -537,5 +537,9 @@ func (s *Service) PurgeExpired(ctx context.Context) (int64, error) {
 	if err != nil {
 		return tag1.RowsAffected(), err
 	}
-	return tag1.RowsAffected() + tag2.RowsAffected(), nil
+	tag3, err := s.pool.Exec(ctx, `DELETE FROM cast_tokens WHERE expires_at < NOW()`)
+	if err != nil {
+		return tag1.RowsAffected() + tag2.RowsAffected(), err
+	}
+	return tag1.RowsAffected() + tag2.RowsAffected() + tag3.RowsAffected(), nil
 }

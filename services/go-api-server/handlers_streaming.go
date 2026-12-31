@@ -17,6 +17,13 @@ import (
 // (&bitrate=) live transcoding applies; the default is the original file.
 // ?normalize=false turns off loudness normalisation.
 func (h *Handler) StreamTrack(w http.ResponseWriter, r *http.Request) {
+	h.streamTrack(w, r, (*streaming.Cache).Serve)
+}
+
+// serveTranscode is how a cached transcode is sent: Serve or ServeWhole.
+type serveTranscode func(*streaming.Cache, http.ResponseWriter, *http.Request, streaming.Source, streaming.Profile)
+
+func (h *Handler) streamTrack(w http.ResponseWriter, r *http.Request, serve serveTranscode) {
 	trackID, ok := parseUUIDParam(w, r, "id")
 	if !ok {
 		return
@@ -59,7 +66,7 @@ func (h *Handler) StreamTrack(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "file not found", http.StatusNotFound)
 			return
 		}
-		h.transcodes.Serve(w, r, streaming.Source{
+		serve(h.transcodes, w, r, streaming.Source{
 			Path: fullPath, Size: stat.Size(), ModTime: stat.ModTime(),
 			GainDB: streaming.VolumeGainDb(track.Loudness, normalize),
 		}, profile)
