@@ -41,7 +41,7 @@ func WriteSessionError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if r.Context().Err() == nil {
-		slog.Error("check session", "error", err, "path", r.URL.Path, "method", r.Method)
+		slog.Error("check session", "error", err, "path", LogPath(r.URL.Path), "method", r.Method)
 	}
 	http.Error(w, "the server cannot check your session right now; try again", http.StatusServiceUnavailable)
 }

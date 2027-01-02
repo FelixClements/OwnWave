@@ -118,6 +118,25 @@ func TestCacheSeekDuringFirstPlayWaitsForTheFile(t *testing.T) {
 	require.Equal(t, "end", rec.Body.String())
 }
 
+// A TV cannot go to a place in a file without a length.
+func TestCacheServeWholeWaitsForTheFirstPlay(t *testing.T) {
+	for _, rng := range []string{"", "bytes=0-"} {
+		c, counter := newTestCache(t, 1<<20, 2)
+		req := httptest.NewRequest(http.MethodGet, "/stream", nil)
+		want := http.StatusOK
+		if rng != "" {
+			req.Header.Set("Range", rng)
+			want = http.StatusPartialContent
+		}
+		rec := httptest.NewRecorder()
+		c.ServeWhole(rec, req, src("a"), Profiles["normal"])
+		require.Equal(t, want, rec.Code, rng)
+		require.Equal(t, "part1-part2-end", rec.Body.String())
+		require.Equal(t, "15", rec.Header().Get("Content-Length"))
+		require.Equal(t, 1, runs(t, counter))
+	}
+}
+
 func TestCacheBusyAndFailure(t *testing.T) {
 	c, _ := newTestCache(t, 1<<20, 1)
 	c.sem <- struct{}{} // every slot taken

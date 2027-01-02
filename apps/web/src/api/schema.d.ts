@@ -197,6 +197,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/cast-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A token for a TV or speaker to fetch songs and covers with
+         * @description A Cast receiver cannot send the device token, so what it plays has this
+         *     one in its address: `/api/cast/{token}/stream/{id}` and
+         *     `/api/cast/{token}/tracks/{id}/cover`. It opens nothing else, works for
+         *     24 hours, and ends when the session or device that asked for it does.
+         *     Tokens that were made before go on working. Rate limited to 30 per
+         *     minute per IP.
+         */
+        post: operations["createCastToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/setup/status": {
         parameters: {
             query?: never;
@@ -267,6 +292,49 @@ export interface paths {
          *     minute per IP.
          */
         get: operations["streamTrack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cast/{token}/stream/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream a track to a TV or speaker
+         * @description As `/api/stream/{id}`, with a cast token instead of a session. The
+         *     first play in a transcoded quality waits until the whole file is there,
+         *     so the answer always has a length and Range support. Rate limited to 60
+         *     per minute per IP, apart from the limit of `/api/stream/{id}`.
+         */
+        get: operations["castTrack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cast/{token}/tracks/{id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cover art of a track, for a TV or speaker
+         * @description As `/api/tracks/{id}/cover`, with a cast token instead of a session.
+         */
+        get: operations["getCastTrackCover"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2062,6 +2130,11 @@ export interface components {
             /** @description The device making the request */
             current: boolean;
         };
+        CastToken: {
+            token: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         FeedbackRequest: {
             /** @enum {string} */
             feedback: "like" | "ban";
@@ -3016,6 +3089,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description From POST /api/me/cast-tokens */
+        castToken: string;
         id: string;
     };
     requestBodies: never;
@@ -3269,6 +3344,27 @@ export interface operations {
             404: components["responses"]["Error"];
         };
     };
+    createCastToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The token */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CastToken"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
     getSetupStatus: {
         parameters: {
             query?: never;
@@ -3356,6 +3452,67 @@ export interface operations {
             400: components["responses"]["Error"];
             404: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    castTrack: {
+        parameters: {
+            query?: {
+                quality?: components["schemas"]["Quality"];
+                /** @description Loudness normalisation (default true) */
+                normalize?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description From POST /api/me/cast-tokens */
+                token: components["parameters"]["castToken"];
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Audio */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/flac": string;
+                    "audio/mpeg": string;
+                    "audio/ogg": string;
+                    "audio/aac": string;
+                };
+            };
+            /** @description Partial audio (Range) */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getCastTrackCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description From POST /api/me/cast-tokens */
+                token: components["parameters"]["castToken"];
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            204: components["responses"]["NoCover"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     downloadTrack: {

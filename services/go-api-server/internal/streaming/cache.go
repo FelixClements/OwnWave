@@ -130,8 +130,18 @@ func (c *Cache) finalPath(key string, p Profile) string {
 	return filepath.Join(c.dir, key[:2], key+p.Ext)
 }
 
-// Serve writes src transcoded to p.
+// Serve writes src transcoded to p. The first play gets it while it is made.
 func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, src Source, p Profile) {
+	c.serve(w, r, src, p, false)
+}
+
+// ServeWhole is Serve for players that must know the length and be able to
+// seek from the start: the first play waits until the file is finished.
+func (c *Cache) ServeWhole(w http.ResponseWriter, r *http.Request, src Source, p Profile) {
+	c.serve(w, r, src, p, true)
+}
+
+func (c *Cache) serve(w http.ResponseWriter, r *http.Request, src Source, p Profile, whole bool) {
 	key := c.key(src, p)
 	final := c.finalPath(key, p)
 	if f, err := os.Open(final); err == nil {
@@ -157,7 +167,7 @@ func (c *Cache) Serve(w http.ResponseWriter, r *http.Request, src Source, p Prof
 	}
 
 	// A seek needs the whole file: wait for it.
-	if rng := r.Header.Get("Range"); rng != "" && rng != "bytes=0-" {
+	if rng := r.Header.Get("Range"); whole || (rng != "" && rng != "bytes=0-") {
 		select {
 		case <-j.done:
 		case <-r.Context().Done():
